@@ -680,13 +680,53 @@ M-1).
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
 - **Décorateur `mx-crypto-link` (tranche 8, D-134)** : actif par défaut (*secure by default,
   opt-out*) dans `[transport.encryption]` : `mode = "noise"` (`Noise_XX`, clé X25519 dédiée
-  attestée par `Signer`, +25 à +29 o/trame), `mode = "aead_psk"` (0-RTT pour radio courte,
+  attestée par `Signer`,
+  +25 o/trame exactement, voir ci-dessous), `mode = "aead_psk"` (0-RTT pour radio courte,
   broadcast, unidirectionnel ou MCU : AES-256-GCM +24 à +28 o ou XChaCha20 +42 o), ou
   `mode = "external"` (opt-out explicite exigeant `reason` non vide si la radio/VPN chiffre déjà,
   tracé en `WARN`). Ces octets s'ajoutent à l'en-tête du transport hors `transport.frame_bytes`
   (D-046).
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
+
+#### Mode `noise` : règle d'emploi (`NoiseLink`, D-226, D-228)
+
+**Deux manquements bloquent le lien sans erreur** : plus rien ne part, `send` peut rendre `Ok`,
+aucun événement ne le signale.
+
+1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
+   retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
+   par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
+2. **Le lien interne compte aussi ce qu'il perd** dans `released`
+   (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
+
+À chaque tour de boucle : lire (événements et trames, tant qu'il en vient ou que `more_to_read`
+est vrai), puis `poll`, puis `release`. **Lire avant `poll`, sauf au premier tour**, avant lequel
+rien n'est lu : sinon une preuve déjà reçue peut arriver après l'abandon de la session qu'elle
+prouvait. `Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+
+```rust
+while let Some(event) = link.poll_event() {
+    let output = match event {
+        LinkEvent::Opened(_) => engine.handle(Event::LinkUp { link: LINK, now })?,
+        LinkEvent::Replaced { .. } => {
+            engine.handle(Event::LinkDown { link: LINK })?;
+            engine.handle(Event::LinkUp { link: LINK, now })?
+        }
+        LinkEvent::Closed(_) => engine.handle(Event::LinkDown { link: LINK })?,
+        _ => continue,
+    };
+    // Exécuter `output.actions`, puis lire les trames avec `poll_recv`.
+}
+```
+
+- **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
+  `NoiseLink::budget` le déduit.
+- **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
+  appel.
+- **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
+- **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
+  chaque remplacement (`docs/LIMITES.md` L-35).
 
 ### Stockage au repos (D-157)
 

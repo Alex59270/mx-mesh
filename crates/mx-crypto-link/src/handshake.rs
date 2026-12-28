@@ -213,14 +213,13 @@ struct Sending {
 /// temps borné, jamais utilisée pour émettre.
 ///
 /// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
-/// retardé ou un redémarrage : une trame de données illisible doit alors faire émettre une
-/// nouvelle demande, ce que les trames de données, pas encore écrites, déclencheront. Sans trame
-/// reçue, rien ne le corrige.
+/// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
+/// demande. Sans trame reçue, rien ne le corrige.
 ///
-/// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée
-/// par une trame de données : les trames de données ne sont pas encore écrites (`#472`), donc ce
-/// côté ne rend pour l'instant ni session de lien ni [`Action::Established`] ; il renvoie son
-/// troisième message, l'abandonne et recommence.
+/// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée par
+/// une trame de données : seul, il ne rend ni session de lien ni [`Action::Established`]. Les
+/// trames de données sont lues par [`NoiseLink`](crate::NoiseLink), qui conduit cette poignée de
+/// main.
 ///
 /// Un message remis à l'adaptateur n'est ni parti ni arrivé pour autant, et
 /// [`Action::Established`] ne dit pas que le voisin, lui, a ouvert la session de lien.

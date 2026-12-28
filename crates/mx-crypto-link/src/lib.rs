@@ -3,8 +3,8 @@
 //!
 //! [`AeadPskLink`] chiffre chaque trame en AES-256-GCM avec une clé partagée.
 //! [`ExternalLink`] laisse passer les trames et garde la raison donnée par l'intégrateur.
-//! [`Handshake`] mène la poignée de main `Noise_XX` du mode `noise`, dont le décorateur reste à
-//! écrire (`#472`).
+//! [`NoiseLink`] chiffre chaque trame sous les clés d'une session de lien ouverte par la poignée
+//! de main `Noise_XX` du mode `noise`, que [`Handshake`] mène sans entrées-sorties.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(

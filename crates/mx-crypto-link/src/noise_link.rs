@@ -85,7 +85,13 @@ enum Next {
 ///
 /// Les trames ne partent que sous la session de lien établie, qui sert aussi pendant une nouvelle
 /// poignée de main. Au remplacement, des trames en route sous la session remplacée peuvent être
-/// perdues : le moteur les rattrape.
+/// perdues : le moteur les rattrape avec sa réconciliation.
+///
+/// **Deux manquements bloquent le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas relayer un
+/// [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne compte pas ce
+/// qu'il perd dans [`PacedTransport::released`].
+///
+/// L'aléa d'[`Entropy`] ne doit jamais se répéter, redémarrage compris.
 ///
 /// [`Transport::send`] rend la réponse du lien interne : son `Ok` ne garantit ni le départ ni
 /// l'arrivée de la trame. Il vaut aussi pour une trame mx vide, qui **n'est pas émise** : elle
