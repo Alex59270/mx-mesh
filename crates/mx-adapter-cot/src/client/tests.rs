@@ -56,7 +56,11 @@ const FAR: Duration = Duration::from_secs(3_600);
 /// Ce que donne un essai, en clair : ce chemin n'existe que dans les tests.
 enum Attempt {
     Absent,
+    Fails(ClientFailure),
+    /// Envoie puis ferme la connexion.
     Sends(Vec<u8>),
+    /// Établit la connexion puis se tait jusqu'au délai de silence.
+    Mute,
 }
 
 /// Joue `attempts` puis arrête. Rend les secondes attendues avant chaque essai après le premier,
@@ -74,11 +78,18 @@ fn play(attempts: Vec<Attempt>) -> (Vec<u64>, ClientStatus) {
         }
         match attempt {
             Attempt::Absent => Err(ClientFailure::Connect(io::ErrorKind::ConnectionRefused)),
-            Attempt::Sends(bytes) => Ok(Cursor::new(bytes)),
+            Attempt::Fails(failure) => Err(failure),
+            Attempt::Sends(bytes) => Ok(Faulty(None, Cursor::new(bytes))),
+            Attempt::Mute => Ok(Faulty(
+                Some(io::ErrorKind::WouldBlock),
+                Cursor::new(Vec::new()),
+            )),
         }
     };
     let connection = ConnectionId::new("tak").expect("connexion");
-    run(&shared, connector, &connection, &input(), &timer, FAR);
+    // Délai nul : la première pause le dépasse, sans que l'horloge avance.
+    let silence = Duration::ZERO;
+    run(&shared, connector, &connection, &input(), &timer, silence);
     let waits = starts
         .windows(2)
         .map(|pair| (pair[1] - pair[0]).as_secs())
@@ -121,6 +132,49 @@ fn only_a_valid_event_brings_the_delay_back_to_1_s() {
 }
 
 #[test]
+fn a_cut_by_silence_alone_is_tried_again_after_1_s_every_time() {
+    let (waits, status) = play((0..11).map(|_| Attempt::Mute).collect());
+    assert_eq!(waits, [1; 10]);
+    assert_eq!(status.failures, 10);
+    assert_eq!(status.last_failure, Some(ClientFailure::Silent));
+}
+
+#[test]
+fn an_unreachable_server_after_a_silence_is_waited_for_longer_each_time() {
+    let mut attempts = vec![Attempt::Mute];
+    attempts.extend((0..8).map(|_| Attempt::Absent));
+    let (waits, _) = play(attempts);
+    assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+}
+
+#[test]
+fn a_silence_after_failures_brings_the_delay_back_to_1_s() {
+    let (waits, _) = play(vec![
+        Attempt::Absent,
+        Attempt::Absent,
+        Attempt::Absent,
+        Attempt::Mute,
+        Attempt::Absent,
+        Attempt::Absent,
+    ]);
+    assert_eq!(waits, [1, 2, 4, 1, 2]);
+}
+
+#[test]
+fn an_end_that_is_not_silence_and_read_no_event_is_waited_for_longer_each_time() {
+    let ends: [fn() -> Attempt; 3] = [
+        // Fermée par le serveur sans événement lu.
+        || Attempt::Sends(Vec::new()),
+        || Attempt::Fails(ClientFailure::HandshakeTimeout),
+        || Attempt::Fails(ClientFailure::UnknownAuthority),
+    ];
+    for end in ends {
+        let (waits, _) = play((0..9).map(|_| end()).collect());
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+}
+
+#[test]
 fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
     // Un message de service prouve autant que la réception est ouverte.
     let service = String::from_utf8_lossy(EVENT).replace("a-f", "t-x-c-t");
@@ -145,7 +199,7 @@ fn what_was_received_on_the_current_connection_starts_again_at_each_one() {
 }
 
 /// Une lecture qui échoue une fois de `kind`, puis la suite.
-struct Faulty(Option<io::ErrorKind>, Cursor<&'static [u8]>);
+struct Faulty(Option<io::ErrorKind>, Cursor<Vec<u8>>);
 
 impl Read for Faulty {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -171,7 +225,7 @@ fn a_read_pause_keeps_the_connection_and_a_read_error_ends_it() {
     ] {
         let shared = Shared::default();
         let connection = ConnectionId::new("tak").expect("connexion");
-        let link = Faulty(Some(kind), Cursor::new(EVENT));
+        let link = Faulty(Some(kind), Cursor::new(EVENT.to_vec()));
         assert_eq!(
             read(
                 &shared,

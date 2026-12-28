@@ -215,5 +215,10 @@ que mx fait, ce qui est reporté.
   (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
   affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
 - **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-  #591. La relecture du journal reprend l'observation d'un auteur révoqué, et l'hôte ne reçoit
-  aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+  #591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
+  d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir
+  vers le serveur jusqu'à son `stale`.
+- **Contenu à l'UID d'un autre objet.** Il est ignoré, et la dernière valeur valide reste à
+  publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
+  révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne
+  vient, et l'objet est encore envoyé jusqu'à son `stale`.

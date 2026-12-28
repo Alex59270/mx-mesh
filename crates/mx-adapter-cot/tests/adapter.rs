@@ -257,14 +257,66 @@ fn a_publication_outside_the_area_is_ignored() {
     assert!(host.accept(event("a", NOW)));
 }
 
+/// Contenus à l'UID `intrus`, publiés sous le nom de `a` : passé, expiré, en avance de 10 minutes
+/// et à la fin des temps.
+fn intruders() -> [CotObservation; 4] {
+    [
+        event("intrus", NOW - 1),
+        expiring("intrus", NOW - 1, NOW),
+        event("intrus", NOW + MINUTES_10),
+        event("intrus", u64::MAX),
+    ]
+}
+
 #[test]
-fn a_name_holding_another_uid_refuses_the_event() {
-    for time in [NOW - 1, u64::MAX] {
+fn a_content_whose_uid_does_not_give_the_name_is_ignored() {
+    for intruder in intruders() {
         let mut host = host();
-        host.publish(name("a"), &event("intrus", time));
-        assert!(!host.accept(event("a", NOW)), "{time}");
+        host.publish(name("a"), &intruder);
+        assert!(host.accept(event("a", NOW)), "{intruder:?}");
         assert_eq!(host.refusals().other_uid, 1);
+        assert_eq!(host.refusals().not_newer, 0);
     }
+}
+
+#[test]
+fn an_ignored_content_leaves_the_reference_as_it_was() {
+    for intruder in intruders() {
+        let mut host = host();
+        assert!(host.accept(event("a", NOW)));
+        host.publish(name("a"), &intruder);
+        assert!(!host.accept(event("a", NOW - 1)), "{intruder:?}");
+        assert!(!host.accept(event("a", NOW)), "{intruder:?}");
+        assert_eq!(host.refusals().not_newer, 2);
+        assert!(host.accept(event("a", NOW + 1)), "{intruder:?}");
+    }
+}
+
+#[test]
+fn every_ignored_content_is_counted() {
+    let mut host = host();
+    host.publish(name("a"), &event("intrus", NOW));
+    host.publish(name("a"), &event("intrus", NOW));
+    host.publish(name("b"), &event("autre", NOW));
+    assert_eq!(host.refusals().other_uid, 3);
+}
+
+#[test]
+fn an_ignored_content_takes_no_uid_place() {
+    let mut host = host_with(limits(1, 8));
+    host.publish(name("b"), &event("intrus", NOW));
+    assert!(host.accept(event("a", NOW)));
+    assert_eq!(host.refusals().too_many_uids, 0);
+}
+
+#[test]
+fn an_ignored_content_frees_no_uid_place() {
+    let mut host = host_with(limits(1, 8));
+    assert!(host.accept(expiring("a", NOW, NOW + 1)));
+    host.now.set(NOW + 1);
+    host.publish(name("b"), &event("intrus", NOW));
+    assert!(!host.accept(event("a", NOW)));
+    assert_eq!(host.refusals().not_newer, 1);
 }
 
 #[test]
