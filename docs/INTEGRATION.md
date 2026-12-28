@@ -892,10 +892,11 @@ restent `enabled: false` par défaut).
   des verrous de fichier : si le système ne sait pas prendre celui de `path.lock`, `open` et
   `reset` rendent `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec
   ses assertions de débogage, la remise à zéro peut reprendre moins d'opérations sur des pages
-  abîmées. Dans nos essais sous Linux (12 journaux de 1 à 300 opérations, des zones de 64 octets à
-  64 Kio mises à zéro), aucune opération `_mx` n'a été reprise d'un journal abîmé laissé par un
-  processus tué (2 212 copies sur 2 212), ni de 1 457 copies sur 2 503 d'un journal fermé
-  proprement.
+  abîmées. Dans nos essais, simulés sur PC sous Linux (12 journaux de
+  1 à 300 insertions, copies où des zones de 64 octets à 64 Kio sont mises à zéro), parmi les
+  copies refusées d'un journal qui contenait des opérations `_mx`, la remise à zéro n'en a repris
+  aucune pour 2 212 copies sur 2 212 (processus tué) et pour 1 457 sur 2 503 (journal fermé
+  proprement).
 - **Erreur de lecture du support** : `open` et `reset` échouent par `RedbOpenError::Io`,
   `is_damaged()` faux. Tant que c'est le journal en place qui se lit mal, rien n'est remplacé. Si
   l'endroit reste illisible, chaque essai échoue de même. Dans l'ordre :
@@ -914,9 +915,10 @@ restent `enabled: false` par défaut).
   reprises sont oubliées jusqu'au rattrapage : révocations, enrôlements et droits, y compris ceux de
   ce nœud. Deux cas :
   - l'application donne au `registry` de `NodeBuilder` l'enrôlement et les droits du nœud : il écrit
-    aussitôt, sauf si sa propre révocation a été reprise. Mais si elle y met aussi ceux d'une clé
-    révoquée depuis, et que cette révocation n'a pas été reprise, cette clé est de nouveau acceptée
-    jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
+    aussitôt, sauf si sa propre révocation a été reprise. Un retrait d'un de ses droits, s'il a été
+    repris, s'applique aussi : il n'écrit pas ce que seul ce droit couvrait. Mais si l'application
+    met aussi au `registry` ceux d'une clé révoquée depuis, et que cette révocation n'a pas été
+    reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (`docs/LIMITES.md` L-33) ;
   - sinon, et si la remise à zéro ne les a pas repris, chaque écriture hors `_mx` est refusée
     (`WriteRejected`, `AccessDenied`) jusqu'au rattrapage.
 
