@@ -5455,7 +5455,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-216 : journal abîmé : refus de démarrer, remise à zéro sur ordre explicite
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complétée
-  par D-222
+  par D-222 et D-230
 - **Contexte** : repartir d'un journal vide fait oublier les révocations reçues : un nœud révoqué
   pourrait être de nouveau accepté.
 - **Décision** :
@@ -5540,7 +5540,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216
+  D-216 ; complétée par D-230 et D-239
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
@@ -5633,6 +5633,34 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
   ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
   objets de mx vers TAK reste à faire (D-125).
+
+## D-230 : remise à zéro : seulement un journal abîmé, et un avertissement qui survit à une coupure
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-216 et D-222
+- **Contexte** : une identité lue dans un journal abîmé peut être fausse : un seul bit suffit à
+  faire lire un autre nœud ou un autre théâtre, et refuser ce journal bloquerait l'opérateur. D-216
+  ne dit pas ce que devient un journal sain. Une coupure juste après la mise en place du journal
+  neuf ferait perdre l'avertissement de D-222.
+- **Décision** :
+  - la remise à zéro juge le fichier comme l'ouverture ;
+  - **journal abîmé** : acceptée, quelle que soit l'origine lue. L'ancien fichier est gardé entier ;
+    seules les opérations `_mx` du théâtre demandé, à la signature valide, sont reprises ;
+  - **journal sain** : refusée par une erreur claire, sans rien toucher. Un fichier sain d'un autre
+    nœud ou d'un autre théâtre, ou une base `redb` qui n'est pas un journal, reste refusé aussi. Un
+    fichier que `redb` ne reconnaît pas est compté abîmé : il ne se distingue pas d'un journal à
+    l'en-tête détruit ;
+  - **avertissement** : le journal neuf porte une trace du nombre d'opérations reprises et de
+    l'ancien fichier. Seule une confirmation de l'hôte l'efface ;
+  - l'hôte lit cette trace **à chaque démarrage**, transmet l'avertissement à l'opérateur, puis
+    confirme.
+- **Alternatives écartées** : refuser un journal abîmé qui semble venir d'ailleurs (un vrai journal
+  du nœud resterait bloqué) ; remettre à zéro un journal sain (un ordre donné par erreur ferait
+  repartir le nœud sans ses données) ; documenter seulement la perte de l'avertissement ; une trace
+  dans un fichier à part (une coupure pourrait laisser l'un sans l'autre).
+- **Conséquences** : l'hôte peut voir l'avertissement deux fois, si une coupure survient avant sa
+  confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
+  par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
+  Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
 
 ## D-231 : adaptateur CoT : publication vers TAK, sans boucle d'écho
 
@@ -5733,3 +5761,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     et chaque emploi demande l'accord de l'utilisateur.
 - **Alternatives écartées** : garder les fiches dans le dépôt.
 - **Conséquences** : les entretiens suivants suivent la même règle.
+
+## D-239 : après une remise à zéro : aucune interdiction ajoutée, mais des droits parfois perdus
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-222
+- **Contexte** : le titre de D-222 dit « tout est permis ». Or une remise à zéro peut perdre
+  l'enrôlement et les droits du nœud. Si l'application ne les fournit pas, ses écritures hors `_mx`
+  sont alors refusées, comme celles de tout nœud sans droits.
+- **Décision** : la remise à zéro n'ajoute aucune interdiction. Si l'enrôlement ou les droits du
+  nœud n'ont été ni récupérés, ni fournis d'avance par l'application, ses écritures hors `_mx` sont
+  refusées jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
+- **Alternatives écartées** : dispenser le nœud de ses droits jusqu'au rattrapage (il admettrait
+  chez lui des écritures que ses voisins refuseraient).
+- **Conséquences** : l'application qui veut écrire aussitôt fournit l'enrôlement et les droits au
+  `registry` de `NodeBuilder`. Si elle y met aussi ceux d'une clé révoquée depuis, dont la
+  révocation n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (L-33).
