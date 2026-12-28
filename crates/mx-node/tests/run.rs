@@ -108,7 +108,15 @@ fn paths() -> Paths<'static> {
 /// Fait tourner `running` sous `host` et rend ce qui a été dit.
 fn said(running: &mut Running, host: &mut impl Host) -> String {
     let mut report = Vec::new();
-    run(&mut running.node, || {}, &paths(), host, &mut report).expect("boucle");
+    run(
+        &mut running.node,
+        &running.output,
+        || {},
+        &paths(),
+        host,
+        &mut report,
+    )
+    .expect("boucle");
     String::from_utf8(report).expect("UTF-8")
 }
 
@@ -165,6 +173,7 @@ fn the_tak_client_stops_before_the_node() {
     let mut host = Virtual::new(|_: &[Duration]| true);
     run(
         &mut running.node,
+        &running.output,
         || {
             for _ in 0..2 {
                 input.offer(observation("dernier", START)).expect("file");
@@ -213,6 +222,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
         });
         let failure = run(
             &mut running.node,
+            &running.output,
             || {
                 stopped += 1;
                 if at_shutdown {
@@ -261,7 +271,15 @@ fn a_failed_send_is_shown() {
         .expect("assemblage");
     let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
     let mut report = Vec::new();
-    run(&mut running.node, || {}, &paths(), &mut host, &mut report).expect("boucle");
+    run(
+        &mut running.node,
+        &running.output,
+        || {},
+        &paths(),
+        &mut host,
+        &mut report,
+    )
+    .expect("boucle");
     assert_eq!(
         String::from_utf8(report).expect("UTF-8"),
         "mx-node : trame non envoyée au voisin : destinataire injoignable ; vérifier \
