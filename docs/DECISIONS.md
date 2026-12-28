@@ -6196,7 +6196,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-243 : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle
 
-- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133 ;
+  amendée par D-257
 - **Contexte** : D-133 et `docs/PLAN.md` §1 donnent l'ordre `6b → (7a ∥ 8) → 9a`. Dans les faits,
   les quatre tranches avancent en même temps, chacune avec son PRD (`#483`, `#537`, `#467`,
   `#179`), sans décision qui le dise.
@@ -6313,3 +6314,16 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   ne change.
 - **On y revient si** : une mesure montre qu'un gardien encore valide ne reçoit pas une opération
   jugée arrêtée alors que son accusé l'aurait sécurisée, ou si #625 change la règle d'arrêt.
+
+## D-257 : trois agents de code sur la machine de calcul, deux sur le poste de travail
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-243
+- **Contexte** : D-243 fixe deux instances `dev-tdd` au maximum, sans dire si ce nombre vaut pour
+  chaque machine. Le travail est réparti entre une machine de calcul et un poste de travail.
+- **Décision** : trois agents de code au maximum sur la machine de calcul et deux sur le poste de
+  travail, avec une seule vérification lourde (ci.sh complet, mutation, mesure) à la fois sur chaque
+  machine. La règle des crates de D-178 ne change pas.
+- **Alternative écartée** : garder deux instances au maximum.
+- **Conséquences** : `CLAUDE.md` et `AGENTS.md` sont mis à jour.
+- **On y revient si** : une machine manque de mémoire, ou des vérifications attendent plus de
+  30 min, ou une machine s'ajoute.

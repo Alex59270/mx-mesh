@@ -5317,3 +5317,149 @@ Avant : `main` ; après : la chaîne avec `main` reprise, code de D-251 compris.
 | pic de pile, `12×20` (o, plafond 24 576) | 21 028 | 21 572 | +544 |
 | pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 372 | +184 |
 | pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+## Fusion `state` après une coupure : parcours arrêté aux opérations tenues (#636, 2026-12-28)
+
+Avant : `46b0373` ; après : `e6460bb`. N : historique commun ; m : écritures de chaque côté pendant
+la coupure, en une chaîne par côté. Les écritures du pair sont intégrées après celles du nœud.
+
+**Lectures de parents** demandées par la fusion seule (`mx-crdt`, journal en mémoire) pour
+intégrer les écritures du pair. Comptes déterministes, hors lectures du reste du moteur.
+
+| Type, N, m nœud, m pair | Lectures avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 61 770 | 1 000 |
+| registre, 10 000, 60, 60 | 601 770 | 10 000 |
+| registre, 10 000, 1 000, 1 000 | 10 499 500 | 10 000 |
+| ensemble, 10 000, 60, 60 | 300 930 | 10 030 |
+| dictionnaire, 10 000, 60, 60 | 601 770 | 10 000 |
+| un seul côté : registre, 10 000, 0, 2 000 | 2 000 | 0 |
+| un seul côté : ensemble, 10 000, 0, 2 000 | 3 000 | 1 000 |
+| un seul côté : dictionnaire, 10 000, 0, 2 000 | 2 000 | 0 |
+
+Quand les deux côtés ont écrit, la première écriture du pair redescend l'historique commun
+(environ N lectures), avec ou sans la borne. Quand un seul côté écrit, le pair émet 2 001
+écritures (ce que l'outil affiche) et le tableau en compte 2 000 : la première charge l'état, hors
+mesure.
+
+**Flash de classe 0** (`scripts/mesure-taille-classe0.sh`, D-207, Windows, `rustc 1.101.0`) :
+418 040 o avant et après, écart nul.
+
+La CI (Linux) donne 418 368 o sur `46b0373`, sur `main` `0ffe545` et sur `777253f` : écart nul
+aussi.
+
+**Temps** entre la remise de la première écriture mesurée du pair et la publication d'une alerte
+`Flash` placée derrière elles, moteur complet, **journaux `redb` en mémoire (`/dev/shm`)** : le coût
+des écritures disque est exclu. 2026-12-28, Dell (Linux, 8 cœurs), 5 passages, avant et après
+alternés, `nice 19`, charge de la machine (1 min) de 4,4 à 5,9, et de 6,5 à 8,2 sur 5 et 15 min.
+Machine partagée, pas au calme. Médiane (min à max), en ms. Pas de p99 sur 5 passages.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 28,3 (25,1 à 30,5) | 10,5 (8,6 à 12,1) |
+| registre, 10 000, 60, 60 | 289 (254 à 342) | 17,1 (14,9 à 28,3) |
+| registre, 10 000, 1 000, 1 000 | 5 171 (4 320 à 5 348) | 177 (151 à 187) |
+| ensemble, 10 000, 60, 60 | 166 (153 à 175) | 18,1 (16,7 à 18,3) |
+| dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 17,9) |
+
+Deux côtés : les plages avant et après ne se recouvrent pas.
+
+**Un seul côté qui écrit, machine au calme.** Même jour, même Dell, 21:30 à 21:32, 5 passages
+alternés, `nice 19`, charge (1 min) de 0,85 à 0,96, binaires construits sur `178a9ca` avec la
+vérification d'insertion, journaux en mémoire. Médiane (min à max), en ms.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 10 000, 0, 2 000 | 280 (276 à 288) | 275 (274 à 277) |
+| ensemble, 10 000, 0, 2 000 | 286 (282 à 299) | 278 (275 à 281) |
+| dictionnaire, 10 000, 0, 2 000 | 289 (278 à 297) | 281 (278 à 283) |
+
+Le rapport après sur avant, passage par passage, a une médiane de 0,97 à 0,98 et va de 0,94 à 1,02 :
+ce cas n'est pas ralenti. Un passage précédent sous charge donnait des plages trop dispersées pour
+le dire ; ses chiffres à un seul côté ne sont pas retenus.
+
+Les binaires des temps à deux côtés ne vérifiaient pas que chaque écriture du pair était
+insérée ; l'outil le vérifie désormais, et le passage sur PC ci-dessous, avec la vérification,
+est allé au bout.
+
+**Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
+seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
+journal identique, sans moteur.
+
+| Type, N, m nœud, m pair | Remise à alerte, ms | Insertions seules, ms |
+|---|---:|---:|
+| registre, 10 000, 1 000, 1 000 | 2 686 | 2 416 |
+| registre, 10 000, 60, 60 | 193 | 136 |
+| un seul côté : registre, 10 000, 0, 2 000 | 5 595 | 5 144 |
+
+Sur disque, les insertions font l'essentiel du temps : environ 2,4 ms par écriture ici. Les 57 à
+99 ms que #636 donne après remède pour (10 000, 1 000) viennent d'un essai non publié : son
+montage n'est pas connu et l'écart avec lui n'est pas expliqué.
+
+**Pile et Flash sur Renode** (`scripts/mesures-mcu.sh`, `12x20`, graine 1, `CountingSigner`,
+nRF52840 émulé, Dell) :
+
+| classe 0 (o) | `46b0373` | `178a9ca` | écart |
+|---|---:|---:|---:|
+| pic de pile, plafond 24 576 | 21 028 | 21 028 | 0 |
+| Flash, corpus compris | 430 072 | 429 960 | −112 |
+
+Le banc `MX_FEATURES=profondeur` (pic trame par trame) n'a pas été rejoué.
+
+```sh
+# Lectures seules ; sans la variable, la même commande mesure aussi les temps, sur des journaux
+# `redb` dans `MX_DIR`. « Avant » : l'outil n'existe pas sur la base ; garder cet arbre et y
+# remettre le parcours d'origine, puis le rétablir.
+#   git show 46b0373:crates/mx-crdt/src/causal.rs > crates/mx-crdt/src/causal.rs
+#   git checkout crates/mx-crdt/src/causal.rs
+MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml \
+  --bin mesure_coupure
+sh scripts/mesure-taille-classe0.sh
+MX_SHA=<sha> MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu636/<sha>
+```
+
+## Sortie vers TAK : attente du fil avant d'écrire (#638, 2026-12-28)
+
+Un client qui publie attendait jusqu'à 250 ms sur la lecture avant de prendre un objet à écrire. Sur
+une session ouverte sans rien à écrire, il attend désormais 20 ms. **Il consomme plus au repos.**
+
+### Conditions
+
+- Ligne de base `0ffe545`, méthode `7050000`. Linux 7.0, Intel Xeon E3-1505M v6 (8 fils), rustc
+  1.101.0, profil `release`, `nice 19`. Portable de développement, charge non isolée : moyenne sur
+  1 min de 0,2 à 3,9 selon le passage (détail dans la synthèse du script).
+- Vrai client, serveur TLS sur la boucle locale. Le chronomètre va de `Adapter::publish` au
+  déchiffrement par le serveur : ni le moteur avant `publish`, ni le réseau.
+- Passages de 60 s, base et méthode en alternance : 3 et 3 pour `latence` (un événement isolé,
+  20 à 270 ms après le précédent), 2 et 2 pour `charge` (200 événements par seconde sur
+  64 entités) et `repos` (connecté, sans trafic). La graine des instants de `latence` est le numéro
+  du passage ; `charge` et `repos` ne tirent rien au hasard.
+- Processeur et réveils : ceux du seul fil `mx-cot-client` (`/proc`).
+- Un contrôle préalable, base contre elle-même (5 et 5 passages isolés), donne moins de 2 ms
+  d'écart sur la médiane et 0,5 ms sur le p99.
+
+### Résultats
+
+| série | version | n | médiane (ms) | p99 (ms) | max (ms) | processeur du fil (ms/s) | réveils/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| isolé | base | 659 | 121,11 | 256,51 | 257,77 | 0,61 à 1,02 | 7,5 |
+| isolé | méthode | 1 135 | 12,54 | 22,98 | 24,17 | 2,60 à 4,25 | 53 |
+| charge | base | 24 000 | 129,65 | 254,45 | 260,56 | 33,0 à 36,3 | 202 |
+| charge | méthode | 24 000 | 12,48 | 23,13 | 25,10 | 37,7 | 228 |
+| repos, publication | base | | | | | 0,21 à 0,24 | 3,9 |
+| repos, publication | méthode | | | | | 1,41 à 2,32 | 47 |
+| repos, sans publication | base | | | | | 0,13 à 0,19 | 3,9 |
+| repos, sans publication | méthode | | | | | 0,13 à 0,20 | 3,9 |
+
+Médiane divisée par environ 10. Au repos, un client qui publie passe d'environ 0,23 à 1,4 à 2,3 ms
+de processeur par seconde (0,14 à 0,23 % d'un cœur) et de 4 à 47 réveils. En charge, le surcoût de
+processeur est de l'ordre de la dispersion entre passages. Arrêt d'un client qui publie, au repos :
+177 ms dans les 2 passages de la base, 6 et 10 ms avec la méthode ; l'arrêt tombe toujours au même
+moment du cycle, ce n'est donc pas une valeur typique.
+
+**Non mesuré** : Raspberry Pi et appareils sur batterie (à revoir), Windows, un vrai serveur TAK,
+la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au pas supérieur).
+
+```sh
+PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
+```

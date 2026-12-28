@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
@@ -43,6 +44,34 @@ impl Causality for MemDag {
 
     fn parents(&self, id: &OpId) -> Result<Option<Vec<OpId>>, Infallible> {
         Ok(self.parents.get(id).cloned())
+    }
+}
+
+/// Journal de test qui compte les lectures de parents.
+pub(crate) struct CountingDag {
+    inner: MemDag,
+    calls: Cell<usize>,
+}
+
+impl CountingDag {
+    pub(crate) fn new(inner: MemDag) -> Self {
+        Self {
+            inner,
+            calls: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn calls(&self) -> usize {
+        self.calls.get()
+    }
+}
+
+impl Causality for CountingDag {
+    type Error = Infallible;
+
+    fn parents(&self, id: &OpId) -> Result<Option<Vec<OpId>>, Infallible> {
+        self.calls.set(self.calls.get() + 1);
+        self.inner.parents(id)
     }
 }
 
