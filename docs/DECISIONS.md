@@ -6311,3 +6311,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   s au lieu de 81 s pour 60).
 - **Conséquences** : une politique existante reste valable sans changement ; aucun octet du format
   ne change.
+- **On y revient si** : une mesure montre qu'un gardien encore valide ne reçoit pas une opération
+  jugée arrêtée alors que son accusé l'aurait sécurisée, ou si #625 change la règle d'arrêt.
