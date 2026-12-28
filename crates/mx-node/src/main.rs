@@ -1,5 +1,5 @@
 //! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
-//! configuration, reprend une époque perdue.
+//! configuration, reprend une époque perdue, lance un nœud.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -9,12 +9,15 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mx_node::{create, system_entropy, Config, Rights};
+#[cfg(target_os = "linux")]
+use mx_node::{start, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
-  mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé";
+  mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
 const NEW_KEY: &str = "la clé partagée doit être neuve sur les deux nœuds : sous une clé déjà \
@@ -82,8 +85,36 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
     })
 }
 
+/// Les refus et le déroulement vont sur la sortie d'erreur.
+#[cfg(target_os = "linux")]
+fn launch(config: &Path) -> ExitCode {
+    let mut report = std::io::stderr();
+    let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
+    match started {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(report, "mx-node : {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launch(_config: &Path) -> ExitCode {
+    let _ = writeln!(
+        std::io::stderr(),
+        "mx-node : `run` ne fonctionne que sous Linux"
+    );
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let [command, config] = arguments.as_slice() {
+        if command == "run" {
+            return launch(Path::new(config));
+        }
+    }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
     match run(&arguments) {
         Ok(Some(text)) => match writeln!(std::io::stdout(), "{}", text.trim_end()) {

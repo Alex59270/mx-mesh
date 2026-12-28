@@ -15,6 +15,10 @@ mod rights;
 #[cfg(target_os = "linux")]
 mod run;
 mod settings;
+#[cfg(target_os = "linux")]
+mod signals;
+#[cfg(target_os = "linux")]
+mod start;
 mod syntax;
 
 #[cfg(target_os = "linux")]
@@ -29,4 +33,8 @@ pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
 pub use run::{run, Host, Paths, RunError, STEP_PERIOD};
 pub use settings::LinkSettingError;
+#[cfg(target_os = "linux")]
+pub use signals::SystemHost;
+#[cfg(target_os = "linux")]
+pub use start::{start, Cause, StartError};
 pub use syntax::TomlFault;
