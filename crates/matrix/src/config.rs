@@ -12,8 +12,9 @@ const UNVERIFIED_WAIT_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 /// `node.identity` est obligatoire à l'assemblage ; `transport.frame_bytes` absent laisse le défaut
 /// du moteur. Une clé ou une table inconnue est une erreur.
 ///
-/// Le nœud garde 64 trames reçues en attente d'un nom d'entité, tous voisins confondus. Au-delà,
-/// une trame est écartée sans signalement et son objet attend la réconciliation périodique.
+/// Le nœud garde 64 trames reçues en attente d'un nom d'entité, tous voisins confondus, et une
+/// par voisin s'il en a plus de 64. Au-delà, une trame est écartée sans signalement et son objet
+/// attend la réconciliation périodique.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NodeConfig {
@@ -89,7 +90,26 @@ impl NodeConfig {
         Self::from_toml(&text)
     }
 
-    fn from_toml(text: &str) -> Result<Self, ConfigError> {
+    /// Lit et valide une configuration déjà en mémoire, avec les contrôles de
+    /// [`NodeConfig::from_file`]. `Ok` ne dit rien du fichier d'identité, dont le chemin relatif
+    /// part du dossier courant du processus. L'affichage d'une [`ConfigError::Toml`] recopie la
+    /// ligne fautive : un hôte qui peut y trouver un secret ne l'affiche pas telle quelle.
+    ///
+    /// ```
+    /// use matrix::{ConfigError, NodeConfig};
+    ///
+    /// assert!(NodeConfig::from_toml("[transport]\nframe_bytes = 200").is_ok());
+    /// let refused = NodeConfig::from_toml("[transport]\nframe_bytes = 199");
+    /// assert!(matches!(refused, Err(ConfigError::FrameBytesOutOfBounds(_))));
+    /// let unknown = NodeConfig::from_toml("[store]");
+    /// assert!(matches!(unknown, Err(ConfigError::Toml(_))));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Toml`] pour un texte mal formé, une clé inconnue ou un type faux ;
+    /// [`ConfigError::FrameBytesOutOfBounds`] pour une valeur hors bornes.
+    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(text).map_err(ConfigError::Toml)?;
         if let Some(value) = config
             .transport

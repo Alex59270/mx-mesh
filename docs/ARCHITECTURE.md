@@ -39,7 +39,7 @@ code n'est écrit pour eux.
 
 | Extension | Point d'accroche | Contrainte connue |
 |---|---|---|
-| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement d'enveloppe v1 (D-089) : le chiffrement de lien est fourni par défaut dès la tranche 8 (`mx-crypto-link`, D-134, [INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout (T15, D-108), un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans le budget de trame |
+| chiffrement de bout en bout (HPKE, MLS) | contenu chiffré, opaque ; version d'enveloppe (D-019) | pas de chiffrement d'enveloppe v1 (D-089) : le chiffrement de lien est fourni par `mx-crypto-link`, que l'hôte branche lui-même, sans mode par défaut tant que `noise` n'est pas complet (D-134, D-240, [INTEGRATION.md §9](INTEGRATION.md), [SECURITE.md](SECURITE.md) M-1) ; en bout en bout (T15, D-108), un relais stocke et relaie sans lire mais ne peut plus fusionner le CRDT, et le surcoût entre dans le budget de trame |
 | Bundle Protocol, mules de données | un `Transport` de plus ; la mule est un gardien (D-054) | aucune |
 | valeur de l'information | fonction d'ordre de `mx-sched`, priorité sur le fil inchangée | à concilier avec D-013 |
 | cryptographie post-quantique hybride | nouvelle forme de signature, version d'enveloppe (D-019) | hors budget de trame : ML-DSA-44 = 2 420 o (FIPS 204), FN-DSA-512 = 666 o de signature et 897 o de clé publique (L-6) ; v1 n'y évolue pas par simple changement de `version`, mais par changement de modèle (racines de lots + fragmentation, D-095, [FORMAT.md](FORMAT.md)) |
@@ -103,8 +103,9 @@ Ce que l'architecture ajoute :
   reconstruit la forme canonique avant de vérifier ; la résolution passe par le trait pur
   `Resolver` de `mx-core` (non un port) et par le `NameDictionary` de `mx-crypto`, et un
   candidat n'est jamais cru sans vérification cryptographique (D-093, D-102, D-103) ;
-- seule une `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto` ou
-  des tests, entre dans le `Store` (D-025) ;
+- seule une `VerifiedOp`, construite par `VerifiedOp::assume_verified` depuis `mx-crypto`, des
+  tests ou la relecture du journal par `mx-store-redb` (hors `_mx`, sans revérifier la signature),
+  entre dans le `Store` (D-025, D-217) ;
 - les cibles de surcoût et le gel du format sont décidés en D-033, D-034 et D-080.
 
 ### 3.3 Classes
@@ -124,7 +125,9 @@ pour `Routine` (D-013).
 ### 3.5 Identité et confiance
 
 - Une paire Ed25519 par nœud ; `NodeId` = clé publique (32 octets).
-- Rien n'est stocké ni relayé sans vérification de signature.
+- Une opération reçue n'est ni stockée ni relayée avant vérification de sa signature ; une
+  écriture locale est signée par le nœud. À la relecture de son journal, `mx-store-redb` ne
+  revérifie que les signatures `_mx` (D-217).
 - **Registre de clés** (`mx-registry`, tranches 1 et 2, D-026 à D-029, D-074, D-085, D-098) :
   - l'**ancre de confiance** est une liste de clés d'administration fixée par la
     configuration ; chacune suffit seule pour enrôler ou révoquer (D-027) ; une clé
@@ -242,12 +245,13 @@ directement (D-017). L'assemblage d'un nœud n'existe donc qu'à un endroit (P-1
 | `mx-metrics` | compteurs et instantané rendus par le moteur (octets par classe et par lien, réémissions, rejets par motif, files), sans export (D-057) ; proxy énergétique à 4 compteurs (D-152) ; `no_std`, sans dépendance | aucune | existe ; tranche 6 |
 | `mx-transport-sim` | `Transport` simulé : perte, latence, partitions, débit ; plusieurs liens par paire (une instance par lien) et fenêtres de disponibilité (D-055) ; canal partagé à l'alternat et préréglages LoRa de Meshtastic (D-205, D-206, D-210) | `mx-core`, `mx-ports` | existe ; minimal en tranche 3 (un lien par paire, perte et latence, D-120) ; étendu en tranche 6 |
 | `mx-sim` | simulation déterministe : scénarios (`scenarios/*.toml`, liens multiples et fenêtres, D-055), exécuteur à temps virtuel et graine, mesures (D-016) | `mx-core`, `mx-ports`, `mx-engine`, les crates du cœur, `mx-metrics`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `mx-transport-sim`, `serde`, `toml`, `rand_chacha` ; `mx-crdt` en test seulement (D-149) ; `mx-crypto-link` à partir de la tranche 8 (D-196) ; `mx-fec` si la tranche 10 a lieu | existe ; minimal en tranche 3 (temps virtuel, graine, scénarios en Rust, D-120) ; étendu en tranche 6 (TOML, mesures) |
-| `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-store-mem`, `redb` | existe ; tranche 7a |
+| `mx-store-redb` | `Store` persistant : journal sur disque, index en mémoire rechargé au démarrage (D-214), signatures `_mx` revérifiées (D-217) ; suppression pour la purge après le MVP (D-051, D-054, D-221) | `mx-core`, `mx-ports`, `mx-crypto`, `mx-registry`, `mx-store-mem`, `redb` | existe ; tranche 7a |
 | `mx-transport-udp` | `Transport` UDP minimal sans `tokio`, une socket par lien (Palier 1 MVP, D-133, D-196) | `mx-core`, `mx-ports` ; `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test et exemple seulement | existe ; tranche 8 |
 | `mx-crypto-link` | décorateur de `Transport` (`#![no_std] + alloc`, D-134) : `AEAD-PSK` AES-256-GCM à une clé et `External` livrés (D-212) ; poignée de main `Noise_XX` attestée livrée, répondeur sans état (D-226, D-228) ; trames de données `Noise` et lien `NoiseLink` livrés (D-226, D-228) ; XChaCha20-Poly1305 et rotation des PSK à venir (D-197) | `mx-core`, `mx-ports`, `mx-crypto`, `snow`, `aes-gcm`, `hkdf`, `sha2`, `zeroize`, `thiserror` (sans features par défaut) ; `chacha20poly1305` viendra avec son ticket ; `mx-transport-udp`, `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test seulement | existe ; tranche 8 |
 | `mx-transport-zenoh` | `Transport` Zenoh : une session par lien, mode « au mieux », congestion `drop` (D-058), runtime interne (D-199) | `mx-core`, `mx-ports`, `mx-transport-udp` (budget et débit déclaré), `thiserror`, `zenoh`, `tokio` ; mêmes crates de test que `mx-transport-udp` | existe ; tranche 8 |
 | `matrix` | façade : `NodeConfig` (TOML), `NodeBuilder`, `Node`, boucle de pilotage (D-068) ; export JSON des métriques, Prometheus derrière la fonctionnalité `prometheus` (D-057) | toutes sauf `mx-sim` et les adaptateurs ; `serde`, `toml` ; `mx-store-redb`, `mx-transport-udp`, `mx-crypto-link`, `mx-transport-zenoh` et `mx-fec` derrière fonctionnalités Cargo ; crates d'export à fixer au PRD de la tranche 9a | existe ; tranche 9a |
-| `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT et TAK Protobuf v2 (D-063, D-125, D-132, D-133) | `matrix`, analyseur XML / Protobuf | prévu, tranche 9a |
+| `mx-node` | programme d'un nœud relié à TAK (D-136) : configuration TOML, clés, fichier des droits signés, assemblage ; séparé de `matrix`, qui ne dépend d'aucun adaptateur ; ni lien ni boucle encore | `matrix`, `mx-adapter-cot`, `serde`, `toml`, `thiserror` ; `mx-store-mem` et `rcgen` en test seulement | existe ; tranche 9a (configuration et droits) |
+| `mx-adapter-cot` | `Adapter` Cursor-on-Target : XML CoT et TAK Protobuf v2 (D-063, D-125, D-132, D-133) | `quick-xml`, `rustls` (avec `ring`), et `rcgen` en test seulement (D-213) ; `mx-core`, `mx-ports`, `sha2`, `thiserror`, analyseur Protobuf (prévu, pas encore une dépendance) ; `matrix`, `mx-engine`, `mx-store-mem` et les crates qu'exige leur assemblage en test seulement | existe ; tranche 9a (nom, contenu, réception, client TLS) |
 | `mx-adapter-hydris` | `Adapter` optionnel vers HYDRIS (Q-2b fermée, point d'extension `engine/world.go`, D-061, D-132) | `matrix` | existe ; tranches 9b, 14 (optionnelle) |
 | `mx-fec` | décorateur de `Transport` : RaptorQ ; redondance selon la perte mesurée (D-067) | `mx-core`, `mx-ports`, `raptorq` | existe ; tranche 10, conditionnelle |
 | `mx-link` | supervision des liens : signes de vie, suspicion phi accrual, pertes, RTT, débit estimé, ETX, sondes indirectes, classification lien coupé / nœud perdu / partition ; temps reçu en paramètre (D-053) | `mx-core` | prévu, tranche 11 |
@@ -270,8 +274,8 @@ dépend de Zenoh, d'HYDRIS, d'un stockage précis ni d'un runtime asynchrone. La
 et `thiserror` pour `mx-registry` ; `sha2` (`default-features = false`), `ed25519-dalek`
 (`fast`, `zeroize`) et `thiserror` pour `mx-crypto` (D-087), etc. Le contrôle est en place via
 `xtask` (`check-deps`, qui vérifie
-aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto` et du code de test,
-D-025 ; `check-core-lints` ; `check-hygiene`).
+aussi que `VerifiedOp::assume_verified` n'est appelé que par `mx-crypto`, `mx-store-redb` et du
+code de test, D-025, D-217 ; `check-core-lints` ; `check-hygiene`).
 
 Le workspace refuse les dépendances inutilisées (`cargo::unused_dependencies = "deny"`) :
 chacune est ajoutée par l'issue qui s'en sert.
@@ -369,8 +373,9 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
 
 Écarts par rapport à l'esquisse de la version précédente de ce document (P-6) :
 
-- `Store` reçoit et rend des `VerifiedOp` : le type porte l'invariant « rien n'est stocké
-  sans vérification ». `sync_keys` remplace « itération ordonnée pour la réconciliation ».
+- `Store` reçoit et rend des `VerifiedOp` : le type porte l'engagement « signature vérifiée à la
+  réception ou produite par le nœud » (§3.5). `sync_keys` remplace « itération ordonnée pour la
+  réconciliation ».
 - `Scheduler::promote` rend explicite l'héritage de priorité de D-013 ; une instance par
   lien.
 - `CustodyPolicy` prend `now: Millis`, du temps local monotone, et non un `Hlc` : une

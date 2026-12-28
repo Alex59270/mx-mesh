@@ -1,6 +1,8 @@
+use core::num::NonZeroUsize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use mx_core::NodeId;
+use mx_core::{NodeId, OpId};
 use mx_custody::StaticPolicy;
 use mx_engine::Engine;
 use mx_ports::{Adapter, Destination, Frame, LocalWrite, Store, StoreError, Transport};
@@ -8,7 +10,7 @@ use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 use mx_store_mem::MemStore;
 
 use crate::identity;
-use crate::node::Node;
+use crate::node::{Node, Notice};
 use crate::NodeConfig;
 
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
@@ -57,10 +59,27 @@ pub enum BuildError {
     IdentityLength { path: PathBuf },
     #[error("voisin déclaré deux fois : {0:?}")]
     DuplicateNeighbor(NodeId),
+    #[error("relais réglé pour un voisin non déclaré : {0:?}")]
+    UnknownNeighbor(NodeId),
     #[error("journal illisible : {0}")]
     Store(#[from] StoreError),
-    #[error("opération de registre du journal refusée : {0}")]
-    Registry(#[from] RegistryError),
+    #[error("opération de registre {op:?} du journal refusée : {cause}")]
+    Registry {
+        op: OpId,
+        #[source]
+        cause: RegistryError,
+    },
+}
+
+/// Nature du lien vers un voisin, déclarée par l'hôte : le [`Transport`] ne la dit pas. Elle
+/// fixe le relais des alertes `Flash` sur ce lien (voir [`NodeBuilder::neighbor_over`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LinkKind {
+    /// Lien IP : le relais est actif.
+    Ip,
+    /// Lien radio : le relais est éteint.
+    Radio,
 }
 
 /// Assemble un [`Node`].
@@ -74,7 +93,10 @@ pub struct NodeBuilder<A = Missing, T = Missing, S = MemStore> {
     transport: Option<T>,
     store: S,
     registry: Option<Registry>,
-    neighbors: Vec<NodeId>,
+    /// Voisins dans l'ordre des déclarations, avec le relais que donne la nature de leur lien.
+    neighbors: Vec<(NodeId, bool)>,
+    /// Relais réglés par [`NodeBuilder::flash_relay`], prioritaires sur `neighbors`.
+    forced_relays: BTreeMap<NodeId, bool>,
 }
 
 impl<A, T, S> core::fmt::Debug for NodeBuilder<A, T, S> {
@@ -95,6 +117,7 @@ impl NodeBuilder {
             store: MemStore::new(),
             registry: None,
             neighbors: Vec::new(),
+            forced_relays: BTreeMap::new(),
         }
     }
 }
@@ -110,6 +133,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
@@ -123,11 +147,14 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
     /// Journal à la place du journal en mémoire. [`build`](Self::build) rejoue dans le registre
-    /// les opérations `_mx` qu'il contient et que l'ancre a signées.
+    /// les opérations `_mx` qu'il contient et que l'ancre a signées, sauf l'enrôlement et les
+    /// droits d'une clé devenue clé d'administration. Celles qu'une autre clé a signées ne sont
+    /// pas appliquées.
     #[must_use]
     pub fn store<S2: Store>(self, store: S2) -> NodeBuilder<A, T, S2> {
         NodeBuilder {
@@ -137,6 +164,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
@@ -147,11 +175,36 @@ impl<A, T, S> NodeBuilder<A, T, S> {
         self
     }
 
-    /// Déclare un voisin joint par le transport. Un appel par voisin : sans voisin, le nœud
-    /// n'émet rien et écarte toute trame reçue.
+    /// Déclare un voisin joint par le transport, sans dire la nature de son lien : le relais des
+    /// alertes `Flash` y reste éteint. Un appel par voisin, ici ou par
+    /// [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte toute
+    /// trame reçue.
     #[must_use]
     pub fn neighbor(mut self, neighbor: NodeId) -> Self {
-        self.neighbors.push(neighbor);
+        self.neighbors.push((neighbor, false));
+        self
+    }
+
+    /// Déclare un voisin et la nature du lien qui le joint. Sur [`LinkKind::Ip`], une opération
+    /// `Flash` hors `_mx`, reçue d'un autre voisin et nouvelle dans le journal, est aussi mise en
+    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'est ni acquittée ni
+    /// réémise : seule la réconciliation rattrape sa perte.
+    #[must_use]
+    pub fn neighbor_over(mut self, neighbor: NodeId, kind: LinkKind) -> Self {
+        let relay = match kind {
+            LinkKind::Ip => true,
+            LinkKind::Radio => false,
+        };
+        self.neighbors.push((neighbor, relay));
+        self
+    }
+
+    /// Force le relais des alertes `Flash` vers `neighbor`, quelle que soit la nature de son lien.
+    /// Le voisin peut être déclaré avant ou après cet appel ; le dernier appel pour un voisin
+    /// l'emporte. [`build`](Self::build) refuse un voisin jamais déclaré.
+    #[must_use]
+    pub fn flash_relay(mut self, neighbor: NodeId, relay: bool) -> Self {
+        self.forced_relays.insert(neighbor, relay);
         self
     }
 }
@@ -160,7 +213,11 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
     /// Vérifie la configuration et assemble le nœud, sans rien émettre : le premier
     /// [`Node::step`] ouvre les liens. Le nœud ne demande aucune garde des écritures. `Ok` ne
     /// dit ni que la clé du nœud est enrôlée ou a un droit d'écriture, ni que les voisins sont
-    /// joignables.
+    /// joignables, ni que tout le journal a été appliqué. Le premier [`Node::step`] rend les
+    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationIneffective`], avec son erreur
+    /// s'il échoue sur le stockage ; [`Node::shutdown`] les rend s'il est appelé avant tout
+    /// `step`. Les autres opérations `_mx` signées hors de l'ancre ne sont pas appliquées, et
+    /// seules les révocations sont signalées.
     ///
     /// # Errors
     ///
@@ -171,36 +228,87 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
         let mut registry = self.registry.ok_or(BuildError::MissingRegistry)?;
         let path = self.config.identity().ok_or(BuildError::MissingIdentity)?;
         let signer = identity::read(path)?;
-        for (index, neighbor) in self.neighbors.iter().enumerate() {
-            if self.neighbors.iter().take(index).any(|n| n == neighbor) {
+        let mut neighbors = self.neighbors;
+        for (index, (neighbor, _)) in neighbors.iter().enumerate() {
+            if neighbors.iter().take(index).any(|(n, _)| n == neighbor) {
                 return Err(BuildError::DuplicateNeighbor(*neighbor));
             }
         }
-        replay(&self.store, &mut registry)?;
+        for (id, forced) in self.forced_relays {
+            let (_, relay) = neighbors
+                .iter_mut()
+                .find(|(n, _)| *n == id)
+                .ok_or(BuildError::UnknownNeighbor(id))?;
+            *relay = forced;
+        }
+        let notices = replay(&self.store, &mut registry)?;
+        let mut config = self.config.engine();
+        // La façade laisse au plus une trame différée par voisin : une place chacun, pour que le
+        // moteur n'en évince aucune.
+        if let Some(count) = NonZeroUsize::new(neighbors.len()) {
+            config.unverified_wait_capacity = config.unverified_wait_capacity.max(count);
+        }
+        let frame_bytes = config.frame_budget.0;
         let engine = Engine::new(
             self.store,
             signer,
             registry,
-            self.config.engine(),
+            config,
             StaticPolicy::unsecured(),
         );
-        Ok(Node::new(engine, adapter, transport, self.neighbors))
+        Ok(Node::new(
+            engine,
+            adapter,
+            transport,
+            neighbors,
+            frame_bytes,
+            notices,
+        ))
     }
 }
 
+const REPLAY_PAGE: usize = 256;
+
 /// Rend au registre ce que le journal a appris avant un redémarrage : sans cela, une révocation
-/// reçue du réseau serait oubliée.
-fn replay(store: &impl Store, registry: &mut Registry) -> Result<(), BuildError> {
-    let anchor: Vec<_> = registry.anchor().collect();
-    for admin in anchor {
-        let entities = store.entities_by_author(&admin)?;
-        for entity in entities.iter().filter(|e| e.cell() == RESERVED_CELL) {
-            for id in store.entity_ops(entity)? {
-                if let Some(op) = store.get(&id)?.filter(|op| op.op().author() == admin) {
-                    registry.admit(&op)?;
+/// reçue du réseau serait oubliée. Rend ce qui doit être dit à l'hôte : les opérations ignorées et
+/// les clés visées par une révocation qui ne compte pas.
+fn replay(store: &impl Store, registry: &mut Registry) -> Result<Vec<Notice>, BuildError> {
+    let mut promoted = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), REPLAY_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            break;
+        };
+        for key in page {
+            let Some(op) = store
+                .get(&key.id)?
+                .filter(|op| op.op().id().cell() == RESERVED_CELL)
+            else {
+                continue;
+            };
+            targets.extend(registry.revocation_target(&op));
+            if !registry.is_anchor(&op.op().author()) {
+                continue;
+            }
+            match registry.admit(&op) {
+                Ok(()) => {}
+                // L'enrôlement ou le droit d'une clé passée depuis dans l'ancre.
+                Err(RegistryError::AdministrationKey(target)) => {
+                    promoted.insert((target, op.id()));
                 }
+                Err(cause) => return Err(BuildError::Registry { op: op.id(), cause }),
             }
         }
+        after = Some(last);
     }
-    Ok(())
+    // Jugées une fois toutes les opérations de l'ancre admises.
+    targets.retain(|key| registry.revocation_horizon(key).is_none());
+    let promoted = promoted
+        .into_iter()
+        .map(|(key, op)| Notice::PromotedKeyOpIgnored { key, op });
+    Ok(promoted
+        .chain(targets.into_iter().map(Notice::RevocationIneffective))
+        .collect())
 }

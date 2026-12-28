@@ -18,6 +18,11 @@ const LIMIT: u64 = 600_000;
 const HALF_LOSS_LIMIT: u64 = 900_000;
 /// Durée pendant laquelle une session établie doit ensuite rester la même.
 const SETTLING: u64 = 200_000;
+/// Plafond des envois d'un réseau, part fixe et part par seconde simulée : un nœud qui émet à
+/// chaque pas fait échouer l'essai au lieu de le laisser durer. Mesuré, séries ignorées
+/// comprises : au plus 9 envois plus 5 par seconde, et 471 en tout ; la part fixe est la marge.
+const SENDS_FLOOR: u64 = 2_000;
+const SENDS_PER_SECOND: u64 = 5;
 
 /// Retard d'une transmission : `min`, plus un tirage d'au plus `jitter`.
 #[derive(Debug, Clone, Copy)]
@@ -230,6 +235,13 @@ impl Network {
             self.air_us[from] += airtime_us(size);
             let rank = self.sent;
             self.sent += 1;
+            let ceiling = SENDS_FLOOR + SENDS_PER_SECOND * self.now / 1_000;
+            assert!(
+                u64::try_from(self.sent).unwrap() <= ceiling,
+                "plafond d'envois dépassé : {} envois à {} ms simulées, plafond {ceiling}",
+                self.sent,
+                self.now
+            );
             if !lost(rank) {
                 self.fly(1 - from, wire);
             }

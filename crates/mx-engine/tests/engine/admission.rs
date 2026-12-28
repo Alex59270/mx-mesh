@@ -10,14 +10,14 @@ use mx_engine::{
     encode_compressed_frame, encode_envelope_frame, encode_name_hint_frame,
     encode_parents_request_frame, Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, Event,
     FrameBudget, HostTime, Ingestion, LinkId, NameHint, Output, ParentsRequest, Refusal,
-    ResolutionTries, RetryLimit, VerifsPerTick,
+    ResolutionTries, RetryLimit,
 };
 use mx_ports::{Frame, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, obs_at, open_link, registry_enrolling, sealed, signer, state_at, stored, FlakyStore,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, obs_at, open_link, refilled_each_ms, registry_enrolling, sealed, signer, state_at,
+    stored, verif_budget, FlakyStore, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -120,7 +120,7 @@ fn deferred(output: &Output) -> usize {
 #[test]
 fn a_burst_over_the_verification_budget_waits_for_the_next_ticks_and_is_all_verified() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(2);
+        config.admission.verif_budget = refilled_each_ms(4);
     });
     let (mut now_inserted, mut now_deferred) = (0, 0);
     for offset in 0..5 {
@@ -130,7 +130,7 @@ fn a_burst_over_the_verification_budget_waits_for_the_next_ticks_and_is_all_veri
     }
     assert_eq!((now_inserted, now_deferred), (2, 3));
     assert_eq!(stored(engine.store()), 2);
-    assert_eq!(engine.next_deadline(), Some(NOW));
+    assert_eq!(engine.next_deadline(), Some(UnixMillis(NOW.0 + 1)));
 
     let first = tick(&mut engine, NOW.0 + 1);
     assert_eq!((inserted(&first), deferred(&first)), (2, 0));
@@ -312,7 +312,7 @@ fn a_resolution_limit_above_the_protocol_ceiling_is_not_a_setting() {
 }
 
 #[test]
-fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimited() {
+fn the_class_0_profile_has_the_documented_values_and_the_default_is_class_2() {
     let profile = EngineConfig::class_0();
     assert_eq!(profile.name_dictionary_capacity.get(), 64);
     assert_eq!(profile.max_clock_drift, ClockDriftMs(600_000));
@@ -321,7 +321,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
     assert_eq!(profile.unverified_wait_capacity.get(), 16);
     assert_eq!(profile.parents_answer_capacity.get(), 8);
     assert_eq!(profile.parents_retry_limit, RetryLimit(3));
-    assert_eq!(profile.admission.max_verifs_per_tick, VerifsPerTick::new(3));
+    assert_eq!(profile.admission.verif_budget, verif_budget(3, 33));
     assert_eq!(
         profile.admission.max_resolution_tries,
         ResolutionTries::new(4).expect("dans la borne")
@@ -332,7 +332,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
     let default = EngineConfig::default();
     assert_eq!(default.state_cache_capacity, None);
     assert_eq!(default.parents_answer_capacity.get(), 64);
-    assert_eq!(default.admission.max_verifs_per_tick, None);
+    assert_eq!(default.admission.verif_budget, verif_budget(256, 10_000));
     assert_eq!(
         default.admission.max_resolution_tries.get(),
         mx_crypto::MAX_RESOLUTION_TRIES
@@ -342,7 +342,7 @@ fn the_class_0_profile_has_the_documented_values_and_leaves_the_default_unlimite
 #[test]
 fn unresolved_frames_cost_no_verification_and_reopening_waits_for_the_budget() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(2);
+        config.admission.verif_budget = refilled_each_ms(4);
     });
     let parent = state(1, Vec::new());
     let children = [
@@ -371,7 +371,7 @@ fn unresolved_frames_cost_no_verification_and_reopening_waits_for_the_budget() {
 #[test]
 fn a_parents_request_is_answered_without_spending_the_budget() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(2);
     });
     let held = state(1, Vec::new());
     deliver_from(&mut engine, LinkId(1), form_0(&held));
@@ -385,7 +385,7 @@ fn a_parents_request_is_answered_without_spending_the_budget() {
 #[test]
 fn a_burst_beyond_the_unverified_capacity_loses_the_oldest_deferred_frames() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(2);
         config.unverified_wait_capacity = NonZeroUsize::new(4).expect("non nul");
     });
     let ids: Vec<OpId> = (0..7).map(obs_id).collect();
@@ -416,14 +416,14 @@ fn composite(frames: &[Frame]) -> Frame {
     Frame { bytes }
 }
 
-/// Envoie `frame` puis enchaîne les `Tick` tant qu'une échéance immédiate reste ; rend les
+/// Envoie `frame` puis enchaîne les `Tick` tant que le prochain jeton est annoncé ; rend les
 /// sorties et les vérifications faites entre deux `Tick`.
 fn drain(engine: &mut TestEngine, frame: Frame) -> (Vec<OpId>, Vec<u64>) {
     let mut before = verifs(engine);
     let mut admitted = inserted_ids(&deliver_from(engine, LinkId(1), frame));
     let mut spent = vec![verifs(engine) - before];
     for at in 1..=16 {
-        if engine.next_deadline() != Some(UnixMillis(NOW.0 + at - 1)) {
+        if engine.next_deadline() != Some(UnixMillis(NOW.0 + at)) {
             break;
         }
         before = verifs(engine);
@@ -446,7 +446,7 @@ fn chain(len: u64) -> Vec<Operation> {
 fn a_composite_over_the_budget_is_verified_over_several_ticks_each_op_once_and_in_order() {
     for capacity in [1, 16] {
         let mut engine = engine_with(|config| {
-            config.admission.max_verifs_per_tick = VerifsPerTick::new(2);
+            config.admission.verif_budget = refilled_each_ms(4);
             config.unverified_wait_capacity = NonZeroUsize::new(capacity).expect("non nul");
         });
         let ops = chain(5);
@@ -464,7 +464,7 @@ fn a_composite_over_the_budget_is_verified_over_several_ticks_each_op_once_and_i
 #[test]
 fn frames_arriving_while_a_composite_waits_are_processed_after_its_rest() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(2);
     });
     let ops = chain(3);
     let (late, behind_hint) = (obs_op(1), obs_op(2));
@@ -492,11 +492,13 @@ fn frames_arriving_while_a_composite_waits_are_processed_after_its_rest() {
 
 #[test]
 fn a_composite_cut_after_a_failed_tick_queues_behind_the_frames_already_waiting() {
-    for (capacity, evictions, expected) in [(16, 0, vec![4, 5, 7]), (2, 1, vec![5, 7])] {
+    // La composite neuve attend derrière les trames de son lien, sans passer devant.
+    let cases = [(16, 0, 3, vec![4, 5, 6, 7]), (2, 1, 2, vec![5, 6, 7])];
+    for (capacity, evictions, waiting, expected) in cases {
         let fail = Rc::new(Cell::new(false));
         let mut config = EngineConfig::default();
         config.frame_budget = FrameBudget(400);
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(2);
+        config.admission.verif_budget = refilled_each_ms(2);
         config.unverified_wait_capacity = NonZeroUsize::new(capacity).expect("non nul");
         let mut engine = Engine::with_access(
             FlakyStore::new(Rc::clone(&fail)),
@@ -531,7 +533,7 @@ fn a_composite_cut_after_a_failed_tick_queues_behind_the_frames_already_waiting(
 
         assert_eq!(
             engine.metrics().levels().deferred_frames,
-            expected.len() as u64,
+            waiting,
             "capacité {capacity}"
         );
         assert_eq!(engine.evicted(), evictions, "capacité {capacity}");
@@ -548,11 +550,11 @@ fn a_composite_cut_after_a_failed_tick_queues_behind_the_frames_already_waiting(
 #[test]
 fn the_ops_a_cut_composite_already_processed_release_their_waiting_child_at_once() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(2);
     });
     let (parent, child) = parent_and_child(1);
     deliver_from(&mut engine, LinkId(1), form_0(&child));
-    tick(&mut engine, NOW.0);
+    tick(&mut engine, NOW.0 + 1);
 
     let output = deliver_from(
         &mut engine,
@@ -567,7 +569,7 @@ fn the_ops_a_cut_composite_already_processed_release_their_waiting_child_at_once
 #[test]
 fn a_neighbour_flooding_composites_over_the_budget_does_not_evict_another_neighbours_rest() {
     let mut engine = engine_with(|config| {
-        config.admission.max_verifs_per_tick = VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(2);
         config.unverified_wait_capacity = NonZeroUsize::new(3).expect("non nul");
     });
     let mut admitted = inserted_ids(&deliver_from(
@@ -584,7 +586,8 @@ fn a_neighbour_flooding_composites_over_the_budget_does_not_evict_another_neighb
 
     admitted.extend(inserted_ids(&tick(&mut engine, NOW.0 + 1)));
 
-    assert_eq!(admitted, vec![obs_id(1), obs_id(2)]);
+    // Le voisin qui inonde n'a que sa part : une vérification, sur sa plus ancienne trame gardée.
+    assert_eq!(admitted, vec![obs_id(1), obs_id(2), obs_id(28)]);
 }
 
 proptest! {
@@ -596,7 +599,8 @@ proptest! {
         budget in 1_usize..5,
     ) {
         let mut engine = engine_with(|config| {
-            config.admission.max_verifs_per_tick = VerifsPerTick::new(budget);
+            config.admission.verif_budget =
+                refilled_each_ms(u32::try_from(2 * budget).expect("petit"));
         });
         let ops = chain(u64::try_from(sizes.iter().sum::<usize>()).expect("petit"));
         let mut frames = ops.iter().map(form_0);

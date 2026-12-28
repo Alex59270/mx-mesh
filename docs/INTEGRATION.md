@@ -55,9 +55,10 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 
 ## 4. Configuration TOML
 
-`NodeConfig::from_file` lit et **valide** le fichier : une clé inconnue, une valeur hors
-bornes ou une fonctionnalité Cargo manquante (par exemple `backend = "redb"` sans la
-fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée.
+`NodeConfig::from_file` lit et **valide** le fichier (`NodeConfig::from_toml` fait de même depuis un
+texte) : une clé inconnue, une valeur hors bornes ou une fonctionnalité Cargo manquante (par
+exemple `backend = "redb"` sans la fonctionnalité `redb`) est une erreur au démarrage, jamais une
+valeur ignorée.
 
 **Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
 et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la cible et
@@ -159,7 +160,7 @@ rustflags = [
 
 | Réglage | Défaut hors classe 0 | Classe 0 |
 |---|---|---|
-| `admission.max_verifs_per_tick` | aucun plafond | 3 |
+| `admission.verif_budget` (rafale, par seconde) | 256, 10 000 | 3, 33 |
 | `admission.max_resolution_tries` | 16 (`MAX_RESOLUTION_TRIES`) | 4 |
 | `unverified_wait_capacity` | 16 | 16 |
 | `parents_wait_capacity` | 64 | 16 |
@@ -191,17 +192,43 @@ rustflags = [
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
   place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
 
-- `max_verifs_per_tick` borne les vérifications de signature entre deux `Tick`, élément par
-  élément. Une trame reçue au-delà est mise en attente (`Ingestion::Deferred`) et traitée par les
-  `Tick` suivants dans l'ordre d'arrivée ; une trame composite coupée ne garde que ses éléments
-  non traités, et un accusé de garde à plusieurs clés candidates reprend à la suivante. La file
-  contient au plus `unverified_wait_capacity` trames (au-delà, les plus anciennes du voisin qui
-  en détient le plus sont évincées) ; `next_deadline` demande alors un `Tick` immédiat. Une
-  opération canonique d'un auteur inconnu (hors cellule réservée), une trame compressée non
-  résolue et une demande de parents ne dépensent rien. L'ouverture d'une forme compressée compte
-  pour une vérification, même si plusieurs candidats en font essayer davantage (au plus
-  `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0, au pire 12
-  vérifications réelles par `Tick` au lieu de 3 (calculé : 3 × 4 essais).
+- `admission.verif_budget` est le seau des vérifications de signature du nœud, en temps monotone
+  (`HostTime::monotonic`) : plein à la création, il rend `per_second` vérifications par seconde,
+  jusqu'à `burst` en réserve ; `None` retire la borne. Un saut de l'horloge murale ne le remplit ni
+  ne le vide. L'hôte doit fournir un temps monotone qui avance : figé, rien ne se remplit et ce qui
+  attend n'est jamais traité.
+  - **Part par lien** : chaque lien ouvert en a une égale ; les liens non ouverts dont des trames
+    attendent en partagent une. Ce qu'une part pleine ne prend pas va aux autres. Un lien seul
+    dispose de toute la rafale ; à deux, de la moitié chacun. Avec plus de parts que `burst`,
+    chacune peut en contenir une et la réserve peut dépasser `burst`. Ouvrir ou fermer un lien ne
+    crée aucune vérification : une part qui entre quand les autres n'ont rien à rendre attend le
+    remplissage, même sur un nœud au repos. C'est le cas d'un lien qui vient de s'ouvrir et de la
+    première trame d'un lien non ouvert.
+  - **Seau vide** : la trame est mise en attente (`Ingestion::Deferred`), derrière celles déjà en
+    attente du même lien, et traitée par un `Tick` ultérieur ; une trame composite coupée ne garde
+    que ses éléments non traités, et un accusé de garde à plusieurs clés candidates reprend à la
+    suivante. La file contient au plus `unverified_wait_capacity` trames (au-delà, les plus
+    anciennes du voisin qui en détient le plus sont évincées : la réconciliation ou le voisin doit
+    les renvoyer). `next_deadline` annonce le prochain jeton : un hôte qui ne l'écoute pas laisse
+    la file attendre. Des trames livrées bien plus vite que `per_second` à `Engine::handle` sont
+    donc perdues une fois la file pleine. La façade `matrix` retient alors les trames de ce
+    voisin dans une file à lui (§7).
+  - **Ce qui ne coûte rien** : une opération canonique d'un auteur inconnu (hors cellule
+    réservée), une trame compressée non résolue et une demande de parents. L'ouverture d'une
+    forme compressée compte pour une vérification, même si plusieurs candidats en font essayer
+    davantage (au plus `max_resolution_tries`). Cet écart est accepté pour le MVP : en classe 0,
+    au pire 4 fois le temps de calcul attendu, soit 60 ms pour une forme (calculé : 4 essais de
+    15 ms), plus que la moitié du processeur.
+
+| Profil (`AdmissionConfig`) | Rafale | Par seconde | Durée supposée d'une vérification |
+|---|---:|---:|---|
+| `class_0()` | 3 | 33 | 15 ms : **hypothèse**, à recalibrer sur carte |
+| `class_1()` | 32 | 1 000 | 0,5 ms : **hypothèse**, à mesurer |
+| `class_2()`, défaut | 256 | 10 000 | environ 47 µs, mesurée sur PC x86_64 (`docs/RESULTATS.md`, tranche 1) |
+| `class_3()` | 16 | 500 | 1 ms : **hypothèse**, à mesurer (WASM) |
+
+  Le débit vise au plus la moitié d'un processeur à la durée supposée. Une machine de classe 1, 2
+  ou 3 plus lente doit abaisser `per_second`.
 - **Auteur inconnu** : sa trame attend dans le tampon des non vérifiées, sans aucune
   vérification de signature ; une signature fausse n'est refusée qu'après l'enrôlement. Elle
   expire ou est évincée comme les autres entrées du tampon.
@@ -220,13 +247,31 @@ rustflags = [
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
   `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
+  - **Façade `matrix`** (§5) : le `Transport` ne dit pas la nature d'un lien, c'est à vous de la
+    déclarer. `neighbor_over(id, LinkKind::Ip)` allume le relais vers ce voisin,
+    `neighbor_over(id, LinkKind::Radio)` et `neighbor(id)` le laissent éteint.
+    `flash_relay(id, true)` ou `flash_relay(id, false)` impose le réglage. C'est le réglage du
+    lien de sortie : sur une chaîne A, B, C, c'est B qui règle son lien vers C. Le réglage est
+    fixé à l'assemblage ; il n'a pas de clé TOML.
+  - **Stockage en panne** : le relais, comme celui de `_mx`, part de l'opération reçue, sans la
+    relire dans le journal. Si l'insertion échoue, `handle` rend une erreur, sans relais ni
+    `Publish`, et une nouvelle réception traite l'opération comme neuve. Après l'insertion,
+    d'autres lectures du journal peuvent encore échouer : `handle` rend alors une erreur et la
+    sortie est perdue, `Publish` compris ; l'opération reste dans le journal et une nouvelle
+    réception la dit déjà présente. Le sort du relais dépend du moment. Panne avant sa mise en
+    file (fusion, détection d'équivoque, recalcul qu'entraîne une opération `_mx`) : rien n'est
+    relayé. Panne après (reprise des opérations en attente, ouverture d'une réconciliation) : le
+    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant. Avec
+    la façade `matrix`, qui s'arrête sur cette panne (§7), il ne part jamais.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
   - **Évitez-le** quand le voisin reçoit déjà l'opération autrement : transport qui route ou
     diffuse lui-même (Meshtastic, MeshCore, Zenoh en mode routé), liens tous directs entre les
     nœuds, plusieurs liens vers le même voisin. Sur un maillage cyclique, l'`OpId` arrête les
-    boucles, mais des copies en double sont émises et coûtent du débit.
+    boucles, mais des copies en double sont émises et coûtent du débit. Avec la façade, déclarez
+    Meshtastic ou MeshCore `Radio` ; pour un lien IP dans un de ces cas, ajoutez
+    `flash_relay(id, false)`. Coût mesuré : `docs/RESULTATS.md` (`#454`, `#565`).
   - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
     que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
     rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
@@ -331,9 +376,13 @@ joint pas une adresse IPv6 avec zone.
 
 Quand le nom complet d'une entité et le contenu ne tiennent pas dans la trame, celle-ci part avec
 l'identifiant court du nom. Un voisin qui ne connaît pas ce nom garde la trame et demande le nom.
-La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus. Le moteur seul en garde
-16 par défaut (`unverified_wait_capacity`), comme la classe 0. Ce n'est pas une clé TOML. La mémoire
-prise par cette file pleine est mesurée dans `docs/RESULTATS.md` (`#519`).
+La façade `matrix` garde **64** trames dans ce cas, tous voisins confondus (une par voisin au-delà
+de 64 voisins). Le moteur seul en garde 16 par défaut (`unverified_wait_capacity`), comme la
+classe 0. Ce n'est pas une clé TOML. La mémoire prise par cette file pleine est mesurée dans
+`docs/RESULTATS.md` (`#519`).
+
+Cette limite porte sur les seuls noms inconnus. La borne de vérifications, elle, fait attendre
+les trames dans une file par voisin (§7).
 
 **Limite.** Plus de 64 objets nouveaux d'un coup sur un lien à 200 o peuvent dépasser la file. La
 plus ancienne trame du voisin qui en détient le plus est alors écartée, **sans signalement**. Son
@@ -397,14 +446,14 @@ l'opérateur n'a pas révoqué la clé du gardien perdu.
 ## 5. Assembler un nœud : `NodeBuilder`
 
 ```rust
-use matrix::{NodeBuilder, NodeConfig};
+use matrix::{LinkKind, NodeBuilder, NodeConfig};
 
 let config = NodeConfig::from_file("mx.toml")?;
 let mut node = NodeBuilder::new(config)
     .adapter(HostAdapter::new(writes_rx, updates_tx)) // §6
     .transport(my_link)                               // votre `Transport`
     .registry(registry)                               // théâtre, ancre, enrôlements et octrois
-    .neighbor(peer_id)                                // un appel par voisin
+    .neighbor_over(peer_id, LinkKind::Ip)             // un appel par voisin
     .build()?;
 ```
 
@@ -414,15 +463,21 @@ let mut node = NodeBuilder::new(config)
 | `adapter(impl Adapter)` | oui | lien avec votre système (§6) |
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
-| `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée |
-| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses opérations `_mx` sont rejouées dans le registre |
+| `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
+| `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non |
+| `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
+| `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
 Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, aucune écriture. Le
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; le journal ne se lit pas ou porte le registre d'un autre théâtre.
+est déclaré deux fois ; `flash_relay` vise un voisin jamais déclaré ; le journal ne se lit pas (un
+journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
+par une clé de l'ancre
+est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
+droits d'une clé devenue clé d'administration (§7).
 
 ## 6. Implémenter `Adapter`
 
@@ -458,35 +513,178 @@ Une révocation à horizon retire aussi ce qui a déjà été reçu : la valeur 
 disparaître (D-138). Le moteur le signale par `Action::Retract(entité)` ; le trait `Adapter` n'a pas
 encore de méthode correspondante (port gelé, D-051), l'appelant de `Engine::handle` traite l'action.
 
+Avec `matrix::Node`, l'hôte reçoit l'action dans les avis de `step`, et ne reçoit un `Retract` que
+si l'entité est encore sans valeur à la fin du pas : une publication du même nom rend caduc le
+`Retract` pas encore rendu, y compris celui qu'un pas en erreur a gardé. `shutdown` et les avis de
+`NodeError::Storage` suivent la même règle.
+
+Un hôte qui publie vers TAK avec `mx-adapter-cot` **doit** passer chaque retrait à la sortie de
+l'adaptateur, sans quoi l'objet retiré est renvoyé à chaque connexion jusqu'à son `stale` :
+
+```rust
+let output = adapter.output(); // avant de confier l'adaptateur au nœud
+// …
+for notice in node.step(clock())? {
+    if let Notice::Action(Action::Retract(name)) = &notice {
+        output.retract(name);
+    }
+    handle(notice);
+}
+```
+
+Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de même. Ce que le
+serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
+
+**Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
+d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
+le serveur jusqu'à son `stale`.
+
+**Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
+et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,
+2026-12-28) : si l'auteur de cette valeur est ensuite révoqué, ou perd son droit d'écriture, tant
+que ce contenu couvre le nom, aucun `Retract` ne vient, et l'objet est encore envoyé jusqu'à son
+`stale`.
+
 L'hôte doit traiter `Action::Publish` et `Action::Retract` comme idempotentes. Un recalcul
 (révocation, retrait ACL) peut republier une valeur inchangée, ou retirer une entité que l'hôte n'a
 jamais reçue : au premier recalcul après un redémarrage, ou, avec `state_cache_capacity` fixée,
 quand le moteur a oublié l'empreinte d'une entité hors cache (au-delà de `4 × capacity`).
+
+### Relier un serveur TAK
+
+`mx-adapter-cot` est un `Adapter` prêt à l'emploi. Une démonstration joue la chaîne entière :
+serveur TAK 1, nœud A, mx, nœud B, serveur TAK 2, dans les deux sens, avec la provenance, les
+refus sur les temps et l'absence d'écho :
+
+```sh
+cargo test -p mx-adapter-cot --test demonstration
+```
+
+Elle tourne sans réseau externe : faux serveurs TLS sur `127.0.0.1`, certificats créés pendant le
+test, nœuds reliés en mémoire. Elle ne prouve rien d'un vrai serveur TAK ni d'un vrai lien radio.
+
+La **réception** est active dès que le client tourne. La **présentation**, que certains serveurs
+exigent avant d'envoyer quoi que ce soit, et la **publication** vers le serveur se règlent :
+
+```rust
+use mx_adapter_cot::{ConnectionId, CotAdapter, CotClient, CotClientConfig, CotLimits, EntityArea};
+
+let area = EntityArea::new("t1", "c42")?;
+let adapter = CotAdapter::new(area, unix_clock, CotLimits::default(), &store)?;
+let (input, output) = (adapter.input(), adapter.output()); // avant de le confier au nœud
+let config = CotClientConfig::new(
+    "tak.exemple:8089",
+    "tak.exemple",                // nom porté par le certificat du serveur
+    &authorities_pem,
+    None,                         // ou le certificat client, pour mTLS
+    ConnectionId::new("tak")?,    // désigne le serveur, le même sur tous ses nœuds
+)?
+.with_presentation("mx-poste-1")?
+.with_publication(output.clone())?; // exige la présentation
+let client = CotClient::start(config, input)?;
+```
+
+L'`adapter` se donne ensuite à `NodeBuilder` (§5) et le nœud se pilote comme au §7. Arrêtez le
+client avant `node.shutdown`, et passez chaque `Retract` à `output` (ci-dessus). La rustdoc du
+crate détaille le client, la réception et la publication ; les limites connues de la publication
+sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus ancienne »).
 
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :
 
 ```rust
-loop {
-    // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
-    let now = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
-    for notice in node.step(now)? {
-        handle(notice); // ce que l'adaptateur et le transport ne portent pas
+// Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
+let clock = || HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
+while !stop_requested() {
+    match node.step(clock()) {
+        // Ce que l'adaptateur et le transport ne portent pas.
+        Ok(notices) => notices.into_iter().for_each(&mut handle),
+        Err(NodeError::Storage { error, notices }) => {
+            notices.into_iter().for_each(&mut handle); // elles ne seront pas rendues deux fois
+            return Err(alert(error)); // le nœud est arrêté : réparer le support
+        }
+        Err(error) => report(error), // erreur du moteur : le nœud continue
     }
     wait_until(node.next_deadline()); // ou jusqu'à une trame ou une écriture
 }
-node.shutdown(now)?;
+// `shutdown` peut aussi rendre `NodeError::Storage`, avec ses notifications.
+node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
 Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-64 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres que
-`Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises ou
-d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne crée
-aucun fil d'exécution en mode A.
+1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
+ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
+crée aucun fil d'exécution en mode A.
+
+**Borne de vérifications : une file par voisin.** La façade garde le seau par défaut
+(`admission.verif_budget`, §4 : 256 d'avance, 10 000 par seconde, part égale par voisin ; pas de
+clé TOML). `step` lit le transport, range chaque trame dans la file de son voisin, puis donne les
+files au moteur à tour de rôle. Un voisin dont la part est vide cesse d'être servi et sa file se
+remplit. Il ne reprend pas seul : les voisins à court de vérifications reprennent ensemble, quand
+une échéance a traité toutes les trames différées ; `next_deadline` annonce l'instant. Un voisin
+resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À prévoir côté hôte :
+
+- **Perte.** Une file garde au plus 1 000 trames et 1 000 × le budget de trame en octets (1,2 Mo
+  avec 1 200 o). Au-delà, les plus anciennes du voisin qui l'a remplie sont jetées, **sans
+  signalement** : elles ne reviennent qu'à la réconciliation. Les éléments d'une trame composite
+  entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
+  perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
+  1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
+  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
+  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
+  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
+  jetterait. À un pas fixe de `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus
+  basse l'emporte :
+  - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
+    émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
+  - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
+    **déclarés**, qu'ils émettent ou non (25 déclarés dont un seul parle, à 50 ms : environ 200
+    par seconde).
+
+  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin.
+- **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
+  du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
+  pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
+- **Arrêt.** `shutdown` jette les trames en file.
+
+À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
+`shutdown` les rend s'il est appelé avant tout `step`) :
+
+- `PromotedKeyOpIgnored` : ancien enrôlement, ancien droit ou ancien retrait de droit d'une clé
+  devenue clé d'administration.
+- `RevocationIneffective` : clé visée par une révocation du journal qui ne compte pas, car le
+  registre rebâti ne la révoque pas. Causes : signataire hors de l'ancre ; signataires de l'ancre
+  trop peu nombreux pour un horizon profond (plus de 24 h) ou pour une clé d'administration ; quota
+  de révocations en solo dépassé. Une clé **ajoutée** à l'ancre peut suffire : dès 3 clés
+  d'administration, le seuil par défaut passe de 1 à 2 signatures. Une révocation qui n'a jamais
+  réuni assez de signatures est signalée à chaque démarrage, et la clé peut n'avoir jamais été
+  révoquée. Si la révocation est voulue, faites-la signer par assez de clés d'administration.
+
+Une clé encore révoquée n'est pas signalée, même à un horizon plus tardif qu'avant. Les autres
+opérations signées hors de l'ancre sont écartées sans signal. Toute opération de registre de
+l'ancre refusée, hors le premier cas, empêche le démarrage (`BuildError::Registry`, qui nomme
+l'opération). Si le premier `step` échoue sur le stockage, ces signalements sont dans les `notices`
+de l'erreur.
 
 `shutdown` fait les écritures que l'adaptateur a en attente puis refuse tout appel. Il ne garantit
-pas leur arrivée : une écriture `Routine` reste dans la file d'émission.
+pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
+pendant ces écritures, `shutdown` rend `NodeError::Storage` et les suivantes restent chez l'hôte.
+
+**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend
+`NodeError::Storage`, qui porte la cause (`error`) et les notifications pas encore rendues
+(`notices`). Une écriture locale en échec y figure en `WriteRejected`. Le nœud est alors arrêté :
+il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau.
+Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
+écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+
+- Rien de ce qui a échoué n'est émis ni publié. Ne concluez pas que rien n'est enregistré : une
+  écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
+- Ce qui a été émis ou publié plus tôt dans le même appel l'était.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
 
@@ -667,7 +865,7 @@ distincts. Le moteur recalcule les entités affectées (immédiat hors classe 0,
 `max_recalc_per_tick` en classe 0), met à jour la garde (`Action::Unsecured` si un gardien perd
 son autorisation) et son filtre de relais dès que le seuil est franchi.
 
-### Chiffrement par lien : actif par défaut en T8 (`mx-crypto-link`, D-089, D-134)
+### Chiffrement par lien : à choisir par l'hôte (`mx-crypto-link`, D-089, D-134, D-240)
 
 Le format d'enveloppe v1 **ne chiffre pas** le contenu ni les en-têtes. Sur un lien nu, un
 observateur lit en clair l'identifiant court (ou le nom complet), la priorité (`Flash`), l'HLC
@@ -678,14 +876,33 @@ M-1).
   application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
   lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
-- **Décorateur `mx-crypto-link` (tranche 8, D-134)** : actif par défaut (*secure by default,
-  opt-out*) dans `[transport.encryption]` : `mode = "noise"` (`Noise_XX`, clé X25519 dédiée
-  attestée par `Signer`, 25 o de plus par trame exactement, voir ci-dessous),
-  `mode = "aead_psk"` (0-RTT pour radio courte, broadcast, unidirectionnel ou MCU : AES-256-GCM
-  +24 à +28 o ou XChaCha20 +42 o), ou
-  `mode = "external"` (opt-out explicite exigeant `reason` non vide si la radio/VPN chiffre déjà,
-  tracé en `WARN`). Ces octets s'ajoutent à l'en-tête du transport hors `transport.frame_bytes`
-  (D-046).
+- **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
+  son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
+  façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
+- **Livré, à clé partagée** : `AeadPskLink`, AES-256-GCM avec une clé de 32 o que l'hôte fournit,
+  vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
+  `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
+  `transport.frame_bytes` au plus égal à ce budget).
+- **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
+  autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
+  `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
+  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un `AeadPskLink`
+  partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
+- **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
+  et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
+  vérifiée, et la raison n'est ni journalisée ni comptée.
+- **Livré, pas encore complet** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o
+  exactement par trame de données et s'emploie selon la règle ci-dessous ; l'hôte le branche
+  lui-même. Ses essais passent par un fil simulé, ni socket ni radio (`#472`). La section
+  `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
+- **Limites du mode à clé partagée** :
+  - pas de rotation de la clé (`#471`) ;
+  - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
+  - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
+    être acceptée une seconde fois ;
+  - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
+    clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
+    clé avant de rouvrir un lien.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
 
@@ -776,9 +993,10 @@ et un nœud capturé expose son journal ainsi que son état local (`docs/SECURIT
 
 ### Intégrité du support local (D-157, D-179)
 
-`mx` suppose le `Store` local non hostile. Au démarrage, il ne re-vérifie pas les signatures Ed25519
-du journal. Les CRC32/CRC64 décidés par D-179 ne sont pas encore livrés ; ils ne protégeront que
-contre la corruption matérielle, pas contre un attaquant qui écrit sur le support
+`mx` suppose le `Store` local non hostile. Au démarrage, `mx-store-redb` contrôle un CRC-32 par
+opération et ne revérifie que les signatures Ed25519 des opérations `_mx` (D-217). La somme détecte
+une ligne abîmée par le matériel, pas la main d'un attaquant qui écrit sur le support : une fausse
+valeur hors `_mx`, une suppression ou une ancienne copie du fichier ne sont pas détectées
 (`docs/SECURITE.md` M-2).
 
 - **Prérequis d'intégration** : l'hôte garantit que le support n'est modifiable que par le
@@ -805,11 +1023,91 @@ restent `enabled: false` par défaut).
 
 ## 10. Cycle de vie
 
-- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`. L'état de
-  garde n'est pas conservé (D-223). Au premier contact avec un voisin, mx réconcilie les
-  journaux.
+- **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
+  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
+  contact avec un voisin, mx réconcilie les journaux.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
+- **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
+  l'hôte au redémarrage.
+- **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
+  `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
+  théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
+  `is_damaged()` vrai désigne le seul cas que la remise à zéro accepte. Un fichier dont la marque
+  `redb` est détruite ne se distingue pas d'un fichier étranger : compté abîmé.
+  Un fichier présent mais de 0 octet est abîmé aussi (`RedbOpenError::Empty`) : ne créez pas
+  d'avance un fichier vide à la place du journal.
+  `open` ne remet jamais à zéro de lui-même.
+- **Remise à zéro, sur ordre de l'opérateur** : `RedbStore::reset(path, theatre, node)` garde
+  l'ancien fichier sous `<path>.damaged-N`, rend un journal neuf avec les seules opérations `_mx`
+  de `theatre` à la signature valide, et un `ResetReport`. Elle juge le fichier comme `open` : un
+  journal abîmé est accepté, quel que soit le nœud ou le théâtre qu'on croit y lire ; un journal
+  sain est refusé (`RedbOpenError::NotDamaged`) sans être touché, comme un fichier sain qui n'est
+  pas à ce nœud. Ne l'appelez pas automatiquement après un échec d'`open`. Ne compilez pas avec
+  `panic = "abort"` : `redb` peut paniquer en lisant le fichier abîmé, et la remise à zéro retient
+  cette panique. Une panique retenue passe quand même par le crochet de panique de l'hôte : avec
+  le crochet par défaut, son message s'affiche sur `stderr`. Le support doit porter des liens
+  physiques : sur FAT ou exFAT, la remise à zéro échoue sans rien remplacer. Il doit aussi offrir
+  des verrous de fichier : si le système ne sait pas prendre celui de `path.lock`, `open` et
+  `reset` rendent `RedbOpenError::Io` sans lire le journal. Chez un hôte qui compile `redb` avec
+  ses assertions de débogage, la remise à zéro peut reprendre moins d'opérations sur des pages
+  abîmées. Dans nos essais, simulés sur PC sous Linux (12 journaux de 1 à 300 insertions, copies où
+  des zones de 64 octets à 64 Kio sont mises à zéro), parmi les copies refusées d'un journal qui
+  contenait des opérations `_mx`, la remise à zéro n'en a repris aucune pour 2 212 copies sur 2 212
+  (processus tué) et pour 1 457 sur 2 503 (journal fermé proprement).
+- **Erreur de lecture du support** : `open` et `reset` échouent par `RedbOpenError::Io`,
+  `is_damaged()` faux. Tant que c'est le journal en place qui se lit mal, rien n'est remplacé. Si
+  l'endroit reste illisible, chaque essai échoue de même. Dans l'ordre :
+  1. copiez le fichier sur un support sain, puis recommencez sur la copie ;
+  2. si la copie échoue aussi, une copie de secours qui met des zéros à la place des endroits
+     illisibles donne un fichier qu'`open` juge abîmé, donc que `reset` accepte, ou qu'il ouvre si
+     les zéros ne touchent rien qu'il lise. Des révocations peuvent manquer après la remise à zéro,
+     voire toutes (voir « Remise à zéro » ci-dessus). Aucun outil de copie n'a été essayé ;
+  3. en dernier recours, gardez l'ancien support et repartez d'un journal neuf : les révocations
+     reçues sont oubliées (`docs/LIMITES.md` L-33), joignez un voisin avant d'écrire.
+
+  Aucune de ces étapes ne garantit de récupérer le journal.
+- **Avertissement après une remise à zéro** : **à chaque démarrage**, lisez la trace avant de
+  donner le journal au nœud, transmettez-la à l'opérateur (**joindre un voisin avant d'écrire**),
+  puis confirmez. La remise à zéro n'ajoute aucune interdiction, mais les opérations `_mx` non
+  reprises sont oubliées jusqu'au rattrapage : révocations, enrôlements et droits, y compris ceux de
+  ce nœud. Deux cas :
+  - l'application donne au `registry` de `NodeBuilder` l'enrôlement et les droits du nœud : il écrit
+    aussitôt, sauf si a été reprise sa propre révocation, ou celle de l'administrateur qui a signé
+    son enrôlement ou ses droits, à un horizon antérieur à cette signature. Un retrait d'un de ses
+    droits, s'il a été repris, s'applique aussi : il n'écrit pas ce que seul ce droit couvrait. Mais
+    si l'application met aussi au `registry` ceux d'une clé révoquée depuis, et que cette révocation
+    n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (`docs/LIMITES.md`
+    L-33) ;
+  - sinon, et si la remise à zéro ne les a pas repris, chaque écriture hors `_mx` est refusée
+    (`WriteRejected`, `AccessDenied`) jusqu'au rattrapage.
+
+  Dans les deux cas, le rattrapage demande un voisin qui a ces opérations dans son journal : il ne
+  transmet pas ce que son application a seulement mis dans son `registry`. Une valeur déjà donnée à
+  l'hôte, perdue avec le journal et non rattrapée, ne produit aucun `Retract` si son auteur est
+  révoqué ensuite.
+
+  Tant que la confirmation n'est pas faite, l'avertissement revient : il peut être vu deux fois, il
+  n'est pas perdu. Une seconde remise à zéro avant la confirmation remplace l'avertissement par le
+  sien ; les deux anciens fichiers restent.
+
+  ```rust,ignore
+  let mut journal = RedbStore::open(path, theatre, node)?;
+  if let Some(report) = journal.pending_reset() {
+      operator.warn(&report.to_string())?; // votre canal vers l'opérateur
+      journal.acknowledge_reset()?;
+  }
+  let node = builder.store(journal).build()?;
+  ```
+
+- **Fichiers du journal** : `path`, `path.lock` (verrou) et, le temps d'une création ou d'une
+  remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
+  journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
+  aucune table est remplie par `open` de la même façon.
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
+  0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
+  Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être (D-225).
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au

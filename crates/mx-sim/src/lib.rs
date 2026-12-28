@@ -172,6 +172,12 @@ impl SimEngine {
         on_engine!(&self.inner, engine => engine.deactivated())
     }
 
+    /// Voir [`Engine::evicted`].
+    #[must_use]
+    pub fn evicted(&self) -> u64 {
+        on_engine!(&self.inner, engine => engine.evicted())
+    }
+
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
         on_engine!(&self.inner, engine => engine.awaiting_recalc())

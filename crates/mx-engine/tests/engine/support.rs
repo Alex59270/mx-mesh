@@ -8,7 +8,10 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp,
 };
 use mx_crypto::{author_fingerprint, name_short_id, open, open_compressed, seal, Ed25519Signer};
-use mx_engine::{decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId, Output};
+use mx_engine::{
+    decode_frame, Action, Engine, Event, FrameBody, HostTime, LinkId, Output, VerifBudget,
+    VerifBurst, VerifsPerSecond,
+};
 use mx_ports::{
     AccessPolicy, CustodyPolicy, Frame, Inserted, Reconciler, Scheduler, Signer, Store, StoreError,
     SyncKey,
@@ -355,12 +358,14 @@ pub(crate) fn stored<S: Store>(store: &S) -> usize {
     store.sync_keys(None, usize::MAX).expect("lecture").len()
 }
 
-/// `MemStore` dont l'insertion échoue tant que `fail` vaut vrai.
+/// `MemStore` dont l'insertion échoue tant que `fail` vaut vrai, la lecture d'une opération tant que
+/// `fail_get` vaut vrai.
 #[derive(Debug)]
 pub(crate) struct FlakyStore {
     inner: MemStore,
     pub(crate) fail: Rc<Cell<bool>>,
     pub(crate) fail_scan: Rc<Cell<bool>>,
+    pub(crate) fail_get: Rc<Cell<bool>>,
 }
 
 impl FlakyStore {
@@ -369,7 +374,13 @@ impl FlakyStore {
             inner: MemStore::new(),
             fail,
             fail_scan: Rc::new(Cell::new(false)),
+            fail_get: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// Le journal, lisible même quand la lecture est en échec.
+    pub(crate) fn inner(&self) -> &MemStore {
+        &self.inner
     }
 }
 
@@ -382,6 +393,9 @@ impl Store for FlakyStore {
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        if self.fail_get.get() {
+            return Err(StoreError::Corrupted);
+        }
         self.inner.get(id)
     }
 
@@ -402,6 +416,75 @@ impl Store for FlakyStore {
             return Err(StoreError::Corrupted);
         }
         self.inner.sync_keys(after, limit)
+    }
+}
+
+/// Lectures servies par un [`CountingStore`].
+#[derive(Debug, Default)]
+pub(crate) struct Reads {
+    pub(crate) get: Cell<usize>,
+    pub(crate) heads: Cell<usize>,
+    pub(crate) entity_ops: Cell<usize>,
+}
+
+impl Reads {
+    pub(crate) fn reset(&self) {
+        self.get.set(0);
+        self.heads.set(0);
+        self.entity_ops.set(0);
+    }
+
+    /// `(get, heads, entity_ops)` depuis la dernière remise à zéro.
+    pub(crate) fn totals(&self) -> (usize, usize, usize) {
+        (self.get.get(), self.heads.get(), self.entity_ops.get())
+    }
+}
+
+fn count(counter: &Cell<usize>) {
+    counter.set(counter.get().saturating_add(1));
+}
+
+/// `MemStore` qui compte ses lectures d'opérations.
+#[derive(Debug, Default)]
+pub(crate) struct CountingStore {
+    inner: MemStore,
+    pub(crate) reads: Rc<Reads>,
+}
+
+impl Store for CountingStore {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        self.inner.insert(op)
+    }
+
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        count(&self.reads.get);
+        self.inner.get(id)
+    }
+
+    fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        count(&self.reads.heads);
+        self.inner.heads(entity)
+    }
+
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        self.inner.latest_obs(entity)
+    }
+
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        self.inner.missing_parents()
+    }
+
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        self.inner.sync_keys(after, limit)
+    }
+
+    fn ops_by_prefix(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
+        self.inner.ops_by_prefix(prefix)
+    }
+
+    fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        count(&self.reads.entity_ops);
+        self.inner.entity_ops(entity)
     }
 }
 
@@ -484,4 +567,17 @@ fn read_sent_body(body: FrameBody, observer: &Observer<'_>) -> Sent {
         }
         other => panic!("une enveloppe unitaire attendue, obtenu {other:?}"),
     }
+}
+
+/// Seau de `burst` vérifications rendant `per_second` vérifications par seconde.
+pub(crate) fn verif_budget(burst: u32, per_second: u32) -> Option<VerifBudget> {
+    Some(VerifBudget::new(
+        VerifBurst::new(burst)?,
+        VerifsPerSecond::new(per_second)?,
+    ))
+}
+
+/// Seau de `burst` vérifications, de nouveau plein une milliseconde plus tard.
+pub(crate) fn refilled_each_ms(burst: u32) -> Option<VerifBudget> {
+    verif_budget(burst, burst.saturating_mul(1_000))
 }

@@ -12,8 +12,8 @@ use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, obs_at, open_link, open_link_at, registry_enrolling, sealed, set, signer, state_at,
-    REFERENCE_HLC, REFERENCE_SEED,
+    host, name, obs_at, open_link, open_link_at, refilled_each_ms, registry_enrolling, sealed, set,
+    signer, state_at, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -408,7 +408,7 @@ fn waiting_levels_count_every_parked_operation_and_deferred_frame() {
     assert_eq!(snapshot(&engine).levels().awaiting_parents, 2);
 
     let mut limited = engine_with(|config| {
-        config.admission.max_verifs_per_tick = mx_engine::VerifsPerTick::new(1);
+        config.admission.verif_budget = refilled_each_ms(1);
     });
     open_link(&mut limited, LINK);
     for offset in 1..=3 {

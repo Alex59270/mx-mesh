@@ -1488,7 +1488,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-063 : adaptateur Cursor-on-Target `mx-adapter-cot` en tranche 9
 
-- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125
+- **Statut** : acceptée (questions/04, Q14) ; complétée par D-125 et D-213
 - **Contexte** : le brief demande un adaptateur XML CoT → opérations `obs`, avec jeux de
   test. Un événement CoT fait souvent plusieurs centaines d'octets, son `uid` admet des
   caractères hors de `[a-z0-9_-]`, et sa péremption (`stale`) donne une date de fin.
@@ -2441,7 +2441,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-112 : statut des décisions tenu à jour ; validation a posteriori des décisions proposées
 
-- **Statut** : acceptée (2026-12-08, cadrage de la documentation, chantier D)
+- **Statut** : acceptée (2026-12-08, cadrage de la documentation, chantier D) ; complétée par D-238
 - **Contexte** : audit de `docs/DECISIONS.md` : 23 décisions restées « proposées », dont 21
   appliquées dans le code (preuves vérifiées sur `main`) ; D-005, D-012, D-020 et D-039 ne
   disaient pas que D-087 les amende ; D-064 ne citait pas le chiffrement d'en-tête de D-089 et
@@ -2689,7 +2689,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-125 : adaptateur CoT direct, bidirectionnel sur TCP
 
 - **Statut** : acceptée (2026-12-14, cadrage de l'adaptateur CoT de la tranche 9) ;
-  complétée par D-211
+  amendée par D-231 ;
+  complétée par D-211, D-213 et D-229
 - **Contexte** : D-063 prévoit `mx-adapter-cot`, indépendant de Q-2b, pour convertir du CoT
   XML en `obs` compactes. HYDRIS documente maintenant sa propre interopérabilité CoT
   bidirectionnelle, mais le plugin natif mx ↔ HYDRIS reste à vérifier selon D-061 et Q-2b.
@@ -2792,7 +2793,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   (par exemple une resynchronisation). À réexaminer quand l'usage d'un nom sera distinct de
   l'activité de son entité, ou quand la durée d'inactivité dépendra de l'entité.
 
-
 ## D-129 : 1ʳᵉ revue d'architecture post-T3 : maintien de D-017 et 6 approfondissements pré-T4
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, D-052) ; maintient D-017, amende
@@ -2886,6 +2886,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   figé pour tous les matériels.
 - **Conséquences** : justifie `#![no_std]` + `alloc` (D-129), l'indexation disque `redb` (T7a)
   et l'ajout d'une cible contrainte dans les futurs benchmarks (`docs/RESULTATS.md`).
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-132 : audit `Q-2b` sur `projectqai/hydris@cf304aa` : HYDRIS optionnel (`T9b`/`T14`), CoT prioritaire (`T9a`)
 
@@ -2949,7 +2952,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-134 : chiffrement de lien fourni par `mx` (`mx-crypto-link`, 3 modes opt-out) en tranche 8
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 2) ; amende D-089 ;
-  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226 et D-228
+  complétée par D-145, D-147, D-153, D-197, D-198, D-212, D-226, D-228 et D-240
 - **Contexte** : D-089 laissait le chiffrement de lien à la charge exclusive de l'intégrateur
   (menace M-1). Or un intégrateur peut chiffrer son seul contenu applicatif tout en laissant le
   lien nu (métadonnées `mx` visibles), tandis qu'un lien déjà chiffré (MANET AES-256, WireGuard,
@@ -3791,7 +3794,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-166 : porte de la preuve du besoin : trois entretiens comptés avant le cadrage de la tranche 6
 
-- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143 ; complétée par D-179
+- **Statut** : acceptée (2026-12-20, choix de l'utilisateur) ; amende D-143 ; complétée par D-179 ;
+  amendée par D-238
 - **Contexte** : D-143 verse le résultat des entretiens au cadrage de la tranche 6 et, sans
   preuve, écrit que la suite reste justifiée par la recherche seule. Au 2026-12-20, aucun
   entretien n'est tenu ; le kit est prêt (`docs/recherche/p19-kit-2026-12-19/`). La tranche 5
@@ -4125,7 +4129,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-178 : relecture croisée multi-modèles permanente et durcissement du parallélisme même-crate
 
 - **Statut** : acceptée (2026-12-22, clôture et `/retro` de la tranche 5b, choix de
-  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ; amendée par D-186
+  l'utilisateur) ; amende définitivement D-100 ; remplace D-173 ; complète D-109 ;
+  amendée par D-186 ; complétée par D-233
 - **Contexte** : l'essai de relecture croisée multi-modèles mené sur la tranche 5b (D-173) a
   couvert 11 PR (`#325`, `#334` à `#338`, `#341`, `#343` à `#346`) et a intercepté de vrais
   défauts critiques avant fusion sur 7 PR sur 11 (logique de protocole, recalcul après révocation
@@ -4163,21 +4168,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-143, D-147, D-157, D-158 et D-166 ;
   amendée par D-201 et D-224 ;
-  précisée par D-217
-- **Contexte** : le 2026-12-22, trois entretiens civils distincts ont été menés et consignés dans
-  `docs/recherche/p19-kit-2026-12-19/` (`entretien-01-drones-autonomes.md`, Fort / Intégrable ;
-  `entretien-02-moyens-essai-drones.md`, Moyen / Intégrable sous réserve MTU LoRa ;
-  `entretien-03-veille-acoustique.md`, Faible / Intégrable ; `suivi.md` 3/3), franchissant la porte
-  D-166 sans outrepassement (d'autres entretiens se poursuivent en parallèle). En parallèle, la
-  ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`, `mx-metrics`, simulateur
-  étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations IBLT/FEC, console
-  `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin critique vers le MVP
-  (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts O(N) cachés dans
-  `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient les mesures T6.
+  précisée par D-217 et D-238
+- **Contexte** : au 2026-12-22, trois entretiens civils distincts menés, fiches conservées hors du
+  dépôt, franchissant la porte D-166 sans outrepassement (d'autres entretiens se poursuivent en
+  parallèle).
+  En parallèle, la ligne T6 du plan accumulait l'équivalent de deux tranches (`mx-sync`,
+  `mx-metrics`, simulateur étendu, lots, garde-fou horloge, benchmark taille/cargaison, évaluations
+  IBLT/FEC, console `#144` Phase 1 et stockage Flash MCU `#342`), au risque de diluer le chemin
+  critique vers le MVP (`T7a`/`T8`/`T9a`). Par ailleurs, l'audit interne a mis en évidence des coûts
+  O(N) cachés dans `stored_registry_operations` et `Registry::within_solo_quota` qui fausseraient
+  les mesures T6.
 - **Décision** :
   - **porte D-166 franchie** : aucune décision d'outrepassement n'est nécessaire ; les enseignements
-    terrain (flotte 2–10 drones MANET IP saturé 10 Hz + `Flash`, balises ESP32-S3 LoRa, stations
-    acoustiques sans GPS) guident les scénarios et la grille de mesure T6 ;
+    terrain (flotte 2–10 drones, lien IP saturé, 10 Hz + `Flash`, balises LoRa, environnement
+    sans GNSS) guident les scénarios et la grille de mesure T6 ;
   - **découpage en deux tranches séquencées `T6a` et `T6b`** :
     - **T6a (socle & chiffre clé n° 2)**, livrée dans l'ordre de fusion strict : **(0)** correctifs
       de performance préalables (`stored_registry_operations` sans scan complet du journal, cache
@@ -4197,11 +4201,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
       verdict du **critère FEC** (D-067) et **console d'observation `tools/mx-console/` Phase 1**
       (`#144`, D-136) ;
   - **stockage Flash classe 0 (`#342`) reporté en T7a** (avec les règles de quotas et de purge ; ou
-    prototype borné sans GC hors format de production si nécessaire pour l'essai ESP32-S3 `#2`,
-    sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est précisée
-    (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé contre la
-    corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal au boot
-    (un relais ne dispense jamais un pair distant de vérifier à la réception).
+    prototype borné sans GC hors format de production si nécessaire pour un essai terrain sur
+    ESP32-S3, sans bloquer T6a/T6b ni `#283`). La frontière de confiance du stockage local est
+    précisée (cohérente avec D-157 / L-17) : le `Store` local est supposé non hostile, protégé
+    contre la corruption matérielle par CRC32/CRC64 sans re-vérification Ed25519 de tout le journal
+    au boot (un relais ne dispense jamais un pair distant de vérifier à la réception).
 - **Alternatives écartées** : conserver une unique tranche T6 monolithique incluant `#342` et
   `#144` ; re-vérifier les 1 280 signatures Ed25519 au démarrage sur MCU (plusieurs secondes de
   blocage).
@@ -4213,7 +4217,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
   l'utilisateur) ; amende D-130 ; complète D-046, D-051, D-086, D-163 et D-174 ;
-  complétée par D-198 et D-204 ; amendée par D-201
+  complétée par D-198 et D-204 ; amendée par D-201 ; précisée par D-238
 - **Contexte** : la note de recherche `docs/recherche/tailles-trames-liens-2026-12-22.md` (PR
   `#352`) montre que les plafonds radio réels forment un continuum (`51, 115, 184, 233, 242, 255,
   256, 340, 383, 464, 500, 1 232, 1 472, 1 500 o`), que le moteur applique encore un unique
@@ -4255,7 +4259,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fragmentation dans le cœur pour LoRaWAN `51/115 o` ; comprimer le nom sur tous les liens y
   compris `1 200 o`.
 - **Conséquences** : `GLOSSARY.md` ajoute *Budget par lien*, *Budget mx utile* et *Frontière de
-  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant l'essai terrain `#2`.
+  Pareto* ; la mesure du MTU réel sur ESP32-S3 est un prérequis avant un essai terrain.
 
 ## D-181 : extension `mx-ports` (D-051) et protocole `mx-sync` (trame `06`) en tranche 6a
 
@@ -4294,14 +4298,14 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-182 : simulateur réaliste T6a et garde-fou d'horloge physique locale (`Action::ClockFault`)
 
 - **Statut** : acceptée (2026-12-22, cadrage `/grill-with-docs` de la tranche 6, choix de
-  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185 et D-187 ; complétée
-  par D-205
+  l'utilisateur) ; précise D-055 et D-151 ; précisée par D-184, D-185, D-187 et D-238 ;
+  complétée par D-205
 - **Contexte** : la perte i.i.d. (Bernoulli) et la latence fixe de `mx-transport-sim` masquent les
-  rafales radio, le *bufferbloat* sous saturation concurrente (entretien #1 Doodle Labs + vidéo) et
-  les biais de réémission. Par ailleurs, en environnement GNSS-denied (entretiens #1 et #3), un
-  reset RTC à 1970 ou un saut en cours d'exécution menace la monotonie HLC, tandis que le maximum
-  global des HLC du `Store` est empoisonnable par un pair compromis (`state` sans plafond de dérive,
-  D-137) et qu'une longue extinction légitime ne doit pas déclencher de faux positif.
+  rafales radio, le *bufferbloat* sous saturation concurrente et les biais de réémission. Par
+  ailleurs, en environnement GNSS-denied, un reset RTC à 1970 ou un saut en cours d'exécution menace
+  la monotonie HLC, tandis que le maximum global des HLC du `Store` est empoisonnable par un pair
+  compromis (`state` sans plafond de dérive, D-137) et qu'une longue extinction légitime ne doit pas
+  déclencher de faux positif.
 - **Décision** :
   - **`mx-transport-sim` / `mx-sim` (T6a)** : ajout du temps de sérialisation (`frame_bytes × 8 /
     débit`), d'une file de service bornée distinguant `Dropped` (file pleine) de `Lost` (canal),
@@ -4353,7 +4357,6 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   une fonction pure, déjà admise par D-087).
 - **Conséquences** : la liste blanche de `xtask` et `docs/ARCHITECTURE.md` §4.1 portent `sha2` pour
   `mx-sync`.
-
 
 ## D-184 : câblage de `mx-sync` dans `mx-engine`, fermeture des sessions d'un pair et preuves du quorum d'horloge
 
@@ -4410,10 +4413,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `ClockGuardConfig` porte `late_threshold` (`None` : `max_clock_drift`),
   `late_concordance`, `early_threshold` et `early_concordance` ; `Engine` gagne
   `confirm_wall_clock`.
+
 ## D-186 : branche d'intégration par chaîne d'issues, relecture allégée, gabarit de PR réduit
 
 - **Statut** : acceptée (2026-12-23, choix de l'utilisateur, allègement de la méthode) ; amende
-  D-109 et D-178 sur le rythme de la relecture ; complète D-122
+  D-109 et D-178 sur le rythme de la relecture ; complète D-122 ; complétée par D-233
 - **Contexte** : une issue coûtait 8 à 10 étapes (annonce, PR, deux relectures, verdict détaillé,
   gabarit de six sections), répétées pour chaque issue d'une chaîne « blocked by ». L'essai D-178
   garde sa valeur : la relecture croisée interceptait de vrais défauts avant fusion.
@@ -5160,6 +5164,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   son lien retarderait les `Flash` des autres) ; plafond en classe 0 seulement.
 - **Conséquences** : un lien au crédit désactivé (UDP sans débit déclaré, D-196) n'a pas de borne
   directe en octets. L'état ajouté compte dans les 450 Ko de D-194.
+- **Précision (2026-12-27, choix de l'utilisateur, #487)** : chaque part du seau de vérifications
+  peut en contenir au moins une d'avance. La rafale totale du nœud peut donc dépasser celle de sa
+  classe : environ 11 en classe 0 avec 10 voisins (10 liens et la part des liens non ouverts).
 
 ## D-203 : réglages de `mx-sync` livrés ensemble, puis comparaison d'un et de deux initiateurs
 
@@ -5283,7 +5290,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-208 : données par lien du moteur en tables triées
 
-- **Statut** : proposée (2026-12-26, `#503`) ; amende D-194
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#503`) ; amende D-194
 - **Contexte** : avec `#404` et `#455` réunies, la marge sous les 450 Ko de D-194 tombe à environ
   1,1 Ko (émulateur, signature calculée). Chaque `BTreeMap<LinkId, _>` de `mx-engine` instancie
   son propre code d'arbre. D-194 avait écarté les « tables plates hybrides », un lot plus large
@@ -5345,7 +5352,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-211 : reprise de la dernière heure CoT après un redémarrage : relue dans l'observation mx
 
-- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#181`) ; complète D-125 ;
+  complétée par D-213
 - **Contexte** : D-125 refuse un événement CoT dont `time` est antérieur ou égal au dernier connu
   pour le même UID, mais seulement pendant la vie du processus. Il restait à choisir d'où vient
   cette référence après un redémarrage.
@@ -5426,6 +5434,46 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   de rouvrir. La diffusion n'a pas de destinataire à authentifier : ce mode la refuse.
   `external` et AEAD-PSK refusent tous deux un budget sous 200 o (D-198).
 
+## D-213 : adaptateur CoT : encodage du contenu, dépendances et garde-fous de la réception
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#528`) ; complète D-063, D-125 et
+  D-211 ; complétée par D-229 et D-231
+- **Contexte** : D-063 et D-125 fixent les champs du contenu et le PRD `#179` sa borne de 196 o et
+  le nom, sans le détail de l'encodage. Avant de recevoir des événements (`#182`), il restait à
+  fixer les dépendances de l'adaptateur, le sort d'un `time` lointain, l'emploi de TLS et la
+  lecture de la référence de D-211.
+- **Décision** :
+  - **contenu** : tableau CBOR canonique, sans flottant, dans l'ordre version (1), UID (1 à 64
+    octets UTF-8), connexion (32 octets au plus), type (32 octets au plus), `time`, `stale`
+    (millisecondes Unix), latitude, longitude (×10⁷), `hae`, `ce`, `le` (centimètres ; absent =
+    `null` CBOR, choix de l'utilisateur du 2026-12-27, qui remplace la valeur 999999 fixée d'abord
+    par le PRD `#179`). `start` n'est pas conservé. 196 o au plus ; un contenu trop gros est
+    refusé, jamais coupé ;
+  - **« inconnu » de CoT** : pour `hae`, `ce` et `le`, la valeur CoT `9999999.0` se lit comme
+    absente, donc `null` (choix de l'utilisateur du 2026-12-27) ;
+  - **dépendances autorisées de l'adaptateur** : `quick-xml` ; `rustls` avec `ring`, sans les
+    options par défaut ; `rcgen` en test seulement ;
+  - un événement dont `time` dépasse de plus de 10 minutes l'heure de l'adaptateur est refusé ;
+  - TLS est obligatoire hors tests ;
+  - le magasin est lu à la construction de l'adaptateur, avant de le confier au nœud ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : une observation renvoyée par un voisin
+    avec un `time` à plus de 10 minutes dans le futur ne sert pas de référence ; l'UID est traité
+    comme inconnu tant que c'est le cas, jugé à chaque événement, et l'événement normal suivant
+    passe ;
+  - complément du 2026-12-27 (choix de l'utilisateur) : à la borne d'UID suivis, une observation
+    expirée (`stale` <= maintenant) n'occupe plus de place, à la relecture du magasin non plus.
+    Contrepartie : un événement plus ancien mais non expiré du même objet peut alors passer.
+- **Alternatives écartées** : accepter un `time` lointain (il bloquerait l'UID jusqu'à cette
+  date) ; faire republier par le nœud ses observations au premier pas, pour tous les hôtes (la
+  façade ne change pas) ; TCP sans TLS hors des tests ; 999999 pour dire « absent » (5 octets, et
+  une vraie valeur de 9999,99 m impossible à porter).
+- **Conséquences** :
+  - l'encodage est décrit dans la documentation du crate `mx-adapter-cot`, pas dans
+    `docs/FORMAT.md` : aucun octet du format mx ne change ;
+  - le contenu le plus long fait 179 o. Avec un nom de 40 o, une trame de 200 o porte au plus 102 o
+    de contenu, avec l'identifiant court du nom, et 69 o avec le nom complet (mesure :
+    `crates/mx-adapter-cot/tests/frame.rs`).
+
 ## D-214 : journal persistant : index en mémoire, rechargé au démarrage
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; précise
@@ -5456,7 +5504,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-216 : journal abîmé : refus de démarrer, remise à zéro sur ordre explicite
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complétée
-  par D-222
+  par D-222 et D-230
 - **Contexte** : repartir d'un journal vide fait oublier les révocations reçues : un nœud révoqué
   pourrait être de nouveau accepté.
 - **Décision** :
@@ -5541,7 +5589,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-222 : après une remise à zéro : tout est permis, avec un avertissement
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-216
+  D-216 ; complétée par D-230 et D-239
 - **Contexte** : après l'ordre explicite de D-216, certaines révocations peuvent être
   irrécupérables. Un nœud qui écrit un `state` avant d'avoir rattrapé un voisin peut aussi
   déclencher à tort `Action::Equivocation` chez ses pairs (déduit du code, pas encore testé) ;
@@ -5827,6 +5875,108 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   pertes, ou voisin muet sur un lien lent aux retards variables) ; un cookie (un échange de plus,
   et sans effet contre qui entend le canal).
 
+## D-229 : adaptateur CoT : présentation facultative au serveur TAK
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#569`) ; complète D-125 et D-213 ;
+  complétée par D-231
+- **Contexte** : l'adaptateur n'envoyait rien au serveur. OpenTAKServer 1.8.4 n'envoie ses objets à
+  un client qu'après un premier événement qui porte un nom : mesuré, le client reste connecté sans
+  rien recevoir. `taky` 0.10 n'en a pas besoin.
+- **Décision** :
+  - sur réglage seulement, le client envoie un événement de présentation à chaque connexion, une
+    fois le serveur authentifié. Sans réglage, aucun événement n'est envoyé ;
+  - son type est `t-x-takp-q`, un message de service, et non une unité : mx ne doit pas apparaître
+    sur la carte ;
+  - il porte un nom choisi par l'opérateur, de 1 à 64 octets, qui sert aussi d'UID. Il ne contient
+    ni position réelle, ni donnée de mx ;
+  - la réception et l'arrêt n'attendent jamais cet envoi.
+- **Alternatives écartées** : se présenter comme une unité (visible en 0°, 0°) ; toujours se
+  présenter (le serveur le transmet aux autres clients) ; ne rien envoyer (OpenTAKServer
+  inutilisable).
+- **Conséquences** : les autres clients du serveur peuvent recevoir ce nom ; l'effet sur un vrai
+  ATAK n'est pas connu. Deux clients au même nom peuvent être confondus par le serveur. L'envoi des
+  objets de mx vers TAK reste à faire (D-125).
+
+## D-230 : remise à zéro : seulement un journal abîmé, et un avertissement qui survit à une coupure
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-216 et D-222
+- **Contexte** : une identité lue dans un journal abîmé peut être fausse : un seul bit suffit à
+  faire lire un autre nœud ou un autre théâtre, et refuser ce journal bloquerait l'opérateur. D-216
+  ne dit pas ce que devient un journal sain. Une coupure juste après la mise en place du journal
+  neuf ferait perdre l'avertissement de D-222.
+- **Décision** :
+  - la remise à zéro juge le fichier comme l'ouverture ;
+  - **journal abîmé** : acceptée, quelle que soit l'origine lue. L'ancien fichier est gardé entier ;
+    seules les opérations `_mx` du théâtre demandé, à la signature valide, sont reprises ;
+  - **journal sain** : refusée par une erreur claire, sans rien toucher. Un fichier sain d'un autre
+    nœud ou d'un autre théâtre, ou une base `redb` qui n'est pas un journal, reste refusé aussi. Un
+    fichier que `redb` ne reconnaît pas est compté abîmé : il ne se distingue pas d'un journal à
+    l'en-tête détruit ;
+  - **avertissement** : le journal neuf porte une trace du nombre d'opérations reprises et de
+    l'ancien fichier. Seule une confirmation de l'hôte l'efface ;
+  - l'hôte lit cette trace **à chaque démarrage**, transmet l'avertissement à l'opérateur, puis
+    confirme.
+- **Alternatives écartées** : refuser un journal abîmé qui semble venir d'ailleurs (un vrai journal
+  du nœud resterait bloqué) ; remettre à zéro un journal sain (un ordre donné par erreur ferait
+  repartir le nœud sans ses données) ; documenter seulement la perte de l'avertissement ; une trace
+  dans un fichier à part (une coupure pourrait laisser l'un sans l'autre).
+- **Conséquences** : l'hôte peut voir l'avertissement deux fois, si une coupure survient avant sa
+  confirmation, mais il ne le perd pas. Une seconde remise à zéro avant la confirmation le remplace
+  par le sien ; les deux anciens fichiers restent. Un hôte qui ne lit pas la trace ne le voit pas.
+  Un chemin donné par erreur vers un journal abîmé d'un autre nœud le met de côté, sans le perdre.
+
+## D-231 : adaptateur CoT : publication vers TAK, sans boucle d'écho
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#183`) ; amende D-125 ; complète
+  D-213 et D-229
+- **Contexte** : D-125 limite la publication aux « entités CoT suivies par cette connexion » et
+  l'interdit vers la connexion d'origine. Lu à la lettre, rien ne partirait jamais. Le contenu ne
+  garde ni l'indicatif, ni les détails, ni `how`. Et l'origine seule ne coupe pas toutes les
+  boucles : après une coupure, un autre nœud peut réécrire le même objet avec une autre origine.
+- **Décision** :
+  - **objets** : un nœud publie vers son serveur tout objet CoT valide de l'espace configuré,
+    reçu par lui ou par un autre nœud, sauf si son origine est ce serveur. Ce qui n'est pas un
+    contenu CoT valide n'est jamais publié ;
+  - **identifiant de connexion** : il désigne le serveur, pas le nœud. Tous les nœuds reliés au
+    même serveur utilisent le même ; deux serveurs différents en ont deux différents ;
+  - **types** : positions et repères seulement (`a-…`, `b-m-p` et `b-m-p-…`) ;
+  - **jamais** : un objet expiré au moment de l'envoi, un `time` à plus de 10 minutes dans le
+    futur, un UID qui ne correspond pas au nom de l'entité ;
+  - **règle contre les boucles** : pour chaque connexion et chaque UID, le nœud retient le plus
+    grand `time` reçu de ce serveur ou envoyé à ce serveur, et ne publie qu'un `time` strictement
+    plus grand. Un événement reçu dont le `time` est à plus de 10 minutes dans le futur ne compte
+    pas. Un nœud envoie donc au plus une fois le même `time` d'un objet par connexion ;
+  - **après une reconnexion** : cette mémoire repart de zéro ; la présentation part la première,
+    puis la dernière valeur de chaque objet non expiré, puis les changements. Pendant une coupure,
+    seule la dernière valeur de chaque objet est gardée ;
+  - **contenu émis** : `time`, `stale`, type et position d'origine ; l'UID sert de nom affiché ;
+    `how` vaut toujours `h-g-i-g-o`, car la source est perdue et `m-g` annoncerait un GPS ;
+  - **réglage** : désactivée par défaut. L'activer sans la présentation de D-229 est une erreur de
+    configuration ;
+  - **précision de D-229** : la réception et l'arrêt n'attendent pas qu'un envoi soit parti, mais
+    peuvent attendre l'essai d'écriture en cours, 250 ms au plus. À l'arrêt, deux essais au plus :
+    celui en cours, puis l'annonce de fermeture TLS.
+- **Alternatives écartées** : choisir une liste de serveurs d'origine (un réglage de plus, facile à
+  oublier) ; un identifiant par nœud (deux nœuds d'un même serveur se renverraient ses objets) ; ne
+  renvoyer que les changements après reconnexion (un serveur redémarré resterait incomplet) ;
+  publier tous les types (sans détails, une discussion serait vide) ; transporter l'indicatif
+  (change le contenu : décision séparée) ; garder la mémoire anti-boucle sur disque (un doublon ne
+  justifie pas une écriture par envoi).
+- **Conséquences** :
+  - le serveur TAK, et ceux qui le lisent, voient tous les objets CoT publiés de l'espace ;
+  - **doublons possibles, jamais sans fin** : même UID et même `time`, une fois par nœud et par
+    connexion, après un redémarrage, une reconnexion, une coupure du réseau mx, si deux nœuds
+    publient en même temps vers un serveur, ou si la mémoire bornée déborde. La réception refuse
+    déjà un `time` égal (D-125) ;
+  - un tel doublon peut remplacer sur la carte l'indicatif et les détails par l'UID, jusqu'à
+    l'événement suivant de la source. Même risque si les deux serveurs sont déjà fédérés hors de
+    mx ;
+  - deux serveurs au même identifiant ne s'échangent rien ; un serveur sous deux identifiants
+    reçoit des doublons. mx ne le détecte pas, et l'origine n'est pas authentifiée ;
+  - un nœud resté coupé peut envoyer une position plus ancienne que celle du serveur, tant qu'il
+    n'a pas reçu la plus récente. Effet sur un ATAK réel inconnu ;
+  - un objet retiré de mx ou supprimé dans TAK reste affiché ailleurs jusqu'à son `stale`.
+
 ## D-232 : certificats d'un lien Zenoh en QUIC
 
 - **Statut** : acceptée (2026-12-27, choix de l'utilisateur, `#477`) ; complète D-058 et D-199
@@ -5852,3 +6002,113 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   la liste des autorités publiques du web, sans réglage pour les retirer. Un certificat délivré par
   l'une d'elles pour ce nom ou cette adresse serait donc accepté aussi. `mx-crypto-link` couvre ce
   cas.
+
+## D-233 : un relecteur au moins aussi fort que l'auteur, qui essaie et qui prouve
+
+- **Statut** : acceptée (2026-12-27, choix de l'utilisateur) ; complète D-178 et D-186 ;
+  complétée par D-237
+- **Contexte** : D-178 demande un modèle distinct de l'auteur, sans dire lequel ; les fiches des
+  relecteurs indiquaient Sonnet, comme celle de `dev-tdd`. Une seconde relecture de `#562`, avec des
+  sondes exécutées, a trouvé deux défauts importants que la première n'avait pas vus (`#588`,
+  `#589`). Une étude publiée indique qu'un relecteur plus faible que l'auteur peut dégrader un code
+  juste ; elle porte sur un petit banc en Python (arXiv 2607.21656).
+- **Décision** :
+  1. **Modèle** : le relecteur est distinct de l'auteur et au moins aussi fort que lui. L'auteur
+     étant Sonnet, les fiches `relecteur-*` passent à Opus. Si l'auteur est lui-même un Opus,
+     l'orchestrateur choisit au lancement un autre modèle de force au moins égale, sinon il demande
+     à l'utilisateur : seule exception, avec un relecteur sans fiche, à l'interdiction de passer un
+     paramètre `model`.
+  2. **Essai ciblé** : sur un sujet important (chaîne sensible qui change du code, réseau, stockage,
+     reprise après panne), au moins un relecteur exécute un essai que les tests de la PR ne font
+     pas, dans une copie jetable. Ailleurs, l'essai est facultatif.
+  3. **Preuve** : tout bloquant ou important porte un essai, une commande, le chemin exact dans le
+     code avec ce qui le fait échouer, ou la règle ou le critère enfreint avec son emplacement.
+     Sans preuve, la remarque est notée « à vérifier » et reste mineure.
+  4. **Indépendance** : l'orchestrateur ne donne au relecteur ni avis ni résultat à croire.
+  5. **Emplacement** : le détail est dans `docs/agents/relecture.md`, que tout relecteur lit.
+- **Alternatives écartées** : ajouter un relecteur de plus (plus cher, gain non mesuré) ; un essai
+  exécuté pour chaque PR, même simple ; faire relire Sonnet par Sonnet (lèverait D-178).
+- **Conséquences** : une relecture avec essai dure plus longtemps. L'orchestrateur mesure le gain
+  au `/retro` qui suit la dixième PR relue ainsi, depuis la ligne « relecture » de chaque verdict :
+  défauts, fausses alertes, tours de correction et coût.
+  Point de départ, du 25 au 27 décembre 2026 : 107 verdicts sur 77 PR, 25 refus sur 23 PR, 9
+  bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
+  trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
+  cher trouve autant de défauts sur nos cas réels.
+
+## D-237 : méthode des agents, un essai mesuré et des critères de retour
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-233
+- **Contexte** : `dev-tdd` est en Sonnet pour son prix, sans comparaison sur nos tickets. Les
+  décisions disent rarement ce qui les ferait revoir. La skill `red-team-slice` ne prévoit que son
+  format complet, trop lourd pour une seule question. Les entretiens menés ne remplacent pas un
+  essai du produit par des utilisateurs de TAK.
+- **Décision** :
+  1. **Relecture** : aucune nouvelle règle avant le bilan de D-233 sur dix PR.
+  2. **Essai de codage**, après ce bilan : dix tickets comparables, cinq codés par Sonnet à
+     l'effort habituel, cinq par Opus à l'effort bas. Les tickets sont mis par paires (taille,
+     crate), puis tirés au sort avant le lancement. Ni chiffrement, ni format, ni règles. Le même
+     modèle de relecteur sert aux dix, distinct des deux auteurs et au moins aussi fort qu'eux. On
+     compare le coût, les défauts bloquants et importants, les tours de correction et la durée. Le
+     résultat est présenté à l'utilisateur, qui choisit ; d'ici là, la fiche `dev-tdd` ne change
+     pas.
+  3. **Critère de retour** : toute nouvelle décision finit par « On y revient si »
+     (`docs/agents/domain.md`).
+  4. **Red team** : le mode court devient le défaut de `red-team-slice` ; le mode complet reste
+     pour une tranche entière ou un gel de format.
+  5. **Utilisateurs de TAK** : deux ou trois essais du produit par des opérateurs civils (D-124),
+     selon `docs/recherche/essai-utilisateurs-tak.md`. L'utilisateur prend seul les contacts.
+- **Alternatives écartées** : passer `dev-tdd` à Opus sans mesure ; compléter toutes les anciennes
+  décisions (long, et beaucoup ne seront jamais rouvertes) ; supprimer la red team, qui a déjà
+  changé des choix.
+- **Conséquences** : cinq tickets par modèle ne montrent qu'un gros écart. Les relectures de
+  l'essai peuvent coûter plus cher que d'habitude.
+- **On y revient si** : à la moitié de l'essai, Opus coûte au moins 20 % de plus par ticket sans
+  réduire ni les tours ni les défauts (l'essai s'arrête) ; ou si deux red teams courtes manquent
+  un défaut grave trouvé ensuite.
+
+## D-238 : fiches d'entretien conservées hors du dépôt
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-166 ; complète D-112
+- **Contexte** : le dépôt est public, et des fiches d'entretien n'ont pas à y figurer. D-166 compte
+  un entretien si sa ligne de `suivi.md` est remplie, et D-112 interdit de réécrire le corps d'une
+  décision.
+- **Décision** :
+  - les fiches, leurs verdicts et le suivi détaillé sont conservés hors du dépôt. `suivi.md` ne
+    garde qu'une attestation : trois entretiens civils tenus le 2026-12-22 avec trois organisations
+    distinctes, comptés selon D-166, grilles remplies. La porte de D-166 reste franchie ;
+  - par exception à D-112, les détails d'entretien sont retirés du corps de D-179, D-180 et D-182,
+    sans changer aucun choix, seuil ni règle. Cette exception ne vaut que pour la confidentialité,
+    et chaque emploi demande l'accord de l'utilisateur.
+- **Alternatives écartées** : garder les fiches dans le dépôt.
+- **Conséquences** : les entretiens suivants suivent la même règle.
+
+## D-239 : après une remise à zéro : aucune interdiction ajoutée, mais des droits parfois perdus
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-222
+- **Contexte** : le titre de D-222 dit « tout est permis ». Or une remise à zéro peut perdre
+  l'enrôlement et les droits du nœud. Si l'application ne les fournit pas, ses écritures hors `_mx`
+  sont alors refusées, comme celles de tout nœud sans droits.
+- **Décision** : la remise à zéro n'ajoute aucune interdiction. Si l'enrôlement ou les droits du
+  nœud n'ont été ni récupérés, ni fournis d'avance par l'application, ses écritures hors `_mx` sont
+  refusées jusqu'à ce qu'un voisin qui les a dans son journal les lui transmette.
+- **Alternatives écartées** : dispenser le nœud de ses droits jusqu'au rattrapage (il admettrait
+  chez lui des écritures que ses voisins refuseraient).
+- **Conséquences** : l'application qui veut écrire aussitôt fournit l'enrôlement et les droits au
+  `registry` de `NodeBuilder`. Si elle y met aussi ceux d'une clé révoquée depuis, dont la
+  révocation n'a pas été reprise, cette clé est de nouveau acceptée jusqu'au rattrapage (L-33).
+
+## D-240 : chiffrement de lien livré par étapes : aucun mode par défaut avant `noise`
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; complète D-134
+- **Contexte** : D-134 fait de `noise` le mode par défaut dès la tranche 8. Le mode à clé partagée
+  et `external` sont livrés avant lui.
+- **Décision** : tant que `noise` n'est pas complet (`#472`), aucun mode n'est choisi par défaut ;
+  l'hôte indique `aead_psk` ou `external`, et un programme du dépôt qui ouvre un lien refuse de
+  démarrer sans ce choix. `noise` redevient le défaut quand il est livré.
+- **Alternatives écartées** : attendre `noise` pour livrer les autres modes ; choisir `aead_psk`
+  par défaut (il faut une clé que seul l'hôte peut donner).
+- **Conséquences** : un hôte qui branche un transport sans l'envelopper émet en clair ;
+  `docs/INTEGRATION.md` §9 et `docs/SECURITE.md` M-1 le disent.
+- **On y revient si** : `noise` est livré et relu (`#472` fermée), ou si le premier essai réel
+  montre qu'un hôte a émis en clair faute d'avoir choisi un mode.

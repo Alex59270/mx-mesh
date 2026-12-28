@@ -11,7 +11,8 @@
 //!
 //! `cargo run --release --manifest-path tools/mesure-alloc/Cargo.toml` (voir
 //! `scripts/mesures-classe0.sh`). Variable : `MX_SEEDS` (10). Argument `purge` : la seule mesure
-//! de la purge CRDT (`src/purge.rs`).
+//! de la purge CRDT (`src/purge.rs`) ; `files` : la seule mesure d'une file pleine de la façade
+//! (`src/files.rs`).
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -20,6 +21,7 @@ use mx_engine::EngineConfig;
 
 #[cfg(test)]
 mod file_noms;
+mod files;
 mod purge;
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/scenario.rs"]
 mod scenario;
@@ -142,14 +144,14 @@ struct Heap {
 }
 
 fn measure(config: &EngineConfig, workload: Workload) -> Heap {
-    let per_tick = scenario::verifs_per_tick(config);
+    let bounded = scenario::bounds_verifs(config);
 
     let mut generator = Generator::new(workload);
     let revocation = generator.revocation();
     let base = live();
     let mut node = scenario::node(*config, &generator);
     reset_peak();
-    scenario::admit_all(&mut node, &mut generator, per_tick);
+    scenario::admit_all(&mut node, &mut generator, bounded);
     let ingest_peak = peak() - base;
     let stable = live() - base;
     reset_peak();
@@ -224,14 +226,14 @@ fn report(label: &str, config: &EngineConfig, entities: usize, ops: usize, seeds
 /// Même découpage de tas que [`measure`], pour le protocole de la tranche 5b (retrait ACL ou
 /// révocation d'administrateur au seuil `k_admin = 2`).
 fn measure_5b(config: &EngineConfig, workload: scenario_5b::Workload) -> Heap {
-    let per_tick = scenario_5b::verifs_per_tick(config);
+    let bounded = scenario_5b::bounds_verifs(config);
 
     let mut generator = scenario_5b::Generator::new(workload);
     let frames = generator.trigger_frames();
     let base = live();
     let mut node = scenario_5b::node(*config, &generator);
     reset_peak();
-    scenario_5b::admit_all(&mut node, &mut generator, per_tick);
+    scenario_5b::admit_all(&mut node, &mut generator, bounded);
     let ingest_peak = peak() - base;
     let stable = live() - base;
     reset_peak();
@@ -299,6 +301,10 @@ fn report_5b(config: &EngineConfig, workload: scenario_5b::Workload, seeds: u64)
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("purge") {
         purge::report();
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("files") {
+        files::report();
         return;
     }
     let seeds: u64 = std::env::var("MX_SEEDS")
@@ -622,11 +628,7 @@ mod tests {
         let config = EngineConfig::class_0();
         let mut generator = Generator::new(workload);
         let mut node = scenario::node(config, &generator);
-        scenario::admit_all(
-            &mut node,
-            &mut generator,
-            scenario::verifs_per_tick(&config),
-        );
+        scenario::admit_all(&mut node, &mut generator, scenario::bounds_verifs(&config));
 
         let admin = Ed25519Signer::from_seed(ADMIN_A);
         let after_every_op = Hlc::from_raw(HLC_BASE + 1_000_000);

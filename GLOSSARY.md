@@ -46,9 +46,9 @@ et niveau). Un nouveau commit le rend périmé (D-099).
 _À éviter_ : stamp, visa, attestation
 
 **Relecture croisée** :
-Règle permanente (D-178, issue de l'essai D-173) : sur chaque pull request, les deux axes de
-`code-review` (Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a
-écrit la pull request.
+Règle permanente (D-178, amendée par D-186, complétée par D-233) : les axes de `code-review`
+(Standards et Spec) sont relus par un fournisseur ou modèle distinct de celui qui a écrit la pull
+request, et au moins aussi fort que lui.
 _À éviter_ : double relecture (les deux axes étaient déjà séparés)
 
 **Point d'extension** :
@@ -180,8 +180,15 @@ des temps de validité et une position. TAK Protocol v1 peut représenter les m�
 en Protocol Buffers. CoT ne prouve pas l'identité de l'émetteur de l'événement (D-063, D-125).
 
 **Identifiant de connexion CoT** :
-Étiquette configurée pour une connexion TCP à un serveur CoT ; elle est conservée avec l'UID
-CoT à titre de provenance et ne constitue pas une identité authentifiée (D-125).
+Étiquette configurée qui désigne un serveur CoT, et non le nœud qui s'y relie : la même pour
+tous les nœuds d'un serveur, une par serveur (D-231). Elle est conservée avec l'UID CoT à titre
+de provenance et ne constitue pas une identité authentifiée (D-125).
+
+**Présentation** (CoT) :
+Événement de service `t-x-takp-q` que l'adaptateur envoie, sur réglage, à chaque connexion, sous
+un nom choisi par l'opérateur ; sans position réelle ni donnée de mx (D-229). La publication vers le
+serveur l'exige (D-231).
+_À éviter_ : annonce, salut, enregistrement
 
 **Provenance CoT** :
 UID de l'événement CoT et identifiant de la connexion configurée par laquelle il a été reçu.
@@ -232,9 +239,10 @@ l'opération ou le hachage (D-019, D-038). Vaut 1 ; fixe, jamais choisie par l'a
 _À éviter_ : version du format (ambigu avec la version d'enveloppe)
 
 **Opération vérifiée** (`VerifiedOp`) :
-Opération, son `OpId` et son attestation, après vérification ; seul type admis dans le
-`Store`. Construite par `VerifiedOp::assume_verified`, réservé à `mx-crypto` et aux tests,
-ce que contrôle `xtask` (D-025, D-035, D-041).
+Opération, son `OpId` et son attestation, vérifiée à la réception ou signée par le nœud ; seul
+type admis dans le `Store`. Construite par `VerifiedOp::assume_verified`, réservé à
+`mx-crypto`, aux tests et à `mx-store-redb`, qui relit son journal sans revérifier les
+signatures hors `_mx` ; ce que contrôle `xtask` (D-025, D-035, D-041, D-217).
 _À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
 **Opération en attente** :
@@ -281,12 +289,12 @@ _À éviter_ : liste noire
 **Relais `Flash`** :
 Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçue d'un autre lien et
 nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
-(D-053, D-195).
+(D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
-de relances, vérifications par `Tick` et résolutions plafonnées. Les valeurs sont dans
+de relances, débit de vérifications et résolutions plafonnés. Les valeurs sont dans
 `docs/INTEGRATION.md` §4 (D-131, D-142).
 _À éviter_ : mode léger
 
@@ -704,7 +712,8 @@ _À éviter_ : fenêtre TCP, quota de lien
 **Seau de travail** :
 Réserve qui se remplit avec le temps et que le moteur dépense pour vérifier une signature ou
 répondre à une réconciliation ; vide, le travail attend. Borne un débit de calcul, là où le crédit
-d'octets en vol borne une émission (D-202).
+d'octets en vol borne une émission (D-202). Chaque lien ouvert garde une part égale du seau des
+vérifications.
 _À éviter_ : quota par `Tick`, limiteur
 
 ## Garde

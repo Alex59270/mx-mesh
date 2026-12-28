@@ -14,14 +14,19 @@ que mx fait, ce qui est reporté.
   de l'entité, la priorité, l'HLC et l'empreinte d'auteur. Ces identifiants sont stables : il peut
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
-- **Parade retenue.** En tranche 8, `mx` fournit le décorateur de `Transport` `mx-crypto-link`
-  actif par défaut (*secure by default, opt-out*, D-134) : `Noise_XX` avec clé X25519 dédiée
-  attestée par `Signer` sur lien unicast, `AEAD-PSK` rotatif 0-RTT (AES-256-GCM / XChaCha20 sur
-  MCU) sur radio courte/broadcast/unidirectionnel, et `external` opt-out explicite avec `reason`
-  obligatoire si la radio/VPN chiffre déjà (`docs/INTEGRATION.md` §9).
+- **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
+  (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Livré mais pas encore
+  complet : le mode `noise` (`NoiseLink`, `#472`), essayé sur un fil simulé seulement. Aucun mode
+  n'est choisi par défaut : un hôte qui branche son transport sans l'envelopper émet en clair, sans
+  avertissement.
+- **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
+  révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
+  du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
-- **Statut.** Parade conçue (D-134, implémentation T8) ; chiffrement E2E reporté (tranche 15).
+- **Statut.** Parade partielle en T8 : `AEAD-PSK` et `external` livrés, `noise` à terminer
+  (`#472`) ; chiffrement E2E reporté (tranche 15).
 
 ## M-2 : capture du dictionnaire de noms et de l'état local au repos (D-093, D-128, D-157)
 
@@ -38,8 +43,12 @@ que mx fait, ce qui est reporté.
   défaut si un intégrateur l'exige (D-157).
 - **Statut.** Parade mémoire dictionnaire implémentée en T3 (`#125`) ; chiffrement au repos et
   intégrité du `Store` local acceptés en v1 comme responsabilité de l'hôte (D-157, D-179, L-17 ;
-  CRC32/CRC64 contre la corruption matérielle seulement, sans re-vérification Ed25519 au démarrage
-  sur MCU ; un pair distant re-vérifie toujours à la réception).
+  un pair distant re-vérifie toujours à la réception). `mx-store-redb` détecte une ligne abîmée par
+  son CRC-32 et revérifie à l'ouverture les seules signatures `_mx` (D-217). Il vérifie aussi les
+  sommes de `redb` sur tout le fichier et refuse un journal abîmé sans le modifier ; ces sommes ne
+  sont pas cryptographiques. Restent non détectés
+  une fausse valeur hors `_mx` écrite avec une somme juste, une suppression et une ancienne copie du
+  fichier.
 
 ## M-3 : clé d'administration capturée (L-3 ; D-107, D-113, D-135, D-175)
 
@@ -113,10 +122,12 @@ que mx fait, ce qui est reporté.
   signés individuellement : un pair hostile peut masquer la perte d'un voisin ou fausser la
   mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
 - **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
-  atténué face aux observateurs et injecteurs externes dès la tranche 8 par le chiffrement
-  authentifié de lien `mx-crypto-link` (D-134).
+  atténué face aux observateurs et injecteurs externes, depuis la tranche 8, sur les seuls liens
+  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`, D-134).
+  Aucun mode n'est actif par défaut (D-240).
 - **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
-- **Statut.** Risque accepté en v1 (atténué en externe dès T8 ; réévalué en T15).
+- **Statut.** Risque accepté en v1 (atténué en externe depuis T8 sur les seuls liens enveloppés par
+  l'hôte ; réévalué en T15).
 
 ## M-8 : déni de service par amplification de requêtes ou saturation CPU (L-13, L-15 ; D-129, D-131)
 
@@ -128,8 +139,8 @@ que mx fait, ce qui est reporté.
   taille de trame bornée en T2–T3 ; **pré-T4 (D-129)** : indexation $O(\log N)$ dans
   `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
   `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
-  compté) et budget de trame par lien et par `Tick` (L-13) ; le plafond `max_verifs_per_tick`
-  par classe matérielle (D-131) est hors du périmètre de cette PR.
+  compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
+  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert.
 - **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
 - **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
 
@@ -164,8 +175,8 @@ que mx fait, ce qui est reporté.
   vérifier la signature (L-10). Côté processus, un hook `PreToolUse` en échec ou un mot
   reconstruit par le shell échappe au filet brut de `guard-hook` (L-11, L-12).
 - **Parade retenue.** Dans ce dépôt, `xtask check-deps` interdit mécaniquement tout appel à
-  `assume_verified` hors `mx-crypto` et tests (D-025, D-035) ; côté GitHub, la protection de
-  branche et la porte `code-review` (D-122) doublent les hooks locaux.
+  `assume_verified` hors `mx-crypto`, `mx-store-redb` et tests (D-025, D-035, D-217) ; côté GitHub,
+  la protection de branche et la porte `code-review` (D-122) doublent les hooks locaux.
 - **Reporté.** Documenter la restriction dans `mx-core` rustdoc / réexaminer le scellement si
   `mx-core` est publié séparément sur crates.io (tranche 15).
 - **Statut.** Atténuée mécaniquement dans le dépôt ; vigilance maintenue pour usage externe.
@@ -200,7 +211,28 @@ que mx fait, ce qui est reporté.
 - **Statut.** Format, signature et comptage disponibles (#292) ; règle d'horizon appliquée à
   la réception ; retrait après coup des accusés déjà comptés et `Action::Unsecured` livrés (#294).
 
-## M-14 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
+## M-14 : le serveur CoT voit les objets publiés (D-231)
+
+- **Menace.** Avec la publication activée, le serveur TAK, et tous ceux qui le lisent, reçoivent
+  la position de chaque objet CoT publié de l'espace, y compris ceux venus d'autres nœuds et
+  d'autres serveurs. L'origine d'un objet n'est pas authentifiée.
+- **Parade retenue.** La publication est désactivée par défaut et se règle par client. Le serveur
+  est authentifié par TLS avant tout envoi.
+- **Non traité.** Aucun filtre par objet ni par destinataire : activer la publication vers un
+  serveur, c'est lui confier les positions et repères de tout l'espace.
+- **Révocation.** L'hôte retire l'objet de la sortie à chaque `Action::Retract`
+  (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
+  affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
+- **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
+  #591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
+  d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir
+  vers le serveur jusqu'à son `stale`.
+- **Contenu à l'UID d'un autre objet.** Il est ignoré, et la dernière valeur valide reste à
+  publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
+  révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne
+  vient, et l'objet est encore envoyé jusqu'à son `stale`.
+
+## M-15 : empêcher l'ouverture d'un lien chiffré, ou charger le nœud, sans clé (D-226, D-228)
 
 - **Menace.** Le premier message d'une poignée de main et une trame de données illisible ne
   prouvent rien : un tiers sans clé peut en émettre, pour empêcher un lien de s'ouvrir, faire

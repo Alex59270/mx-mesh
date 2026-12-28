@@ -1,6 +1,6 @@
 ---
 name: red-team-slice
-description: Revue contradictoire multi-modèles d'une tranche, d'un sous-système ou d'un pré-cadrage : avocat du diable, vérification ligne par ligne dans le code par sous-agents, veille sur sources primaires, débat en 2 tours avec un autre modèle, et sondes empiriques / mini-benchmark jetable.
+description: Revue contradictoire (mode court par défaut pour une question, mode complet pour une tranche) multi-modèles d'une tranche, d'un sous-système ou d'un pré-cadrage : avocat du diable, vérification ligne par ligne dans le code par sous-agents, veille sur sources primaires, débat en 2 tours avec un autre modèle, et sondes empiriques / mini-benchmark jetable.
 ---
 
 # Red-team d'une tranche ou d'un sous-système (`red-team-slice`)
@@ -11,22 +11,41 @@ Complète `/grill-with-docs` (cadrage amont), `code-review` (relecture de diff) 
 - avant le pré-cadrage d'une tranche risquée (`T7a` stockage/purge, `T8` transport/AEAD, gel `format-v1.0`) ;
 - pour auditer l'interaction entre deux briques développées séparément (ex. `mx-custody × mx-sync`).
 
+## Choisir le mode (D-237)
+
+- **Court, par défaut** : une question, une décision ou un défaut.
+- **Complet** : une tranche entière, l'interaction de plusieurs briques, ou un gel de format.
+
+## Mode court
+
+1. **Question** : une phrase, et le résultat qui ferait changer d'avis, écrits avant tout essai.
+2. **Lecture** : les décisions, limites et lignes de code concernées, sans sous-agent. Deux ou trois
+   critiques au plus, chacune avec `fichier:ligne`.
+3. **Essai** : un banc jetable pour la critique la plus grave, avec un témoin (voir les règles).
+4. **Second avis** : un échange en deux tours avec un autre modèle (étape 4 du mode complet).
+5. **Rapport** : 150 lignes au plus, verdict en premier.
+
+La veille externe et les sous-agents ne servent que si la question ne peut pas être tranchée sans eux.
+
 ## Règles impératives
 
 - **Lecture seule** dans l'arbre principal (`git status` reste propre ; `main` jamais modifié).
 - **Aucune affirmation gratuite** : chaque soupçon est vérifié dans le code (`fichier:ligne`) et chaque référence externe est vérifiée sur la source primaire (code GitHub, RFC, article).
+- **Témoin obligatoire** : tout banc est d'abord lancé sur un cas au résultat connu et sur la version actuelle. Si le témoin ne donne pas le résultat attendu, aucun chiffre du banc n'est cité.
+- **Conclusion obligatoire** : « à traiter avant le MVP : oui ou non », avec la raison en une phrase.
+- **Rapport privé** : écrit dans le dossier que donne l'orchestrateur, hors du dépôt. Ni branche, ni commit, ni poussée.
 - **L'utilisateur tranche seul** : ce skill ne modifie pas `docs/DECISIONS.md` et ne lance aucune PR sans son accord explicite.
 - **Périmètre borné en mode multi-goulots** : si l'audit couvre 3 à 5 goulots d'un coup, lancer au plus 1 sous-agent de lecture par goulot et regrouper le débat contradictoire en **un seul** échange en 2 tours consolidé.
-- **Nettoyage en fin de run** : fermer tous les sous-agents / tâches de fond, supprimer les worktrees jetables (`exp/bench-*`) et retirer le worktree temporaire d'archivage (la branche locale `recherche/red-team-<date>` conserve le rapport sans toucher `main`).
+- **Nettoyage en fin de run** : fermer tous les sous-agents / tâches de fond, supprimer les worktrees jetables (`exp/bench-*`).
 
-## Protocole en 5 étapes
+## Mode complet : protocole en 5 étapes
 
 ### 1. Avocat du diable initial & fraîcheur des chiffres (orchestrateur)
 Lire en parallèle :
 - les décisions `D-NNN` concernées dans `docs/DECISIONS.md` ;
 - les limites `L-NN` dans `docs/LIMITES.md` ;
 - les chiffres publiés dans `docs/RESULTATS.md` (**vérifier le commit mesuré vs `HEAD`** pour détecter les chiffres périmés ou régressions silencieuses) ;
-- les contraintes terrain et attentes du projet (`docs/ARCHITECTURE.md` §1–2, `docs/PLAN.md`, entretiens `docs/recherche/p19-kit-*/`).
+- les contraintes terrain et attentes du projet (`docs/ARCHITECTURE.md` §1–2, `docs/PLAN.md`, entretiens P19, fiches hors du dépôt ; kit `docs/recherche/p19-kit-*/`).
 
 Formuler **4 à 6 critiques franches** confrontant les décisions prises, les chiffres réels et les besoins terrain (inclure les décisions anciennes qui ne sont pas des sciences infuses).
 
@@ -51,7 +70,7 @@ Toujours **vérifier les sources primaires** (ex. `no_std` réel, modèle de tra
 ### 4. Débat contradictoire multi-modèles (2 tours)
 Confronter le diagnostic étayé à un **second modèle indépendant en lecture seule** :
 - depuis Gemini/Antigravity : `claude -p --output-format json --permission-mode plan` puis `--resume <session_id>` (via redirection de fichier ou heredoc `<<'EOF'` pour éviter l'interprétation des backticks) ;
-- depuis Claude Code : sous-agent / worker Gemini en lecture seule.
+- depuis Claude Code : `agy -p "$(cat question.md)" --mode plan --output-format json`, puis la même commande avec `--resume <identifiant de conversation>` pour le tour 2. Si `agy` ne répond pas, un sous-agent Claude d'un autre modèle, et le rapport le dit.
 
 - **Tour 1** : présenter la thèse d'avocat du diable + les preuves code ; demander au contradicteur :
   1. Où le diagnostic est **vrai et grave** ;
@@ -67,7 +86,7 @@ Confronter le diagnostic étayé à un **second modèle indépendant en lecture 
   - build ELF `thumbv7em-none-eabihf` + rejeu Renode natif + top symboles (`readelf -sW`) si la classe 0 est dans le périmètre ;
   - test de fumée `cargo +nightly fuzz` (15–30 s/cible, `-rss_limit_mb=512`) sur les décodeurs touchés (sans le présenter comme une preuve d'absence de DoS) ;
   - mini-benchmark comparatif (`--release`, 3 graines, < 3 min) si un levier mérite d'être chiffré avant arbitrage.
-- **Archivage propre & rapport de synthèse** (écrit sur une branche locale dédiée `recherche/red-team-<date>` via un worktree temporaire supprimé ensuite, zéro modification de `main`) structuré en 5 sections :
+- **Rapport de synthèse** (règle « Rapport privé »), verdict en premier, structuré en 5 sections :
   1. **Conclusions prouvées** (mesures + code, et excès corrigés pendant le débat) ;
   2. **État de l'art vérifié** (ce qui est réutilisable vs les mythes démontés) ;
   3. **Décisions `D-NNN` et limites `L-NN`** : à rouvrir maintenant / à préparer / à garder intactes ;
