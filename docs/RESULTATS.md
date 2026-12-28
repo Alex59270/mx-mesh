@@ -5122,12 +5122,12 @@ MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash script
 #489, qui change les demandes de parents.
 
 **Verdict.** Le défaut est **0** (choix de l'utilisateur, 2026-12-28) et le réglage
-`custody_ack_delay` reste. Contre une attente nulle, sur 30 graines et jusqu'à l'horizon du scénario, 1 s
-retire 25 % des signatures d'accusés et 19 % de leurs octets (30 graines sur 30), mais le délai
-médian avant `Secured` monte : écart apparié médian de +2,2 s (les médianes du tableau passent de
-21,2 à 30,5 s), 22 graines sur 30, test des signes p = 0,016. D-204 attendait au plus 1 s. Les
-octets totaux (−1,8 %, p = 0,10) et le pire délai (p = 0,59) ne sont pas tranchés. 100 ms ne
-regroupe rien ; 500 ms regroupe moins et retarde autant ou plus (écart apparié +4,1 s).
+`custody_ack_delay` reste. Contre une attente nulle, sur 30 graines et jusqu'à l'horizon du
+scénario, 1 s retire 25 % des signatures d'accusés et 19 % de leurs octets (30 graines sur 30), mais
+le délai médian avant `Secured` monte : écart apparié médian de +2,2 s (les médianes du tableau
+passent de 21,2 à 30,5 s), 22 graines sur 30, test des signes p = 0,016. D-204 attendait au plus
+1 s. Les octets totaux (−1,8 %, p = 0,10) et le pire délai (p = 0,59) ne sont pas tranchés. 100 ms
+ne regroupe rien ; 500 ms regroupe moins et retarde autant ou plus (écart apparié +4,1 s).
 
 **Retour après coupure sous 15 % de pertes** (**simulé**, banc non publié : aucune commande du
 dépôt ne le rejoue ; 20 graines de pertes, une durée de coupure, base `d5947f5`). Avec 1 s,
