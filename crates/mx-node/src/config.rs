@@ -1,19 +1,25 @@
 //! Fichier de configuration d'un nœud, et tout ce qu'il désigne, lu et jugé avant toute
 //! connexion.
 
+use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix::mx_core::{Hlc, PublicKey};
+use matrix::mx_core::{EntityPrefix, EntityPrefixError, Hlc, NodeId, PublicKey};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::ports::{AccessPolicy, Signer};
 use mx_adapter_cot::{
     AreaError, ClientIdentity, ConnectionId, CotClientConfig, EntityArea, FieldError, Uid,
 };
+use mx_crypto_link::{KeyId, LinkBudget, Psk, Reason};
 use serde::Deserialize;
 
+use crate::epoch;
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
+use crate::hex;
 use crate::rights::{Rights, RightsError};
+use crate::settings::{self, Addresses, Choice, LinkSection, LinkSettingError, TransportSection};
 use crate::syntax::TomlFault;
 
 #[derive(Deserialize)]
@@ -24,8 +30,9 @@ struct NodeFile {
     matrix: toml::Table,
     cot: CotSection,
     tak: Option<TakSection>,
-    /// Lu pour être refusé par son nom.
-    link: Option<toml::Value>,
+    #[serde(default)]
+    transport: TransportSection,
+    link: Option<LinkSection>,
 }
 
 #[derive(Deserialize)]
@@ -58,10 +65,24 @@ pub enum ConfigError {
     NotText { path: PathBuf },
     #[error("configuration refusée, {0}")]
     Syntax(TomlFault),
+    #[error(transparent)]
+    Link(#[from] LinkSettingError),
+    #[error("la clé partagée {path:?} ne fait pas 32 octets")]
+    KeyLength { path: PathBuf },
+    #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
+    EpochFile { path: PathBuf },
+    /// `path`, que le nœud ou son journal écrit ou efface, est aussi `other`.
     #[error(
-        "section [link] : le lien entre nœuds n'est pas encore pris en charge, retirer la section"
+        "{path:?} est aussi {other:?}, un autre fichier du nœud : l'un des deux est écrit ou \
+         effacé, chacun doit avoir un nom à lui"
     )]
-    LinkNotSupported,
+    FileInUse { path: PathBuf, other: PathBuf },
+    /// Une écriture pourrait suivre le lien et créer sa cible, quelle qu'elle soit.
+    #[error(
+        "{path:?} est un lien symbolique sans cible, et le nœud écrit ce fichier : donner le \
+         fichier lui-même"
+    )]
+    DanglingLink { path: PathBuf },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
     #[error("section [matrix] : {0}")]
@@ -87,12 +108,24 @@ pub enum ConfigError {
     #[error("droits : {0}")]
     Rights(#[from] RightsError),
     #[error(
-        "la clé publique du nœud, {key:?}, n'est pas enrôlée dans les droits, ou est révoquée ou \
-         expirée"
+        "la clé publique du nœud, {}, n'est pas enrôlée dans les droits, ou est révoquée ou \
+         expirée",
+        hex::encode(&.key.0)
     )]
     NotEnrolled { key: PublicKey },
-    #[error("la clé publique du nœud, {key:?}, n'a pas le droit d'écrire ses objets CoT")]
-    NoWriteRight { key: PublicKey },
+    #[error(
+        "la clé publique du nœud, {}, n'a pas le droit d'écrire ses objets CoT, sous `{}` de la \
+         cellule `cot.cell`",
+        hex::encode(&.key.0),
+        .prefix.as_str()
+    )]
+    NoWriteRight {
+        key: PublicKey,
+        prefix: EntityPrefix,
+    },
+    /// Ne se produit pas : la cellule est jugée avant.
+    #[error("préfixe refusé : {0}")]
+    Prefix(#[from] EntityPrefixError),
 }
 
 /// Configuration d'un nœud, jugée avec les fichiers qu'elle désigne.
@@ -105,10 +138,26 @@ pub struct Config {
     public_key: PublicKey,
     pub(crate) tak: Option<CotClientConfig>,
     pub(crate) publish: bool,
+    pub(crate) mode: Mode,
+    pub(crate) addresses: Addresses,
+}
+
+/// Mode de chiffrement, sa clé lue.
+#[derive(Debug)]
+pub(crate) enum Mode {
+    AeadPsk {
+        psk: Psk,
+        key_id: KeyId,
+        epoch_file: PathBuf,
+    },
+    External {
+        reason: Reason,
+    },
 }
 
 impl Config {
-    /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`.
+    /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`. Refuse
+    /// en plus un fichier écrit qui est `path` lui-même.
     ///
     /// # Errors
     ///
@@ -119,29 +168,51 @@ impl Config {
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotText {
             path: path.to_owned(),
         })?;
-        Self::from_toml(&text, path.parent().unwrap_or(Path::new("")))
+        let directory = path.parent().unwrap_or(Path::new(""));
+        Self::judge(&text, directory, path.file_name())
     }
 
     /// Lit une configuration déjà en mémoire et les fichiers qu'elle désigne, les chemins
-    /// relatifs partant de `directory` (vide : le dossier courant). L'enrôlement et le droit du
-    /// nœud sont jugés à l'heure du système.
+    /// relatifs partant de `directory` (vide : le dossier courant). Ils sont rendus absolus ici :
+    /// un changement de dossier courant ensuite est sans effet. L'enrôlement et le droit du nœud
+    /// sont jugés à l'heure du système.
+    ///
+    /// Le nœud écrit ou efface le journal et, en `aead_psk`, le fichier d'époque, chacun avec son
+    /// `.new` et son `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa
+    /// cible. Sont refusés : un de ces fichiers qui est un autre d'entre eux ou un fichier
+    /// seulement lu (identité, clé partagée, droits, fichiers TAK), chemins résolus et, sous Unix,
+    /// liens durs compris ; et l'un d'eux qui est un lien symbolique sans cible. Ne sont pas vus :
+    /// le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le compare) ; deux
+    /// noms qui ne diffèrent que par la casse, pour un fichier pas encore créé, sur un système de
+    /// fichiers qui l'ignore ; un lien créé après la lecture.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
-    /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu.
+    /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
+    /// que le voisin répond ou a la même clé partagée, ni que le fichier d'époque est sain : il
+    /// n'est pas lu.
     ///
     /// # Errors
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_toml(text: &str, directory: impl AsRef<Path>) -> Result<Self, ConfigError> {
-        let mut directory = directory.as_ref();
+        Self::judge(text, directory.as_ref(), None)
+    }
+
+    /// [`Config::from_toml`] ; `itself` est le nom, dans `directory`, du fichier lu.
+    fn judge(text: &str, directory: &Path, itself: Option<&OsStr>) -> Result<Self, ConfigError> {
+        let mut directory = directory;
         if directory.as_os_str().is_empty() {
             directory = Path::new(".");
         }
+        let absolute = std::path::absolute(directory).map_err(|error| FileError::Read {
+            path: directory.to_owned(),
+            kind: error.kind(),
+        })?;
+        let directory = absolute.as_path();
         let mut file: NodeFile = toml::from_str(text)
             .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error)))?;
-        if file.link.is_some() {
-            return Err(ConfigError::LinkNotSupported);
-        }
+        let choice = settings::choice(file.transport)?;
+        let addresses = settings::addresses(file.link)?;
 
         // `matrix` ouvre l'identité depuis le dossier courant : le chemin est complété ici.
         let mut identity = None;
@@ -157,6 +228,8 @@ impl Config {
                 .to_owned();
             identity = Some(path);
         }
+        let budget = choice.budget();
+        let written = frame_bytes(&mut file.matrix, budget);
         let block = toml::to_string(&file.matrix)?;
         // L'erreur TOML de `matrix` recopie la ligne fautive : elle est refaite sans.
         let node = matrix::NodeConfig::from_toml(&block).map_err(|error| match error {
@@ -165,17 +238,34 @@ impl Config {
             }
             error => ConfigError::Matrix(Box::new(error)),
         })?;
-        let public_key = public_key(&identity.ok_or(ConfigError::MissingIdentity)?)?;
+        if written.is_some_and(|bytes| usize::try_from(bytes).is_ok_and(|bytes| bytes > budget)) {
+            let budget = LinkBudget(budget);
+            return Err(LinkSettingError::FrameBytes { budget }.into());
+        }
+        let identity = identity.ok_or(ConfigError::MissingIdentity)?;
+        let public_key = public_key(&identity)?;
+        if addresses.neighbor.0 == public_key.0 {
+            return Err(LinkSettingError::SelfNeighbor.into());
+        }
 
         let journal = directory.join(&file.journal);
         let in_a_directory = journal.parent().is_some_and(Path::is_dir);
         if file.journal.as_os_str().is_empty() || journal.is_dir() || !in_a_directory {
             return Err(ConfigError::Journal { path: journal });
         }
+        let mut read = vec![identity, directory.join(&file.rights)];
+        read.extend(itself.map(|name| directory.join(name)));
+        read.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
+        let mode = mode(choice, directory)?;
+        let epoch_file = match &mode {
+            Mode::AeadPsk { epoch_file, .. } => Some(epoch_file.as_path()),
+            Mode::External { .. } => None,
+        };
+        keep_apart(&journal, epoch_file, &read)?;
 
         let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
-        may_write(&rights, &area, public_key)?;
+        may_write(&rights, &area, &file.cot.cell, public_key)?;
 
         let publish = file.tak.as_ref().is_some_and(|tak| tak.publish);
         let tak = file
@@ -190,10 +280,27 @@ impl Config {
             public_key,
             tak,
             publish,
+            mode,
+            addresses,
         })
     }
 
-    /// Chemin du journal, complété par le dossier de la configuration.
+    /// Mode de chiffrement choisi, tel qu'il s'écrit : `aead_psk` ou `external`.
+    #[must_use]
+    pub fn encryption(&self) -> &'static str {
+        match self.mode {
+            Mode::AeadPsk { .. } => "aead_psk",
+            Mode::External { .. } => "external",
+        }
+    }
+
+    /// Voisin du lien, à donner à [`Config::assemble`].
+    #[must_use]
+    pub fn neighbor(&self) -> NodeId {
+        self.addresses.neighbor
+    }
+
+    /// Chemin absolu du journal, complété par le dossier de la configuration.
     #[must_use]
     pub fn journal(&self) -> &Path {
         &self.journal
@@ -202,6 +309,12 @@ impl Config {
     #[must_use]
     pub fn public_key(&self) -> PublicKey {
         self.public_key
+    }
+
+    /// La clé publique du nœud en hexadécimal, forme à donner en `link.neighbor`.
+    #[must_use]
+    pub fn public_key_text(&self) -> String {
+        hex::encode(&self.public_key.0)
     }
 
     #[must_use]
@@ -225,8 +338,151 @@ fn public_key(path: &Path) -> Result<PublicKey, ConfigError> {
     Ok(Ed25519Signer::from_seed(seed).public_key())
 }
 
+/// Valeur de `transport.frame_bytes` écrite dans `matrix` ; absente, `budget` y est mis.
+fn frame_bytes(matrix: &mut toml::Table, budget: usize) -> Option<i64> {
+    let transport = matrix
+        .entry("transport")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()?;
+    if let Some(written) = transport.get("frame_bytes") {
+        return written.as_integer();
+    }
+    let budget = i64::try_from(budget).unwrap_or(i64::MAX);
+    transport.insert("frame_bytes".to_owned(), toml::Value::Integer(budget));
+    None
+}
+
+/// Lit la clé partagée et juge l'emplacement du fichier d'époque, sans le lire.
+fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
+    Ok(match choice {
+        Choice::External { reason } => Mode::External { reason },
+        Choice::AeadPsk {
+            key_file,
+            key_id,
+            epoch_file,
+        } => {
+            let path = directory.join(key_file);
+            let bytes = files::read_secret(&path, TEXT_LIMIT)?;
+            let key =
+                <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| ConfigError::KeyLength { path })?;
+            let written = epoch_file;
+            let epoch_file = directory.join(&written);
+            let in_a_directory = epoch_file.parent().is_some_and(Path::is_dir);
+            if written.as_os_str().is_empty() || epoch_file.is_dir() || !in_a_directory {
+                return Err(ConfigError::EpochFile { path: epoch_file });
+            }
+            Mode::AeadPsk {
+                psk: Psk::new(key),
+                key_id,
+                epoch_file,
+            }
+        }
+    })
+}
+
+/// La clé partagée et les fichiers TAK, tels qu'écrits.
+fn cited<'a>(choice: &'a Choice, tak: Option<&'a TakSection>) -> impl Iterator<Item = &'a PathBuf> {
+    let key_file = match choice {
+        Choice::AeadPsk { key_file, .. } => Some(key_file),
+        Choice::External { .. } => None,
+    };
+    let tak = tak.map(|tak| {
+        [
+            Some(&tak.authorities),
+            tak.certificate.as_ref(),
+            tak.key.as_ref(),
+        ]
+    });
+    key_file
+        .into_iter()
+        .chain(tak.into_iter().flatten().flatten())
+}
+
+/// Refuse qu'un fichier écrit ou effacé, par le nœud ou par son journal, soit aussi un autre
+/// fichier du nœud, ou un lien symbolique sans cible. Deux fichiers de `read`, seulement lus,
+/// peuvent être le même.
+fn keep_apart(
+    journal: &Path,
+    epoch_file: Option<&Path>,
+    read: &[PathBuf],
+) -> Result<(), ConfigError> {
+    let written = written(journal, epoch_file);
+    if let Some(path) = written.iter().flatten().find(|path| dangling(path)) {
+        return Err(ConfigError::DanglingLink { path: path.clone() });
+    }
+    for (rank, names) in written.iter().enumerate() {
+        for path in names {
+            let later = written.iter().skip(rank + 1).flatten();
+            if let Some(other) = later.chain(read).find(|other| same_file(path, other)) {
+                return Err(ConfigError::FileInUse {
+                    path: path.clone(),
+                    other: other.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Les fichiers écrits ou effacés, chacun sous ses noms : le journal, son `.new` et son `.lock`,
+/// au chemin donné et à la cible d'un lien symbolique, où `mx-store-redb` écrit ; puis ceux de
+/// l'époque. Les `.damaged-N` d'une remise à zéro sont des liens durs, qui n'écrasent rien.
+fn written(journal: &Path, epoch_file: Option<&Path>) -> Vec<Vec<PathBuf>> {
+    const SUFFIXES: [&str; 3] = ["", ".new", ".lock"];
+    let target = fs::canonicalize(journal).ok();
+    let journal = SUFFIXES.map(|suffix| {
+        let names = [Some(journal), target.as_deref()].into_iter().flatten();
+        names.map(|name| epoch::beside(name, suffix)).collect()
+    });
+    let epoch_file = epoch_file
+        .into_iter()
+        .flat_map(|path| SUFFIXES.map(|suffix| vec![epoch::beside(path, suffix)]));
+    journal.into_iter().chain(epoch_file).collect()
+}
+
+/// Vrai pour un lien symbolique dont la cible manque ou ne s'atteint pas.
+fn dangling(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|it| it.is_symlink()) && fs::metadata(path).is_err()
+}
+
+/// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer, aux limites dites
+/// par [`Config::from_toml`].
+fn same_file(one: &Path, other: &Path) -> bool {
+    resolved(one).any(|name| resolved(other).any(|it| it == name)) || same_inode(one, other)
+}
+
+/// L'entrée de `path` dans son dossier résolu, et ce que `path` désigne s'il existe.
+fn resolved(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let entry = path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .zip(path.file_name())
+        .map(|(parent, name)| parent.join(name));
+    entry.into_iter().chain(fs::canonicalize(path).ok())
+}
+
+/// Un lien dur. Hors d'Unix, il n'est pas vu.
+fn same_inode(one: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let inode = |path| fs::metadata(path).ok().map(|it| (it.dev(), it.ino()));
+        inode(one).is_some_and(|first| inode(other) == Some(first))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (one, other);
+        false
+    }
+}
+
 /// Refuse un nœud que les droits n'enrôlent pas ou qui ne peut pas écrire dans `area`.
-fn may_write(rights: &Rights, area: &EntityArea, key: PublicKey) -> Result<(), ConfigError> {
+fn may_write(
+    rights: &Rights,
+    area: &EntityArea,
+    cell: &str,
+    key: PublicKey,
+) -> Result<(), ConfigError> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());
@@ -241,7 +497,8 @@ fn may_write(rights: &Rights, area: &EntityArea, key: PublicKey) -> Result<(), C
         .and_then(|uid| area.entity(&uid).ok())
         .is_some_and(|entity| rights.registry().can_write(&key, &entity, now));
     if !writable {
-        return Err(ConfigError::NoWriteRight { key });
+        let prefix = format!("{cell}/obs/cot").parse()?;
+        return Err(ConfigError::NoWriteRight { key, prefix });
     }
     Ok(())
 }

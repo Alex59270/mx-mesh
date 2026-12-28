@@ -48,7 +48,7 @@ technologies et un parcours de lecture.
 - [`mx-transport-zenoh`](crates/mx-transport-zenoh/README.md) : port `Transport` sur Zenoh en UDP, TCP ou QUIC, une session par lien.
 - [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut, `noise` n'est pas livré.
 - `mx-adapter-cot` : adaptateur Cursor-on-Target, client TLS d'un serveur TAK.
-- [`mx-node`](crates/mx-node/README.md) : programme d'un nœud relié à un serveur TAK ; pour l'instant configuration, clés et droits, sans lancer de nœud.
+- [`mx-node`](crates/mx-node/README.md) : programme d'un nœud relié à un serveur TAK ; pour l'instant configuration, clés, droits, lien et assemblage, sans lancer de nœud.
 - `mx-transport-sim` : liaison simulée à sens unique, latence et perte paramétrables.
 - `mx-sim` : simulation déterministe à temps virtuel et graine unique (hors cœur).
 - [`xtask`](xtask/README.md) : outil de développement (règle de dépendance, lints du cœur, hygiène).
