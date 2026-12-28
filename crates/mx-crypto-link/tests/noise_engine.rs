@@ -20,6 +20,9 @@ use mx_store_mem::MemStore;
 
 type AppResult<T> = Result<T, Box<dyn Error>>;
 
+#[path = "noise_engine/measures.rs"]
+mod measures;
+
 const LINK: LinkId = LinkId(0);
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
 /// Temps simulé d'un tour.
@@ -35,11 +38,25 @@ struct Wire {
     started: usize,
     released: usize,
     incoming: VecDeque<(NodeId, Vec<u8>)>,
+    /// Longueur et octet de type de chaque trame remise au fil.
+    sent: Vec<(usize, u8)>,
 }
 
 impl Wire {
     fn backlog(&self) -> usize {
         self.queued.iter().map(Vec::len).sum::<usize>() - self.started
+    }
+
+    /// Le lien interne perd sa file ; `counted` : et il compte ce qu'il a perdu, comme le
+    /// demande `PacedTransport::released`.
+    fn lose_queue(&mut self, counted: bool) -> usize {
+        let lost = self.backlog();
+        self.queued.clear();
+        self.started = 0;
+        if counted {
+            self.released += lost;
+        }
+        lost
     }
 }
 
@@ -48,7 +65,10 @@ struct Air(Rc<RefCell<Wire>>);
 
 impl Transport for Air {
     fn send(&mut self, _to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        self.0.borrow_mut().queued.push_back(frame.bytes);
+        let mut wire = self.0.borrow_mut();
+        let kind = frame.bytes.first().copied().unwrap_or(0);
+        wire.sent.push((frame.bytes.len(), kind));
+        wire.queued.push_back(frame.bytes);
         Ok(())
     }
 
@@ -88,7 +108,12 @@ fn smaller() -> usize {
     usize::from(id(1).0 < id(0).0)
 }
 
-fn link(side: usize, air: &Air, instance: u64) -> AppResult<NoiseLink<Air, Draws>> {
+fn link(
+    side: usize,
+    air: &Air,
+    instance: u64,
+    inner: usize,
+) -> AppResult<NoiseLink<Air, Draws>> {
     let signer = Ed25519Signer::from_seed(SEEDS[side]);
     let identity = NoiseIdentity::new(LinkKey::new([0x40 + SEEDS[side][0]; 32]), &signer)
         .ok_or("identité refusée")?;
@@ -98,7 +123,7 @@ fn link(side: usize, air: &Air, instance: u64) -> AppResult<NoiseLink<Air, Draws
         id(1 - side),
         HandshakeTiming::default(),
         Draws((instance << 32) + ((side as u64) << 16)),
-        LinkBudget(INNER_BUDGET),
+        LinkBudget(inner),
     )?)
 }
 
@@ -222,13 +247,26 @@ struct Net {
     now: u64,
     /// Octets écoulés par tour et par sens ; `None` : sans limite.
     rate: Option<usize>,
+    /// Charge du lien interne.
+    inner: usize,
 }
 
 impl Net {
     fn new(config: &EngineConfig, rate: Option<usize>, relays: bool) -> AppResult<Self> {
+        Self::seeded(config, rate, relays, INNER_BUDGET, 0)
+    }
+
+    /// `seed` change les tirages des deux liens.
+    fn seeded(
+        config: &EngineConfig,
+        rate: Option<usize>,
+        relays: bool,
+        inner: usize,
+        seed: u64,
+    ) -> AppResult<Self> {
         let node = |side: usize| -> AppResult<Node> {
             let air = Air::default();
-            let link = link(side, &air, 1)?;
+            let link = link(side, &air, 1 + 2 * seed, inner)?;
             let mut engine = Engine::with_access(
                 MemStore::new(),
                 Ed25519Signer::from_seed(SEEDS[side]),
@@ -254,6 +292,7 @@ impl Net {
             nodes: [node(0)?, node(1)?],
             now: 0,
             rate,
+            inner,
         })
     }
 
@@ -332,7 +371,7 @@ impl Net {
     /// Le voisin repart avec un lien neuf, son moteur gardant son état.
     fn restart_link(&mut self, side: usize, instance: u64) -> AppResult<()> {
         self.nodes[side].air = Air::default();
-        self.nodes[side].link = link(side, &self.nodes[side].air, instance)?;
+        self.nodes[side].link = link(side, &self.nodes[side].air, instance, self.inner)?;
         self.nodes[side].set_up(false, self.now)
     }
 
@@ -443,6 +482,7 @@ fn queued_at_replacement(
 #[test]
 fn the_queued_operations_of_a_relayed_replacement_still_arrive() -> AppResult<()> {
     for config in [EngineConfig::class_0(), EngineConfig::default()] {
+        assert!(config.reconcile);
         let (mut net, values, before) = queued_at_replacement(&config, true)?;
         let at = net.now;
         for _ in 0..6_000 {
@@ -462,34 +502,102 @@ fn the_queued_operations_of_a_relayed_replacement_still_arrive() -> AppResult<()
     Ok(())
 }
 
-/// Sans réconciliation ni garde, rien ne rattrape ce que `LinkDown` jette.
+/// Une limite : sans réconciliation ni garde, rien ne rattrape ce que `LinkDown` jette, comme à
+/// une coupure de lien.
 #[test]
-#[ignore = "ARRÊT : le relais d'un remplacement perd la file d'envoi avec reconcile = false"]
-fn a_relayed_replacement_loses_no_more_than_an_unrelayed_one_without_reconciliation(
-) -> AppResult<()> {
-    let mut missing = Vec::new();
+fn without_reconciliation_a_relayed_replacement_loses_the_send_queue() -> AppResult<()> {
     for relays in [false, true] {
         let mut config = EngineConfig::class_0();
         config.reconcile = false;
         let (mut net, values, _) = queued_at_replacement(&config, relays)?;
         net.run(600_000)?;
-        missing.push(values.len() - net.arrived(&values));
+        let missing = values.len() - net.arrived(&values);
+        eprintln!("sans réconciliation, relais {relays} : {missing}/{} perdues", values.len());
+        assert!(missing > values.len() / 2, "relais {relays} : {missing}");
     }
-    assert!(
-        missing[1] <= missing[0],
-        "perdues sans puis avec relais : {missing:?}"
+    Ok(())
+}
+
+/// Ce que l'hôte qui ne relaie pas un remplacement y perd : le moteur ne retrouve pas le crédit
+/// des octets remis avant.
+#[test]
+fn a_host_that_does_not_relay_a_replacement_is_left_with_a_blocked_link() -> AppResult<()> {
+    let (mut net, values, _) = queued_at_replacement(&EngineConfig::class_0(), false)?;
+    net.run(1_800_000)?;
+    let mut after = Vec::new();
+    for n in 0..5 {
+        after.push(net.write(0, &format!("apres{n}"), Priority::Flash, 400)?);
+        net.run(2_000)?;
+    }
+    net.run(600_000)?;
+    eprintln!(
+        "sans relais : {}/{} avant, {}/{} après, {} o en attente",
+        net.arrived(&values),
+        values.len(),
+        net.arrived(&after),
+        after.len(),
+        net.nodes[0].air.0.borrow().backlog()
     );
+    // Plus rien ne part, sans erreur.
+    assert!(net.arrived(&values) < values.len() / 2);
+    assert_eq!(net.arrived(&after), 0);
+    assert_eq!(net.nodes[0].air.0.borrow().backlog(), 0);
+    Ok(())
+}
+
+/// Juste après un remplacement, le lien interne du premier nœud perd sa file.
+fn cut_after_a_replacement(counted: bool) -> AppResult<(Net, Vec<Vec<u8>>, Vec<Vec<u8>>)> {
+    let (mut net, values, _) = queued_at_replacement(&EngineConfig::class_0(), true)?;
+    let lost = net.nodes[0].air.0.borrow_mut().lose_queue(counted);
+    assert!(lost > INNER_BUDGET, "rien de perdu : {lost}");
+    net.run(300_000)?;
+    let mut after = Vec::new();
+    for n in 0..20 {
+        after.push(net.write(0, &format!("apres{n}"), Priority::Flash, 400)?);
+        net.run(2_000)?;
+    }
+    net.run(300_000)?;
+    eprintln!(
+        "coupure comptée {counted} : perdu {lost} o ; {}/{} avant, {}/{} après, {} o en attente",
+        net.arrived(&values),
+        values.len(),
+        net.arrived(&after),
+        after.len(),
+        net.nodes[0].air.0.borrow().backlog()
+    );
+    Ok((net, values, after))
+}
+
+#[test]
+fn a_cut_after_a_replacement_loses_nothing_when_the_lost_bytes_are_counted() -> AppResult<()> {
+    let (net, values, after) = cut_after_a_replacement(true)?;
+    assert_eq!(net.arrived(&values), values.len());
+    assert_eq!(net.arrived(&after), after.len());
+    Ok(())
+}
+
+/// Une limite : un lien interne qui ne compte pas ce qu'il perd manque au contrat de
+/// `PacedTransport::released`, et le lien se bloque sans erreur ni événement.
+#[test]
+fn a_cut_after_a_replacement_left_uncounted_blocks_the_link() -> AppResult<()> {
+    let (net, _, after) = cut_after_a_replacement(false)?;
+    assert_eq!(net.arrived(&after), 0);
+    assert_eq!(net.count(0, closed), 0);
     Ok(())
 }
 
 /// Un lien saturé, et une trame illisible toutes les 5 s chez l'émetteur, qui rouvre quand la
 /// règle du doute le permet.
+///
+/// Ce que le lien interne peut avoir en attente : ce que le moteur avait en vol au remplacement,
+/// au plus quatre trames du budget, puis autant après le `LinkUp`. Les premières ne lui sont plus
+/// rendues : rien ne s'ajoute d'un remplacement à l'autre.
 #[test]
-#[ignore = "ARRÊT : chaque remplacement relayé ajoute jusqu'à une fenêtre de crédit au lien saturé"]
 fn relayed_replacements_do_not_pile_up_bytes_in_a_saturated_link() -> AppResult<()> {
     let config = EngineConfig::class_0();
-    // Quatre trames du budget, plus une de marge.
-    let window = 5 * INNER_BUDGET;
+    // Deux fois le crédit du moteur, surcoûts compris.
+    let bound = 2 * 4 * INNER_BUDGET;
+    let mut peak = 0;
     let mut net = Net::new(&config, Some(SLOW), true)?;
     net.run(35_000)?;
     for turn in 0..36_000u64 {
@@ -501,12 +609,15 @@ fn relayed_replacements_do_not_pile_up_bytes_in_a_saturated_link() -> AppResult<
         }
         net.turn(&mut |_, _| false)?;
         let backlog = net.nodes[0].air.0.borrow().backlog();
+        peak = peak.max(backlog);
         assert!(
-            backlog <= 2 * window,
+            backlog <= bound,
             "{backlog} o en attente à {} ms après {} remplacements",
             net.now,
             net.count(0, replaced)
         );
     }
+    eprintln!("pic {peak} o, {} remplacements", net.count(0, replaced));
+    assert!(net.count(0, replaced) >= 5, "trop peu de remplacements");
     Ok(())
 }

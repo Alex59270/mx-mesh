@@ -67,6 +67,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
+| L-35 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -869,6 +870,18 @@ ne bouge. Le risque croît avec les pertes, donc sur les liens dégradés. Le tr
 (`mx-transport-udp`) n'a pas cette déclaration. **Parade en attendant** : ne pas employer Zenoh sur
 un lien qui perd des datagrammes. **Statut (2026-12-27) : ouverte, suivie par `#550` ; remède à
 valider par l'utilisateur.**
+
+---
+
+## L-35 : sans réconciliation, un remplacement de session de lien perd la file d'envoi (#472)
+
+**Constat.** En mode `noise`, l'hôte relaie tout remplacement de session de lien à son moteur en
+`LinkDown` puis `LinkUp` (`docs/INTEGRATION.md`). `LinkDown` jette la file d'envoi du lien, comme à
+une coupure. Avec la réconciliation (défaut), tout est rattrapé. Avec `reconcile = false` et sans
+garde, rien ne le rattrape : 30 écritures perdues sur 32 en file dans l'essai (SIMULÉ, deux
+moteurs de classe 0, environ 10 kbit/s), que l'hôte relaie ou non. **Parade** : garder
+`reconcile = true` sur un lien `noise`. **Statut (2026-12-28) : acceptée** (choix de
+l'utilisateur).
 
 ---
 
