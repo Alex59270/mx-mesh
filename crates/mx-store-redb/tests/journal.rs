@@ -612,6 +612,8 @@ fn exhausted_arrival_numbers_are_an_error_not_an_overwrite() {
 /// Fait de `path` un lien sur lui-même : son état ne se lit pas, sans qu'il soit absent. Sous
 /// Windows, une jonction, qui ne demande aucun privilège.
 fn link_onto_itself(path: &Path) {
+    // `mklink` prend pour une option un `/` d'un chemin sans espace.
+    let path = &path.components().collect::<std::path::PathBuf>();
     #[cfg(unix)]
     std::os::unix::fs::symlink(path, path).expect("lien");
     #[cfg(windows)]
