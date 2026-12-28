@@ -5177,3 +5177,38 @@ En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
 cargo test --locked -p mx-transport-zenoh --test overhead -- --test-threads=1 --nocapture
 cargo test --locked -p mx-transport-zenoh --test quic
 ```
+
+## Fusion `state` après une coupure : parcours arrêté aux opérations tenues (#636, 2026-12-28)
+
+Avant : `46b0373` ; après : `e6460bb`. N : historique commun ; m : écritures de chaque côté pendant
+la coupure, en une chaîne par côté. Les écritures du pair sont intégrées après celles du nœud.
+
+**Lectures de parents** demandées par la fusion seule (`mx-crdt`, journal en mémoire) pour
+intégrer les écritures du pair. Comptes déterministes, hors lectures du reste du moteur.
+
+| Type, N, m nœud, m pair | Lectures avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 61 770 | 1 000 |
+| registre, 10 000, 60, 60 | 601 770 | 10 000 |
+| registre, 10 000, 1 000, 1 000 | 10 499 500 | 10 000 |
+| ensemble, 10 000, 60, 60 | 300 930 | 10 030 |
+| dictionnaire, 10 000, 60, 60 | 601 770 | 10 000 |
+| un seul côté : registre, 10 000, 0, 2 000 | 2 000 | 0 |
+| un seul côté : ensemble, 10 000, 0, 2 000 | 3 000 | 1 000 |
+| un seul côté : dictionnaire, 10 000, 0, 2 000 | 2 000 | 0 |
+
+La première écriture du pair redescend toujours l'historique commun (environ N lectures), avec ou
+sans la borne.
+
+**Flash de classe 0** (`scripts/mesure-taille-classe0.sh`, D-207, Windows, `rustc 1.101.0`) :
+418 040 o avant et après, écart nul.
+
+**Pas encore mesurés** : le temps entre la remise des trames et la publication d'une alerte `Flash`
+placée derrière elles (plusieurs passages, machine au calme), et le pic de pile (Renode).
+
+```sh
+# Lectures seules ; sans la variable, la même commande mesure aussi les temps sur un journal `redb`.
+MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml \
+  --bin mesure_coupure
+sh scripts/mesure-taille-classe0.sh
+```
