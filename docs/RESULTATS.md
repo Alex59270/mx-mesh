@@ -5179,13 +5179,13 @@ MX_SEEDS=30 cargo test --release -p mx-sim --test custody measure_degraded_link 
 sh scripts/mesures-custody.sh
 ```
 
-### Flash et pile de classe 0 (#490, avant `d5947f5`, après `484e183`)
+### Flash et pile de classe 0 (#490, avant `d5947f5`, après `e70c15d`)
 
 | classe 0 (émulateur, pas de carte) | avant | après | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 422 456 | 422 480 | +24 |
-| pic de pile, `12×20` (o, plafond 24 576) | 21 420 | 21 484 | +64 |
-| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 308 | 20 316 | +8 |
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 422 456 | 423 716 | +1 260 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 420 | 21 556 | +136 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 308 | 20 372 | +64 |
 | pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
 
 ```sh

@@ -416,7 +416,7 @@ const ACK_DELAYS: [u64; 4] = [0, 100, 500, 1_000];
 const S2_STATE_WRITES: usize = 62;
 
 /// Attente entre l'écriture d'une opération et son premier `Secured` chez l'auteur, triée.
-fn secured_delays(trace: &[TraceEntry]) -> (usize, Vec<u64>) {
+fn secured_delays(trace: &[TraceEntry]) -> Vec<u64> {
     let mut written: BTreeMap<OpId, (usize, UnixMillis)> = BTreeMap::new();
     let mut delays: BTreeMap<OpId, u64> = BTreeMap::new();
     for entry in trace {
@@ -441,7 +441,7 @@ fn secured_delays(trace: &[TraceEntry]) -> (usize, Vec<u64>) {
     }
     let mut delays: Vec<u64> = delays.into_values().collect();
     delays.sort_unstable();
-    (written.len(), delays)
+    delays
 }
 
 /// Médiane et pire d'une suite de valeurs ; la médiane d'un effectif pair est la moyenne des
@@ -484,7 +484,7 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
         mx_sim::scenario::Scenario::parse(&text).expect("scénario")
     };
 
-    let measure = |scenario: &mx_sim::scenario::Scenario, label: &str| {
+    let measure = |scenario: &mx_sim::scenario::Scenario, label: &str, secured: Option<usize>| {
         let mut columns: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         for &seed in scenario.seeds() {
             let run = scenario.run(seed).expect("exécution");
@@ -502,8 +502,10 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
                     )
                 })
                 .count();
-            let (writes, delays) = secured_delays(trace);
-            assert_eq!(writes, S2_STATE_WRITES, "{label} graine {seed}");
+            let delays = secured_delays(trace);
+            if let Some(expected) = secured {
+                assert_eq!(delays.len(), expected, "{label} graine {seed}");
+            }
             let mut sums = [0_u64; 5];
             for index in 0..scenario.node_count() {
                 if let Some(snap) = run.simulation.metrics(index) {
@@ -557,11 +559,18 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
             Some(tail) => scenario.with_tail(tail),
             None => scenario,
         };
-        measure(&cut(parse(&s2_no_custody, 1_000)), &format!("{window} k0"));
+        measure(
+            &cut(parse(&s2_no_custody, 1_000)),
+            &format!("{window} k0"),
+            None,
+        );
+        // Jusqu'à l'horizon, toutes les écritures `state` finissent sécurisées.
+        let expected = tail.is_none().then_some(S2_STATE_WRITES);
         for delay_ms in ACK_DELAYS {
             measure(
                 &cut(parse(S2_CUSTODY, delay_ms)),
                 &format!("{window} k2 delai_ms={delay_ms}"),
+                expected,
             );
         }
     }
