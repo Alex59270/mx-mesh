@@ -225,9 +225,14 @@ impl Config {
         RedbStore::open(self.journal(), self.rights().theatre(), self.public_key())
     }
 
-    /// Recrée le fichier d'époque absent alors que le journal existe, ou abîmé. Le journal n'est
-    /// pas touché : la lecture de la configuration refuse un fichier d'époque qui serait un autre
-    /// fichier du nœud.
+    /// Recrée le fichier d'époque absent alors que le journal existe, ou abîmé. N'ouvre pas le
+    /// journal et n'écrit que le fichier d'époque et ses compagnons `.new` et `.lock`.
+    ///
+    /// La lecture de la configuration refuse un fichier d'époque qui est un autre fichier du nœud,
+    /// sauf s'il n'est pas vu, et il peut alors être écrasé ici : le fichier de configuration lu
+    /// par [`Config::from_toml`] ; la future cible d'un journal qui est un lien symbolique
+    /// pendant ; un journal pas encore créé dont le nom ne diffère que par la casse, sur un
+    /// système de fichiers qui l'ignore ; un lien créé après la lecture.
     ///
     /// **La clé partagée doit être neuve**, sur les deux nœuds : recréer l'époque sous une clé
     /// déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne peut le vérifier :

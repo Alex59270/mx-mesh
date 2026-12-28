@@ -131,8 +131,9 @@ presentation = "mx-a"
 publish = true
 ```
 
-Les chemins relatifs partent du dossier du fichier ; ils sont résolus une fois, à la lecture : un
-changement de dossier courant ensuite est sans effet. Une clé ou une table inconnue est refusée.
+Les chemins relatifs partent du dossier du fichier ; ils sont rendus absolus une fois, à la
+lecture : un changement de dossier courant ensuite est sans effet. Une clé ou une table inconnue est
+refusée.
 
 | Réglage | Sens |
 |---|---|
@@ -175,13 +176,15 @@ qui est un lien symbolique sans cible compte comme existant.
 **Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
 dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
 et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
-confidentialité est perdue. Sinon, une clé partagée par lien.
+confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
 
-`check` et `reset-epoch` refusent un `epoch_file` qui, avec ses compagnons `<epoch_file>.new` et
-`<epoch_file>.lock`, serait un autre fichier désigné par la configuration (ou la configuration
-elle-même) : clés, droits, journal, fichiers TAK. Les chemins sont comparés une fois résolus (`..`,
-liens symboliques, et liens durs sous Unix seulement). Les autres fichiers de la machine ne sont pas
-contrôlés.
+En `aead_psk`, `check` et `reset-epoch` refusent un `epoch_file` qui, lui-même ou par ses compagnons
+`<epoch_file>.new` et `<epoch_file>.lock`, est un autre fichier désigné par la configuration (ou la
+configuration elle-même) : clés, droits, journal, fichiers TAK. Les chemins sont comparés une fois
+résolus (`..`, liens symboliques, et liens durs sous Unix seulement). **Ne sont pas vus** : la future
+cible d'un journal qui est un lien symbolique sans cible ; un journal pas encore créé dont le nom ne
+diffère que par la casse, sur un système de fichiers qui l'ignore. Les autres fichiers de la machine
+ne sont pas contrôlés.
 
 Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
 que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
@@ -189,8 +192,9 @@ dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'épo
 ancienne. `mx-node` ne le contrôle pas. Hors d'Unix, la durabilité du renommage du fichier n'est pas
 assurée : après une coupure de courant, une époque déjà employée peut revenir.
 
-**Passer d'`external` à `aead_psk`** alors que le journal existe : le fichier d'époque manque, le
-démarrage est refusé. Avec une clé partagée neuve sur les deux nœuds, faire `reset-epoch` (ci-dessous).
+**Passer d'`external` à `aead_psk`** alors que le journal existe, sans fichier d'époque : le
+démarrage est refusé. Avec une clé partagée neuve sur les deux nœuds, faire `reset-epoch`
+(ci-dessous).
 
 **Dernière époque** (4 294 967 295) : le démarrage est refusé (« époques épuisées »). Changer de clé
 partagée sur les deux nœuds, **puis** supprimer le fichier d'époque (et lui seul), que `reset-epoch`
@@ -229,9 +233,9 @@ Autres limites du mode à clé partagée :
 
 ## Limites du journal
 
-- Il n'est pas purgé : les objets d'état et les droits s'y accumulent, sur disque et en mémoire,
-  sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ; surveiller la place libre
-  et la mémoire.
+- Il n'est pas purgé : les objets d'état et les opérations de la cellule `_mx` s'y accumulent, sur
+  disque et en mémoire, sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ;
+  surveiller la place libre et la mémoire.
 - Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au
   démarrage (L-36) : une révocation peut être oubliée et des horodatages réutilisés. Protéger le
   support.
@@ -246,7 +250,9 @@ un serveur désigné par deux identifiants peut recevoir ses propres objets en d
 n'authentifie rien, et mx ne détecte pas un mauvais réglage.
 
 `Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
-chemins ; les contrôles et les erreurs sont les mêmes. Elle désigne toujours les clés et les
-droits par des fichiers : les secrets restent hors de la configuration.
+chemins relatifs. À la différence de `Config::from_file`, qu'emploient les commandes, elle ne compare
+pas `epoch_file` au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
+`reset_epoch` l'écraserait. La configuration désigne toujours les clés et les droits par des
+fichiers : les secrets restent hors d'elle.
 
 Sources TAK : section « Serveurs » de la documentation de `mx-adapter-cot`.

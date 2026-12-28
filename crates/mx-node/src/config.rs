@@ -71,8 +71,8 @@ pub enum ConfigError {
     KeyLength { path: PathBuf },
     #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
     EpochFile { path: PathBuf },
-    /// `path` est le fichier d'époque, son `.new` ou son `.lock` : les écritures d'époque le
-    /// détruiraient ou le prendraient pour verrou.
+    /// `path`, le fichier d'époque, son `.new` ou son `.lock`, est aussi `other` : les écritures
+    /// d'époque pourraient le détruire ou le prendre pour verrou.
     #[error(
         "fichier d'époque : {path:?} est aussi {other:?}, un autre fichier du nœud : donner à \
          `transport.encryption.epoch_file` un nom à lui"
@@ -152,7 +152,8 @@ pub(crate) enum Mode {
 
 impl Config {
     /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`. Refuse
-    /// en plus un fichier d'époque qui serait `path` lui-même.
+    /// en plus, en `aead_psk`, un fichier d'époque qui, lui, son `.new` ou son `.lock`, est
+    /// `path`.
     ///
     /// # Errors
     ///
@@ -172,9 +173,12 @@ impl Config {
     /// un changement de dossier courant ensuite est sans effet. L'enrôlement et le droit du nœud
     /// sont jugés à l'heure du système.
     ///
-    /// En `aead_psk`, un fichier d'époque qui est, avec son `.new` et son `.lock`, un autre fichier
-    /// désigné ici est refusé, chemins résolus ; sous Unix, un lien dur aussi. Un lien créé après
-    /// la lecture n'est pas vu.
+    /// En `aead_psk`, un fichier d'époque qui, lui, son `.new` ou son `.lock`, est un autre
+    /// fichier désigné ici est refusé, chemins résolus ; sous Unix, un lien dur aussi. Ne sont pas
+    /// vus : le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le
+    /// compare) ; la future cible d'un journal qui est un lien symbolique pendant ; un journal pas
+    /// encore créé dont le nom ne diffère que par la casse, sur un système de fichiers qui
+    /// l'ignore ; un lien créé après la lecture.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
@@ -400,7 +404,8 @@ fn keep_apart(epoch_file: &Path, others: &[PathBuf]) -> Result<(), ConfigError> 
     Ok(())
 }
 
-/// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer.
+/// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer, aux limites dites
+/// par [`Config::from_toml`].
 fn same_file(one: &Path, other: &Path) -> bool {
     resolved(one).any(|name| resolved(other).any(|it| it == name)) || same_inode(one, other)
 }
