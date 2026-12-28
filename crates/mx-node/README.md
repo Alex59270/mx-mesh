@@ -76,8 +76,11 @@ mx-node : serveur TAK : connecté ; reçus 12, publiés 4
 ```
 
 Le voisin est désigné par les 8 premiers chiffres de sa clé publique. Les compteurs partent de
-zéro à chaque lancement, et ne disent rien de ce que le
-voisin ou le serveur ont reçu.
+zéro à chaque lancement, et ne disent rien de ce que le voisin ou le serveur ont reçu.
+
+Cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans, davantage quand l'état
+change souvent ou que la borne d'objets est atteinte. Si la sortie d'erreur va dans un fichier,
+prévoir sa rotation.
 
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
 « silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
