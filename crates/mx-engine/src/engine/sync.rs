@@ -584,7 +584,12 @@ impl<
             for _ in 0..self.syncs.waiting_len(link) {
                 let pace = self.pace(link);
                 match self.syncs.take_ready(link, pace) {
-                    Some(Work::Sync(message)) => self.run_sync(link, &message, now, output)?,
+                    Some(Work::Sync(message)) => {
+                        // L'original a pu être traité pendant que son double attendait.
+                        if !self.is_echo_reply(link, &message) {
+                            self.run_sync(link, &message, now, output)?;
+                        }
+                    }
                     Some(Work::Parents(request)) => self.answer(link, &request)?,
                     None => break,
                 }
@@ -667,8 +672,7 @@ impl<
         if !self.config.reconcile || !self.peers.contains_key(&from) {
             return Ok(());
         }
-        let is_reply = matches!(is_request(message), Ok(false));
-        if is_reply && self.syncs.is_echo(from, message) {
+        if self.is_echo_reply(from, message) {
             return Ok(());
         }
         let pace = self.pace(from);
@@ -679,6 +683,11 @@ impl<
             return Ok(());
         }
         self.run_sync(from, message, now, output)
+    }
+
+    /// Vrai si `message` double une réponse déjà traitée après un renvoi ; compte ce double.
+    fn is_echo_reply(&mut self, link: LinkId, message: &SyncMessage) -> bool {
+        matches!(is_request(message), Ok(false)) && self.syncs.is_echo(link, message)
     }
 
     fn run_sync(

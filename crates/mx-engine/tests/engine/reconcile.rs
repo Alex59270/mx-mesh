@@ -18,7 +18,7 @@ use mx_ports::{
 };
 use mx_sched::{LinkScheduler, TYPE_COMPOSITE, TYPE_ENVELOPE, TYPE_NAME_HINT, TYPE_SYNC};
 use mx_store_mem::MemStore;
-use mx_sync::{message_priority, NaiveHeads, NaiveIds, RangeReconciler};
+use mx_sync::{is_request, message_priority, NaiveHeads, NaiveIds, RangeReconciler};
 
 use crate::support::{
     enrolment_op, host, name, obs_at, open_link_at, registry_enrolling, sealed, set, signer,
@@ -1509,6 +1509,46 @@ fn a_reply_repeated_after_a_resend_is_ignored_once_per_resend() {
         deliver(&mut engine, &reply, at(66_000));
         assert_eq!(handled_count(&handles), 3, "au-delà, la réponse compte");
     }
+}
+
+#[test]
+fn a_duplicate_reply_that_waited_for_a_token_is_still_ignored() {
+    let mut config = never_periodic();
+    config.sync_messages_per_tick = NonZeroUsize::new(2).expect("non nul");
+    let mut engine = node_with(A_SEED, NaiveIds::new(4), config);
+    for index in 0..12_u16 {
+        let entity = format!("{ENTITY_PREFIX}a{index:04x}");
+        write_bytes(&mut engine, &entity, Priority::Routine, &[1], NOW);
+    }
+    let opened = open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    let [first] = syncs_of(&opened).try_into().expect("une ouverture");
+    let answer = |request: &SyncMessage| {
+        NaiveIds::new(4)
+            .handle(&MemStore::new(), &id_of(A_SEED), request, 200)
+            .expect("réponse")
+            .reply
+            .expect("un répondeur répond toujours")
+    };
+    let output = receive(&mut engine, sync_frame(&answer(&first)), at(FIRST_REPLY_AT)).expect("ok");
+    let [awaited] = syncs_of(&output).try_into().expect("la requête suivante");
+    let resent = syncs_of(&tick(&mut engine, at(25_000)));
+    assert_eq!(resent, vec![awaited.clone()]);
+    // Deux requêtes du voisin vident le seau de messages : les deux réponses attendent.
+    let theirs = NaiveIds::new(4)
+        .initiate(&MemStore::new(), &id_of(A_SEED), 200)
+        .expect("requête du voisin");
+    let reply = answer(&awaited);
+    for message in [&theirs, &theirs, &reply, &reply] {
+        receive(&mut engine, sync_frame(message), at(26_000)).expect("ok");
+    }
+
+    let output = tick(&mut engine, at(26_000 + REFILL));
+
+    let requests = syncs_of(&output)
+        .iter()
+        .filter(|message| matches!(is_request(message), Ok(true)))
+        .count();
+    assert_eq!(requests, 1, "la session n'est menée qu'une fois");
 }
 
 #[test]
