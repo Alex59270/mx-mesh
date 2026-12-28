@@ -95,7 +95,7 @@ fn owner_only() -> OpenOptions {
 }
 
 /// `path` suivi de `suffix`.
-fn beside(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path);
     name.push(suffix);
     name.into()

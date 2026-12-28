@@ -443,7 +443,8 @@ fn an_empty_directory_means_the_current_one() {
     let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
     let text = changed(&text, "\"link.key\"", &absolute("link.key"));
     let config = Config::from_toml(&text, "").expect("configuration");
-    assert_eq!(config.journal(), Path::new("./journal.redb"));
+    let current = std::env::current_dir().expect("dossier courant");
+    assert_eq!(config.journal(), current.join("journal.redb"));
 }
 
 const PLANTED: &str = "SECRET-DEADBEEF";

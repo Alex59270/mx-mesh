@@ -261,6 +261,19 @@ fn a_second_opening_is_refused_while_the_first_lives() {
     open(&path, false);
 }
 
+/// Un processus lancé entre-temps partage le verrou tant qu'il n'a pas fini de démarrer : un
+/// descripteur dupliqué en tient lieu.
+#[cfg(unix)]
+#[test]
+fn the_lock_is_released_even_while_its_file_stays_open_elsewhere() {
+    let path = fresh();
+    let store = open(&path, false);
+    let shared = store._lock.0.try_clone().expect("duplication");
+    drop(store);
+    open(&path, false);
+    drop(shared);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symbolic_link_is_refused_and_its_target_kept() {

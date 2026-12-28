@@ -1,6 +1,8 @@
 //! Fichier de configuration d'un nœud, et tout ce qu'il désigne, lu et jugé avant toute
 //! connexion.
 
+use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -13,6 +15,7 @@ use mx_adapter_cot::{
 use mx_crypto_link::{KeyId, LinkBudget, Psk, Reason};
 use serde::Deserialize;
 
+use crate::epoch;
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::hex;
 use crate::rights::{Rights, RightsError};
@@ -68,6 +71,13 @@ pub enum ConfigError {
     KeyLength { path: PathBuf },
     #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
     EpochFile { path: PathBuf },
+    /// `path` est le fichier d'époque, son `.new` ou son `.lock` : les écritures d'époque le
+    /// détruiraient ou le prendraient pour verrou.
+    #[error(
+        "fichier d'époque : {path:?} est aussi {other:?}, un autre fichier du nœud : donner à \
+         `transport.encryption.epoch_file` un nom à lui"
+    )]
+    EpochFileInUse { path: PathBuf, other: PathBuf },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
     #[error("section [matrix] : {0}")]
@@ -141,7 +151,8 @@ pub(crate) enum Mode {
 }
 
 impl Config {
-    /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`.
+    /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`. Refuse
+    /// en plus un fichier d'époque qui serait `path` lui-même.
     ///
     /// # Errors
     ///
@@ -152,12 +163,18 @@ impl Config {
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotText {
             path: path.to_owned(),
         })?;
-        Self::from_toml(&text, path.parent().unwrap_or(Path::new("")))
+        let directory = path.parent().unwrap_or(Path::new(""));
+        Self::judge(&text, directory, path.file_name())
     }
 
     /// Lit une configuration déjà en mémoire et les fichiers qu'elle désigne, les chemins
-    /// relatifs partant de `directory` (vide : le dossier courant). L'enrôlement et le droit du
-    /// nœud sont jugés à l'heure du système.
+    /// relatifs partant de `directory` (vide : le dossier courant). Ils sont rendus absolus ici :
+    /// un changement de dossier courant ensuite est sans effet. L'enrôlement et le droit du nœud
+    /// sont jugés à l'heure du système.
+    ///
+    /// En `aead_psk`, un fichier d'époque qui est, avec son `.new` et son `.lock`, un autre fichier
+    /// désigné ici est refusé, chemins résolus ; sous Unix, un lien dur aussi. Un lien créé après
+    /// la lecture n'est pas vu.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
@@ -168,10 +185,20 @@ impl Config {
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_toml(text: &str, directory: impl AsRef<Path>) -> Result<Self, ConfigError> {
-        let mut directory = directory.as_ref();
+        Self::judge(text, directory.as_ref(), None)
+    }
+
+    /// [`Config::from_toml`] ; `itself` est le nom, dans `directory`, du fichier lu.
+    fn judge(text: &str, directory: &Path, itself: Option<&OsStr>) -> Result<Self, ConfigError> {
+        let mut directory = directory;
         if directory.as_os_str().is_empty() {
             directory = Path::new(".");
         }
+        let absolute = std::path::absolute(directory).map_err(|error| FileError::Read {
+            path: directory.to_owned(),
+            kind: error.kind(),
+        })?;
+        let directory = absolute.as_path();
         let mut file: NodeFile = toml::from_str(text)
             .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error)))?;
         let choice = settings::choice(file.transport)?;
@@ -205,7 +232,8 @@ impl Config {
             let budget = LinkBudget(budget);
             return Err(LinkSettingError::FrameBytes { budget }.into());
         }
-        let public_key = public_key(&identity.ok_or(ConfigError::MissingIdentity)?)?;
+        let identity = identity.ok_or(ConfigError::MissingIdentity)?;
+        let public_key = public_key(&identity)?;
         if addresses.neighbor.0 == public_key.0 {
             return Err(LinkSettingError::SelfNeighbor.into());
         }
@@ -215,7 +243,13 @@ impl Config {
         if file.journal.as_os_str().is_empty() || journal.is_dir() || !in_a_directory {
             return Err(ConfigError::Journal { path: journal });
         }
+        let mut others = vec![identity, journal.clone(), directory.join(&file.rights)];
+        others.extend(itself.map(|name| directory.join(name)));
+        others.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
         let mode = mode(choice, directory)?;
+        if let Mode::AeadPsk { epoch_file, .. } = &mode {
+            keep_apart(epoch_file, &others)?;
+        }
 
         let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
@@ -254,7 +288,7 @@ impl Config {
         self.addresses.neighbor
     }
 
-    /// Chemin du journal, complété par le dossier de la configuration.
+    /// Chemin absolu du journal, complété par le dossier de la configuration.
     #[must_use]
     pub fn journal(&self) -> &Path {
         &self.journal
@@ -332,6 +366,68 @@ fn mode(choice: Choice, directory: &Path) -> Result<Mode, ConfigError> {
             }
         }
     })
+}
+
+/// La clé partagée et les fichiers TAK, tels qu'écrits.
+fn cited<'a>(choice: &'a Choice, tak: Option<&'a TakSection>) -> impl Iterator<Item = &'a PathBuf> {
+    let key_file = match choice {
+        Choice::AeadPsk { key_file, .. } => Some(key_file),
+        Choice::External { .. } => None,
+    };
+    let tak = tak.map(|tak| {
+        [
+            Some(&tak.authorities),
+            tak.certificate.as_ref(),
+            tak.key.as_ref(),
+        ]
+    });
+    key_file
+        .into_iter()
+        .chain(tak.into_iter().flatten().flatten())
+}
+
+/// Refuse un fichier d'époque qui, lui, son `.new` ou son `.lock`, est l'un de `others`.
+fn keep_apart(epoch_file: &Path, others: &[PathBuf]) -> Result<(), ConfigError> {
+    for suffix in ["", ".new", ".lock"] {
+        let path = epoch::beside(epoch_file, suffix);
+        if let Some(other) = others.iter().find(|other| same_file(&path, other)) {
+            return Err(ConfigError::EpochFileInUse {
+                path,
+                other: other.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer.
+fn same_file(one: &Path, other: &Path) -> bool {
+    resolved(one).any(|name| resolved(other).any(|it| it == name)) || same_inode(one, other)
+}
+
+/// L'entrée de `path` dans son dossier résolu, et ce que `path` désigne s'il existe.
+fn resolved(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let entry = path
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .zip(path.file_name())
+        .map(|(parent, name)| parent.join(name));
+    entry.into_iter().chain(fs::canonicalize(path).ok())
+}
+
+/// Un lien dur. Hors d'Unix, il n'est pas vu.
+fn same_inode(one: &Path, other: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let inode = |path| fs::metadata(path).ok().map(|it| (it.dev(), it.ino()));
+        inode(one).is_some_and(|first| inode(other) == Some(first))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (one, other);
+        false
+    }
 }
 
 /// Refuse un nœud que les droits n'enrôlent pas ou qui ne peut pas écrire dans `area`.

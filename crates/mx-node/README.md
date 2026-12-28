@@ -131,7 +131,8 @@ presentation = "mx-a"
 publish = true
 ```
 
-Les chemins relatifs partent du dossier du fichier. Une clé ou une table inconnue est refusée.
+Les chemins relatifs partent du dossier du fichier ; ils sont résolus une fois, à la lecture : un
+changement de dossier courant ensuite est sans effet. Une clé ou une table inconnue est refusée.
 
 | Réglage | Sens |
 |---|---|
@@ -143,7 +144,7 @@ Les chemins relatifs partent du dossier du fichier. Une clé ou une table inconn
 | `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé tant qu'il n'est pas livré |
 | `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur les deux nœuds |
 | `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur les deux nœuds |
-| `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant |
+| `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant ; son nom ne sert à rien d'autre (ci-dessous) |
 | `transport.encryption.reason` | `external` : ce qui protège le lien, non vide |
 | `link.neighbor` | clé publique du voisin ; celle de ce nœud est refusée |
 | `link.listen` | adresse UDP `IP:port` où ce nœud reçoit |
@@ -168,7 +169,33 @@ d'erreur à chaque ouverture du lien. Ni métrique ni console ne le signalent en
 **Époque.** À chaque ouverture du lien, `aead_psk` augmente un numéro gardé dans `epoch_file`,
 l'écrit durablement, puis seulement émet. **Une époque répétée sous la même clé fait perdre la
 confidentialité.** Le premier démarrage crée le fichier. Ensuite, le démarrage est refusé si le
-fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient.
+fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient. Un journal
+qui est un lien symbolique sans cible compte comme existant.
+
+**Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
+dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
+et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
+confidentialité est perdue. Sinon, une clé partagée par lien.
+
+`check` et `reset-epoch` refusent un `epoch_file` qui, avec ses compagnons `<epoch_file>.new` et
+`<epoch_file>.lock`, serait un autre fichier désigné par la configuration (ou la configuration
+elle-même) : clés, droits, journal, fichiers TAK. Les chemins sont comparés une fois résolus (`..`,
+liens symboliques, et liens durs sous Unix seulement). Les autres fichiers de la machine ne sont pas
+contrôlés.
+
+Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
+que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
+dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
+ancienne. `mx-node` ne le contrôle pas. Hors d'Unix, la durabilité du renommage du fichier n'est pas
+assurée : après une coupure de courant, une époque déjà employée peut revenir.
+
+**Passer d'`external` à `aead_psk`** alors que le journal existe : le fichier d'époque manque, le
+démarrage est refusé. Avec une clé partagée neuve sur les deux nœuds, faire `reset-epoch` (ci-dessous).
+
+**Dernière époque** (4 294 967 295) : le démarrage est refusé (« époques épuisées »). Changer de clé
+partagée sur les deux nœuds, **puis** supprimer le fichier d'époque (et lui seul), que `reset-epoch`
+tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire `reset-epoch` ; sinon le
+démarrage crée le fichier.
 
 **Reprise.** Changer de clé partagée sur les deux nœuds, puis :
 
@@ -179,9 +206,17 @@ mx-node reset-epoch a/node.toml --new-key
 `--new-key` confirme que la clé est neuve ; **mx-node ne peut pas le vérifier**. Rien n'est recréé
 sans cette commande, et un fichier sain n'est pas réécrit. Le journal n'est pas touché.
 
-Ce que `mx-node` **ne détecte pas** : une sauvegarde restaurée, le journal et le fichier d'époque
-effacés ensemble, un nœud copié sur une seconde machine (même identité, même clé). Dans ces trois
-cas, changer de clé partagée.
+Ce que `mx-node` **ne détecte pas** :
+
+- une sauvegarde ou un instantané de machine virtuelle restauré ;
+- le journal et le fichier d'époque effacés ou déplacés ensemble ;
+- un volume qui n'est pas monté, quand il porte le journal et le fichier d'époque ;
+- un second `epoch_file` sous la même identité et la même clé ;
+- un nœud copié sur une seconde machine (même identité, même clé) ;
+- un lien dur vers le fichier d'époque : il garde l'ancienne version dès l'écriture suivante, et un
+  second lien réglé sur lui prend son propre verrou et répète des époques.
+
+Dans tous ces cas, changer de clé partagée.
 
 Autres limites du mode à clé partagée :
 
@@ -191,6 +226,17 @@ Autres limites du mode à clé partagée :
 - l'adresse source d'un datagramme n'est pas authentifiée ; le sceau, lui, l'est ;
 - **une mauvaise clé est silencieuse** : rien n'arrive, et seul le compteur `unauthenticated` du
   lien monte.
+
+## Limites du journal
+
+- Il n'est pas purgé : les objets d'état et les droits s'y accumulent, sur disque et en mémoire,
+  sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ; surveiller la place libre
+  et la mémoire.
+- Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au
+  démarrage (L-36) : une révocation peut être oubliée et des horodatages réutilisés. Protéger le
+  support.
+
+## Serveur TAK
 
 **`tak.connection`** dit de quel serveur vient un objet. Il est inscrit dans chaque observation
 reçue de ce serveur et voyage avec elle jusqu'aux autres nœuds. À la publication, un objet qui

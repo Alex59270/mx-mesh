@@ -124,9 +124,13 @@ impl PacedTransport for Link {
     }
 }
 
-/// Tout sauf « absent » compte : dans le doute, le journal existe.
+/// Tout sauf « absent » compte, un lien symbolique pendant aussi : dans le doute, le journal
+/// existe.
 fn exists(journal: &Path) -> bool {
-    !matches!(std::fs::metadata(journal), Err(error) if error.kind() == io::ErrorKind::NotFound)
+    !matches!(
+        std::fs::symlink_metadata(journal),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    )
 }
 
 impl Config {
@@ -143,7 +147,7 @@ impl Config {
     /// `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le fichier
     /// d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec la
     /// raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
-    /// ignoré.
+    /// ignoré. Hors d'Unix, la durabilité du renommage de l'époque n'est pas assurée.
     ///
     /// À appeler avant [`Config::open_journal`] : un journal sans fichier d'époque fait refuser
     /// le lien.
@@ -222,7 +226,8 @@ impl Config {
     }
 
     /// Recrée le fichier d'époque absent alors que le journal existe, ou abîmé. Le journal n'est
-    /// pas touché.
+    /// pas touché : la lecture de la configuration refuse un fichier d'époque qui serait un autre
+    /// fichier du nœud.
     ///
     /// **La clé partagée doit être neuve**, sur les deux nœuds : recréer l'époque sous une clé
     /// déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne peut le vérifier :

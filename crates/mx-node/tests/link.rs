@@ -458,3 +458,18 @@ fn a_reset_recreates_the_epoch_file_and_leaves_the_journal() {
     external(&dir, "\"VPN\"");
     assert_eq!(config(&dir).reset_epoch(), Err(EpochFileError::NoEpochFile));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_journal_that_is_a_dangling_symbolic_link_counts_as_existing() {
+    let dir = trial().join("a");
+    std::os::unix::fs::symlink("ailleurs/journal.redb", dir.join("journal.redb")).expect("lien");
+    let refused = config(&dir)
+        .open_link_on(socket(), &mut io::sink())
+        .expect_err("refus");
+    let missing = EpochFileError::Missing {
+        path: dir.join("link.epoch"),
+    };
+    assert_eq!(refused, LinkError::Epoch(missing));
+    assert!(!dir.join("link.epoch").exists());
+}

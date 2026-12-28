@@ -3,9 +3,11 @@
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use common::{empty_dir, hex, key, seed, trial, write, ADMIN, NODE_A, PSK};
+use common::{certificate, empty_dir, hex, key, seed, trial, write, ADMIN, NODE_A, PSK};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::ports::Signer;
 
@@ -150,4 +152,145 @@ fn an_unknown_command_prints_the_usage_with_code_2() {
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr.contains("usage"), "{stderr}");
     }
+}
+
+/// Tous les fichiers sous `dir`, avec leur contenu ; les liens symboliques vers un dossier ne sont
+/// pas suivis.
+fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).expect("dossier") {
+        let entry = entry.expect("entrée");
+        let path = entry.path();
+        if entry.file_type().expect("type").is_dir() {
+            found.extend(contents(&path));
+        } else if !path.is_dir() {
+            let bytes = std::fs::read(&path).expect("lecture");
+            found.insert(path, bytes);
+        }
+    }
+    found
+}
+
+/// Change dans `dir/node.toml` la ligne qui commence par `name`.
+fn set(dir: &Path, name: &str, value: &str) {
+    let file = dir.join("node.toml");
+    let text = std::fs::read_to_string(&file).expect("configuration");
+    let prefix = format!("{name} = ");
+    assert!(text.lines().any(|line| line.starts_with(&prefix)), "{name}");
+    let text: String = text
+        .lines()
+        .map(|line| match line.starts_with(&prefix) {
+            true => format!("{prefix}\"{value}\"\n"),
+            false => format!("{line}\n"),
+        })
+        .collect();
+    write(&file, text);
+}
+
+/// Un nœud `a` avec un journal et une section `[tak]` complète.
+fn node_with_every_file() -> PathBuf {
+    let dir = trial().join("a");
+    write(&dir.join("journal.redb"), b"journal");
+    let (certificate, key) = certificate();
+    std::fs::create_dir(dir.join("tak")).expect("dossier");
+    write(&dir.join("tak/ca.pem"), &certificate);
+    write(&dir.join("tak/client.pem"), &certificate);
+    write(&dir.join("tak/client.key"), &key);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(dir.join("tak/client.key"), mode).expect("mode");
+    }
+    let mut text = std::fs::read_to_string(dir.join("node.toml")).expect("configuration");
+    text.push_str(
+        "\n[tak]\nconnection = \"tak-a\"\naddress = \"tak.test:8089\"\n\
+         server_name = \"tak.test\"\nauthorities = \"tak/ca.pem\"\n\
+         certificate = \"tak/client.pem\"\nkey = \"tak/client.key\"\n",
+    );
+    write(&dir.join("node.toml"), text);
+    dir
+}
+
+/// `check` et `reset-epoch` refusent `epoch_file`, et aucun fichier de `dir` ne change.
+fn refused_by_both(dir: &Path, epoch_file: &str) {
+    set(dir, "epoch_file", epoch_file);
+    let before = contents(dir);
+    let file = dir.join("node.toml");
+    let check: [&std::ffi::OsStr; 2] = ["check".as_ref(), file.as_ref()];
+    let reset: [&std::ffi::OsStr; 3] =
+        ["reset-epoch".as_ref(), file.as_ref(), "--new-key".as_ref()];
+    for arguments in [&check[..], &reset[..]] {
+        let (output, _, stderr) = mx_node(arguments);
+        assert_eq!(contents(dir), before, "{epoch_file} : {arguments:?}");
+        assert_eq!(output.status.code(), Some(1), "{epoch_file} : {stderr}");
+        assert!(stderr.contains("autre fichier du nœud"), "{stderr}");
+    }
+}
+
+#[test]
+fn an_epoch_file_that_is_another_file_of_the_node_is_refused_and_nothing_is_written() {
+    for name in [
+        "link.key",
+        "identity.key",
+        "rights.toml",
+        "node.toml",
+        "journal.redb",
+        "tak/ca.pem",
+        "tak/client.pem",
+        "tak/client.key",
+        "./link.key",
+        "../a/link.key",
+        "tak/../identity.key",
+    ] {
+        refused_by_both(&node_with_every_file(), name);
+    }
+}
+
+#[test]
+fn a_journal_not_yet_created_is_not_taken_as_epoch_file() {
+    let dir = node_with_every_file();
+    std::fs::remove_file(dir.join("journal.redb")).expect("retrait");
+    refused_by_both(&dir, "tak/../journal.redb");
+}
+
+#[test]
+fn an_epoch_file_whose_companions_are_other_files_is_refused() {
+    for suffix in [".new", ".lock"] {
+        let dir = node_with_every_file();
+        let key = format!("x{suffix}");
+        std::fs::rename(dir.join("link.key"), dir.join(&key)).expect("renommage");
+        set(&dir, "key_file", &key);
+        refused_by_both(&dir, "x");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_or_hard_link_does_not_hide_another_file_of_the_node() {
+    use std::os::unix::fs::symlink;
+    // Un dossier, puis le fichier lui-même, atteints par un lien symbolique.
+    let dir = node_with_every_file();
+    symlink(".", dir.join("ici")).expect("lien");
+    refused_by_both(&dir, "ici/link.key");
+    let dir = node_with_every_file();
+    symlink("link.key", dir.join("detour")).expect("lien");
+    refused_by_both(&dir, "detour");
+    // La clé désignée par un lien, et le fichier d'époque par son nom.
+    let dir = node_with_every_file();
+    std::fs::rename(dir.join("link.key"), dir.join("vraie.key")).expect("renommage");
+    symlink("vraie.key", dir.join("link.key")).expect("lien");
+    refused_by_both(&dir, "vraie.key");
+    refused_by_both(&dir, "link.key");
+    // Un lien dur vers la clé.
+    let dir = node_with_every_file();
+    std::fs::hard_link(dir.join("link.key"), dir.join("dur")).expect("lien dur");
+    refused_by_both(&dir, "dur");
+}
+
+#[test]
+fn every_file_in_place_with_an_epoch_file_of_its_own_is_accepted() {
+    let file = node_with_every_file().join("node.toml");
+    let (checked, _, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
+    assert!(checked.status.success(), "{stderr}");
 }
