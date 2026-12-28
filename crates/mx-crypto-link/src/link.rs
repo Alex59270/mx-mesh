@@ -11,6 +11,7 @@ use mx_ports::{Destination, Frame, Transport, TransportError};
 use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
 use crate::epoch::{Epoch, EpochError, EpochStore};
 use crate::keys::KeyError;
+use crate::noise::EntropyError;
 use crate::pace::PacedTransport;
 use crate::psk::{KeyId, Psk, ALGORITHM_AES_256_GCM, FIRST_COUNTER, LAST_COUNTER};
 use crate::psk_link::{PskLink, Suite, TAG};
@@ -67,6 +68,9 @@ pub enum OpenError {
     Budget(#[from] BudgetTooSmall),
     #[error(transparent)]
     Epoch(#[from] EpochError),
+    /// Lien XChaCha20-Poly1305 seulement : pas d'aléa pour tirer son préfixe.
+    #[error(transparent)]
+    Entropy(#[from] EntropyError),
     /// Ne se produit pas : HKDF-SHA-256 donne toujours les 32 octets demandés.
     #[error("dérivation de la sous-clé refusée")]
     Derivation,

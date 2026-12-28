@@ -5,9 +5,9 @@ use mx_core::NodeId;
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
-/// Valeur de l'algorithme dans la dérivation : AES-256-GCM. `0x02` est réservé à
-/// XChaCha20-Poly1305, `0x00` reste inutilisé.
+/// Valeurs de l'algorithme dans la dérivation ; `0x00` reste inutilisé.
 pub(crate) const ALGORITHM_AES_256_GCM: u8 = 0x01;
+pub(crate) const ALGORITHM_XCHACHA20_POLY1305: u8 = 0x02;
 
 const DERIVATION_CONTEXT: &[u8] = b"mx/v1/link-psk";
 

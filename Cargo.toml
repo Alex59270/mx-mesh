@@ -45,6 +45,7 @@ sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 # Chiffrement de lien (D-197) : aucune feature par défaut, donc pas de `getrandom`.
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
 hkdf = { version = "0.13", default-features = false }
 snow = { version = "0.10.3", default-features = false, features = ["use-aes-gcm", "use-curve25519", "use-sha2"] }
 zeroize = { version = "1", default-features = false }

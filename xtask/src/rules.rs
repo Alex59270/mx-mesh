@@ -89,6 +89,7 @@ const WHITELIST: [(&str, &[&str]); 12] = [
             "mx-crypto",
             "thiserror",
             "aes-gcm",
+            "chacha20poly1305",
             "hkdf",
             "sha2",
             "snow",
@@ -99,9 +100,10 @@ const WHITELIST: [(&str, &[&str]); 12] = [
 
 /// Dépendances dont la liste blanche fixe aussi les features : au plus celles-ci, et toujours
 /// `default-features = false`, pour que chaque feature soit nommée.
-const FEATURES: [(&str, &[&str]); 5] = [
+const FEATURES: [(&str, &[&str]); 6] = [
     ("ed25519-dalek", &["fast", "zeroize"]),
     ("aes-gcm", &["aes", "zeroize"]),
+    ("chacha20poly1305", &["zeroize"]),
     ("hkdf", &[]),
     ("snow", &["use-aes-gcm", "use-curve25519", "use-sha2"]),
     ("zeroize", &[]),
@@ -340,7 +342,7 @@ mod tests {
             ),
             (
                 "mx-crypto-link",
-                "mx-core mx-ports mx-crypto thiserror aes-gcm hkdf sha2 snow zeroize",
+                "mx-core mx-ports mx-crypto thiserror aes-gcm chacha20poly1305 hkdf sha2 snow zeroize",
             ),
         ];
         let actual: Vec<(&str, String)> = WHITELIST
@@ -363,6 +365,7 @@ mod tests {
                 .map(|(_, allowed)| allowed.join(" "))
         };
         assert_eq!(features("aes-gcm").as_deref(), Some("aes zeroize"));
+        assert_eq!(features("chacha20poly1305").as_deref(), Some("zeroize"));
         assert_eq!(features("hkdf").as_deref(), Some(""));
         assert_eq!(features("zeroize").as_deref(), Some(""));
         assert_eq!(

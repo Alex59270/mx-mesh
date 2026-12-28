@@ -12,10 +12,10 @@ use crate::window::Stale;
 const OLDER_KEYS: usize = 2;
 
 /// Trames émises sans en lire une du voisin avant d'essayer une autre clé.
-const SILENT_FRAMES: u32 = 16;
+const SILENT_FRAMES: u64 = 16;
 
 /// Passé ce silence, une trame sur ce nombre essaie une autre clé.
-const TRY_EVERY: u32 = 4;
+const TRY_EVERY: u64 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -104,7 +104,7 @@ pub(crate) struct KeyRing<S: Suite> {
     /// Clé de la dernière trame authentifiée qui a avancé la position de sa clé.
     last_read: Option<KeyId>,
     /// Trames scellées depuis la dernière trame rendue.
-    silence: u32,
+    silence: u64,
 }
 
 impl<S: Suite> KeyRing<S> {
@@ -215,7 +215,7 @@ impl<S: Suite> KeyRing<S> {
         silence
             .checked_sub(SILENT_FRAMES)
             .filter(|past| past.is_multiple_of(TRY_EVERY))
-            .and_then(|_| self.other_than(base.id, counter / u64::from(TRY_EVERY)))
+            .and_then(|_| self.other_than(base.id, counter / TRY_EVERY))
             .unwrap_or(base)
     }
 

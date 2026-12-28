@@ -35,10 +35,12 @@ mod keys;
 mod link;
 mod noise;
 mod noise_link;
+mod openings;
 mod pace;
 mod psk;
 mod psk_link;
 mod window;
+mod xchacha;
 
 pub use budget::{BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes, MIN_BUDGET};
 pub use epoch::{Epoch, EpochError, EpochStore};
@@ -52,3 +54,4 @@ pub use noise::{Entropy, EntropyError, LinkKey, NoiseIdentity};
 pub use noise_link::{LinkEvent, NoiseLink, MAX_OPENINGS_PER_POLL, NOISE_OVERHEAD};
 pub use pace::PacedTransport;
 pub use psk::{KeyId, KeyIdOutOfRange, Psk};
+pub use xchacha::{XChaChaPskLink, XCHACHA_OVERHEAD};
