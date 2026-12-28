@@ -856,7 +856,8 @@ redevient autorisée. De même après l'ajout d'une clé à l'ancre : une révoc
 clé peut ne pas compter (dès 3 clés, le seuil par défaut passe de 1 à 2 signatures) si son horizon
 est profond, si elle dépasse le quota ou si elle vise une clé d'administration. (2) Après une remise
 à zéro ordonnée d'un journal abîmé, une révocation
-illisible est oubliée jusqu'au rattrapage avec un voisin qui la connaît. **Conséquence.** Le nœud
+illisible est oubliée jusqu'au rattrapage avec un voisin qui l'a dans son journal.
+**Conséquence.** Le nœud
 accepte ces opérations pendant ce temps. **Parades décidées** : le nœud liste les clés concernées
 dans le premier cas ; dans le second, il donne le nombre d'opérations `_mx` récupérées et conseille
 de joindre un voisin, et cet avertissement survit à une coupure jusqu'à sa confirmation par

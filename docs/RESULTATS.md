@@ -3934,6 +3934,32 @@ for sha in 3a1b02b 9394e3f; do
 done
 ```
 
+## Relais `Flash` réglé par la façade, trois nœuds en boucle (#565, 2026-12-28)
+
+Petit montage de test, pas une mesure de terrain : trois nœuds `matrix` en mémoire, reliés deux à
+deux, sans perte, sans délai ni chiffrement de lien, à heure fournie par le test. Le nœud 0 écrit
+une alerte `state` `Flash` de 6 octets utiles, une fois les liens ouverts. « Extinction » : plus
+aucune trame à heure fixe. « Sur 60 s » : un pas par seconde ensuite, réconciliation périodique
+comprise. Chaque case est en trames / octets de trame.
+
+| lien (émetteur → destinataire) | sans relais, extinction | avec relais, extinction | sans relais, 60 s | avec relais, 60 s |
+|---|---:|---:|---:|---:|
+| 0 → 1 | 1 / 120 | 1 / 120 | 11 / 310 | 11 / 310 |
+| 0 → 2 | 1 / 120 | 1 / 120 | 11 / 310 | 11 / 310 |
+| 1 → 0 | 0 / 0 | 0 / 0 | 10 / 190 | 10 / 190 |
+| 1 → 2 | 0 / 0 | 1 / 120 | 10 / 190 | 11 / 310 |
+| 2 → 0 | 0 / 0 | 0 / 0 | 10 / 190 | 10 / 190 |
+| 2 → 1 | 0 / 0 | 1 / 120 | 10 / 190 | 11 / 310 |
+| total | 2 / 240 | 4 / 480 | 62 / 1 380 | 64 / 1 620 |
+
+Dans ce montage, le relais ajoute une copie de 1 vers 2 et une de 2 vers 1 : 240 octets, soit le
+double des octets de l'écriture à l'extinction et 17 % sur 60 s. Chacun des trois hôtes reçoit
+l'alerte une fois, l'auteur compris.
+
+```sh
+cargo test -p matrix --test facade an_ip_loop -- --nocapture
+```
+
 ## Profondeur CBOR bornée par décodeur (#455, 2026-12-26)
 
 Renode v1.17.1, `thumbv7em-none-eabihf`, `rustc 1.101.0`, hors Docker, graine 1. **Chiffres
