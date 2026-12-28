@@ -145,7 +145,7 @@ impl Net {
     }
 
     /// `instance` distingue les tirages, donc les sessions, de deux fils entre les mêmes nœuds.
-    fn with_entropy(instance: u64) -> Self {
+    pub(crate) fn with_entropy(instance: u64) -> Self {
         Self {
             sides: [Side::new(0, instance), Side::new(1, instance)],
             now: 0,

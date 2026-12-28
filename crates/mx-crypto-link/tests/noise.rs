@@ -54,6 +54,40 @@ fn two_links_open_one_session_say_so_once_and_exchange_frames() {
 }
 
 #[test]
+fn thirty_seeds_at_thirty_percent_loss_open_one_common_session_at_the_link() {
+    let mut slowest = 0;
+    for seed in 0..30 {
+        let mut net = Net::with_entropy(seed);
+        let mut draw = seed;
+        // Générateur congruentiel : les pertes ne dépendent que de la graine.
+        let mut lost = move |_: usize, _: &[u8]| {
+            draw = draw
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (draw >> 33) % 10 < 3
+        };
+        let mut turns = 0;
+        while !net.agreed() {
+            assert!(turns < 6_000, "graine {seed} : pas de session commune");
+            net.turn(&mut lost);
+            turns += 1;
+        }
+        slowest = slowest.max(net.now);
+        // Le réseau redevenu sain, les deux liens s'entendent et se lisent.
+        net.run(300);
+        assert!(net.agreed(), "graine {seed}");
+        for from in 0..2 {
+            net.send(from, VALUE).unwrap();
+        }
+        net.run(2);
+        for side in &net.sides {
+            assert_eq!(side.frames, [VALUE.to_vec()], "graine {seed}");
+        }
+    }
+    eprintln!("30 graines à 30 % : session commune en {slowest} ms simulées au plus");
+}
+
+#[test]
 fn nothing_is_sent_before_a_session_and_the_bytes_are_rendered() {
     let mut side = Side::new(0, 0);
     let peer = Destination::Peer(id(1));

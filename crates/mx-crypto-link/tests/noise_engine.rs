@@ -22,6 +22,8 @@ type AppResult<T> = Result<T, Box<dyn Error>>;
 
 #[path = "noise_engine/measures.rs"]
 mod measures;
+#[path = "noise_engine/udp.rs"]
+mod udp;
 
 const LINK: LinkId = LinkId(0);
 const SEEDS: [[u8; 32]; 2] = [[0x0a; 32], [0x0b; 32]];
@@ -110,13 +112,16 @@ fn smaller() -> usize {
     usize::from(id(1).0 < id(0).0)
 }
 
-fn link(side: usize, air: &Air, instance: u64, inner: usize) -> AppResult<NoiseLink<Air, Draws>> {
+fn identity(side: usize) -> AppResult<NoiseIdentity> {
     let signer = Ed25519Signer::from_seed(SEEDS[side]);
-    let identity = NoiseIdentity::new(LinkKey::new([0x40 + SEEDS[side][0]; 32]), &signer)
-        .ok_or("identité refusée")?;
+    let key = LinkKey::new([0x40 + SEEDS[side][0]; 32]);
+    Ok(NoiseIdentity::new(key, &signer).ok_or("identité refusée")?)
+}
+
+fn link(side: usize, air: &Air, instance: u64, inner: usize) -> AppResult<NoiseLink<Air, Draws>> {
     Ok(NoiseLink::open(
         air.clone(),
-        identity,
+        identity(side)?,
         id(1 - side),
         HandshakeTiming::default(),
         Draws((instance << 32) + ((side as u64) << 16)),
@@ -143,9 +148,10 @@ fn registry() -> AppResult<Registry> {
     Ok(registry)
 }
 
-struct Node {
+/// `T` : le lien interne. `air` ne sert qu'au fil simulé.
+struct Node<T: PacedTransport = Air> {
     engine: Engine<MemStore, Ed25519Signer, AllowAll>,
-    link: NoiseLink<Air, Draws>,
+    link: NoiseLink<T, Draws>,
     air: Air,
     neighbor: NodeId,
     /// Relayer un remplacement en `LinkDown` puis `LinkUp`.
@@ -156,9 +162,51 @@ struct Node {
     events: Vec<(u64, LinkEvent)>,
     /// Première publication de chaque valeur reçue.
     published: BTreeMap<Vec<u8>, u64>,
+    /// Dernière valeur publiée de chaque entité.
+    latest: BTreeMap<String, Vec<u8>>,
 }
 
-impl Node {
+impl<T: PacedTransport> Node<T> {
+    fn new(
+        side: usize,
+        link: NoiseLink<T, Draws>,
+        air: Air,
+        config: &EngineConfig,
+        relays: bool,
+    ) -> AppResult<Self> {
+        let mut engine = Engine::with_access(
+            MemStore::new(),
+            Ed25519Signer::from_seed(SEEDS[side]),
+            registry()?,
+            *config,
+            StaticPolicy::unsecured(),
+            AllowAll,
+        );
+        engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
+        Ok(Self {
+            engine,
+            link,
+            air,
+            neighbor: id(1 - side),
+            relays,
+            up: false,
+            now: 0,
+            events: Vec::new(),
+            published: BTreeMap::new(),
+            latest: BTreeMap::new(),
+        })
+    }
+
+    fn put(&mut self, name: &str, priority: Priority, value: Vec<u8>, now: u64) -> AppResult<()> {
+        let write = LocalWrite {
+            entity: format!("/t1/c42/obs/track/{name}").parse()?,
+            priority,
+            payload: value,
+        };
+        let now = host(now);
+        self.handle(Event::LocalWrite { write, now })
+    }
+
     fn handle(&mut self, event: Event) -> AppResult<()> {
         let Output { actions, .. } = self.engine.handle(event)?;
         for action in actions {
@@ -168,6 +216,8 @@ impl Node {
                     let _ = self.link.send(&Destination::Peer(self.neighbor), frame);
                 }
                 Action::Publish(update) => {
+                    let entity = update.entity.as_str().to_owned();
+                    self.latest.insert(entity, update.value.clone());
                     self.published.entry(update.value).or_insert(self.now);
                 }
                 _ => {}
@@ -271,26 +321,7 @@ impl Net {
         let node = |side: usize| -> AppResult<Node> {
             let air = Air::default();
             let link = link(side, &air, 1 + 2 * seed, inner)?;
-            let mut engine = Engine::with_access(
-                MemStore::new(),
-                Ed25519Signer::from_seed(SEEDS[side]),
-                registry()?,
-                *config,
-                StaticPolicy::unsecured(),
-                AllowAll,
-            );
-            engine.set_link_frame_budget(LINK, FrameBudget(link.budget().0));
-            Ok(Node {
-                engine,
-                link,
-                air,
-                neighbor: id(1 - side),
-                relays,
-                up: false,
-                now: 0,
-                events: Vec::new(),
-                published: BTreeMap::new(),
-            })
+            Node::new(side, link, air, config, relays)
         };
         Ok(Self {
             nodes: [node(0)?, node(1)?],
@@ -350,14 +381,20 @@ impl Net {
     ) -> AppResult<Vec<u8>> {
         let mut value = name.as_bytes().to_vec();
         value.resize(len, b'.');
-        let write = LocalWrite {
-            entity: format!("/t1/c42/obs/track/{name}").parse()?,
-            priority,
-            payload: value.clone(),
-        };
-        let now = host(self.now);
-        self.nodes[side].handle(Event::LocalWrite { write, now })?;
+        self.nodes[side].put(name, priority, value.clone(), self.now)?;
         Ok(value)
+    }
+
+    /// Tourne jusqu'au `count`-ième remplacement vu par le premier nœud.
+    fn run_to_replacement(&mut self, count: usize) -> AppResult<()> {
+        for _ in 0..1_000 {
+            if self.count(0, replaced) >= count {
+                break;
+            }
+            self.turn(&mut |_, _| false)?;
+        }
+        assert_eq!(self.count(0, replaced), count);
+        Ok(())
     }
 
     fn inject(&mut self, to: usize) {
@@ -630,5 +667,57 @@ fn relayed_replacements_do_not_pile_up_bytes_in_a_saturated_link() -> AppResult<
     }
     eprintln!("pic {peak} o, {} remplacements", net.count(0, replaced));
     assert!(net.count(0, replaced) >= 5, "trop peu de remplacements");
+    Ok(())
+}
+
+#[test]
+fn two_engines_hold_the_same_final_values_after_two_replacements_in_a_row() -> AppResult<()> {
+    let mut net = Net::new(&EngineConfig::class_0(), None, true)?;
+    net.run(35_000)?;
+    let mut expected = BTreeMap::new();
+    for (round, instance) in [2, 3].into_iter().enumerate() {
+        net.restart_link(1, instance)?;
+        // Écrites sans session chez le second nœud : seule la synchronisation les porte.
+        for side in 0..2 {
+            let own = format!("n{side}");
+            for name in [own.as_str(), "shared"] {
+                let value = format!("{name} de {side}, tour {round}").into_bytes();
+                net.nodes[side].put(name, Priority::Routine, value.clone(), net.now)?;
+                expected.insert(format!("/t1/c42/obs/track/{name}"), value);
+            }
+            // L'écriture de `shared` par le second nœud est la plus récente.
+            net.run(STEP)?;
+        }
+        net.run_to_replacement(round + 1)?;
+    }
+    net.run(300_000)?;
+    assert_eq!(net.count(0, replaced), 2);
+    for (side, node) in net.nodes.iter().enumerate() {
+        for (entity, value) in &expected {
+            assert_eq!(node.latest.get(entity), Some(value), "nœud {side}, {entity}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_value_lost_in_a_frame_of_the_replaced_session_is_caught_up_by_the_engine() -> AppResult<()> {
+    let mut net = Net::new(&EngineConfig::class_0(), None, true)?;
+    net.run(35_000)?;
+    let old = net.nodes[0].link.session().ok_or("pas de session")?;
+    let value = net.write(0, "lost", Priority::Routine, 400)?;
+    let mut dropped = 0;
+    net.turn(&mut |from, bytes| {
+        let lost = from == 0 && bytes[0] == 4 && bytes.len() > value.len();
+        dropped += usize::from(lost);
+        lost
+    })?;
+    assert_eq!(dropped, 1, "la trame de la valeur n'est pas partie");
+    assert!(!net.nodes[1].published.contains_key(&value));
+    net.restart_link(1, 2)?;
+    net.run_to_replacement(1)?;
+    assert_ne!(net.nodes[0].link.session(), Some(old));
+    net.run(300_000)?;
+    assert_eq!(net.arrived(&[value]), 1);
     Ok(())
 }
