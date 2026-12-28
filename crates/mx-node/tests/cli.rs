@@ -557,3 +557,13 @@ fn the_configuration_of_a_new_trial_is_accepted() {
         assert!(checked.status.success(), "{stderr}");
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn run_is_refused_outside_linux() {
+    let file = trial().join("a/node.toml");
+    let (output, _, stderr) = mx_node(&["run".as_ref(), file.as_ref()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stderr, "mx-node : `run` ne fonctionne que sous Linux\n");
+    assert!(!file.with_file_name("link.epoch").exists());
+}

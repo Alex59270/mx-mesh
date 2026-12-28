@@ -148,6 +148,12 @@ pub struct Config {
     pub(crate) publish: bool,
     pub(crate) mode: Mode,
     pub(crate) addresses: Addresses,
+    /// Octets d'une trame mx, écrits dans `matrix.transport.frame_bytes` ou le budget du lien.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "lu par `run` seulement")
+    )]
+    pub(crate) frame_bytes: usize,
 }
 
 /// Mode de chiffrement, sa clé lue.
@@ -252,6 +258,7 @@ impl Config {
             let budget = LinkBudget(budget);
             return Err(LinkSettingError::FrameBytes { budget }.into());
         }
+        let frame_bytes = written.map_or(budget, |bytes| usize::try_from(bytes).unwrap_or(budget));
         let identity = identity.ok_or(ConfigError::MissingIdentity)?;
         let public_key = public_key(&identity)?;
         if addresses.neighbor.0 == public_key.0 {
@@ -292,6 +299,7 @@ impl Config {
             publish,
             mode,
             addresses,
+            frame_bytes,
         })
     }
 

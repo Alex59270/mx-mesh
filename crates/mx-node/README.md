@@ -1,12 +1,70 @@
 # mx-node
 
 Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
-les clés et les droits qu'il désigne, et crée les fichiers d'un essai à deux nœuds. Sa bibliothèque
-ouvre le lien vers le voisin et le journal, assemble le nœud et, sous Linux, le fait tourner jusqu'à
-un arrêt demandé.
+les clés et les droits qu'il désigne, crée les fichiers d'un essai à deux nœuds et, sous Linux,
+lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt demandé.
 
-**Ce qu'il ne fait pas encore.** Le programme ne lance aucun nœud : ni boucle, ni journal ouvert,
-ni lien ouvert, ni connexion au serveur TAK.
+## Limites, à lire avant de s'en servir
+
+- **mx ne transmet ni alerte, ni évacuation, ni dessin, ni itinéraire. Ne pas compter sur lui pour
+  l'urgence.** Seuls passent les objets CoT de position.
+- **Aucune ligne d'état.** `mx-node` ne dit pas encore si le voisin ou le serveur TAK répondent, ni
+  ce qui est refusé : une mauvaise clé, un voisin absent, un serveur injoignable ou une horloge
+  fausse ne se voient pas.
+- **Heure.** Lancer le nœud seulement une fois l'heure synchronisée. À deux nœuds, une heure fausse
+  peut ne donner aucune alerte : comparer `date -u` sur les deux machines. Redémarrer ne suffit que
+  pour une heure qui était en retard. Après une avance de plus de 10 minutes, attendre que l'heure
+  rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
+  d'époque : les objets que l'autre nœud n'a pas sont alors perdus, et les révocations oubliées
+  (L-33 de `docs/LIMITES.md`).
+- **Deux nœuds seulement**, un seul voisin, le même fichier des droits sur les deux.
+- **1 024 objets TAK** suivis au plus. Une fois ce nombre atteint, tout objet neuf est refusé, sur
+  les deux nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
+- L'objet d'un auteur révoqué peut repartir vers TAK après un redémarrage, jusqu'à son `stale`
+  (#591). Rien n'est supprimé sur un serveur TAK avant ce `stale`, retrait compris.
+- Chaque opération est écrite sur disque avant d'être envoyée, une par une (#544) : un gros
+  rattrapage retient la boucle et use le support.
+- Clé partagée posée à la main : pas de rotation (#471), et révoquer un nœud ne ferme pas son lien
+  (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux (ci-dessous).
+- La boucle se réveille toutes les 20 ms : consommation au repos à revoir avant les appareils sur
+  batterie.
+- Après l'arrêt d'un nœud, reposer les repères : OpenTAKServer ne les renvoie pas, `taky` si.
+
+## Lancer et arrêter
+
+```sh
+cargo build --release -p mx-node          # le programme : target/release/mx-node
+target/release/mx-node check a/node.toml
+target/release/mx-node run a/node.toml    # reste au premier plan
+```
+
+Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
+sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
+le nœud le dit et tourne avec son seul voisin ; une trame que le système refuse d'envoyer et une
+erreur du moteur sont dites au plus une fois par 10 s.
+
+**Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
+Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
+Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
+
+**Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
+cours de route (le nœud s'arrête et dit quoi faire).
+
+**Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
+une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire.
+
+**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
+théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
+invisible (#607).
+
+**Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
+`docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
+
+**Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
+fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
+
+Le journal et son `.lock` sont créés avec les droits par défaut du système, souvent lisibles par
+d'autres, et le journal porte les objets en clair : le garder dans un dossier en mode 0700.
 
 ## Commandes
 
@@ -15,6 +73,7 @@ mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+mx-node run <configuration>                    lance le nœud (Linux seulement)
 ```
 
 `check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.
