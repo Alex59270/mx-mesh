@@ -6,7 +6,6 @@ mod killed;
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::OnceLock;
 
 use common::{open, try_open, Scratch, NODE};
 use killed::kill;
@@ -451,36 +450,65 @@ fn registry_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usi
     (image, ops, written)
 }
 
-/// Le journal de `count` opérations de l'échantillon, écrit une seule fois pour tous ses tests.
-fn shared_image(path: &Path, count: u64) -> &'static (Vec<u8>, Vec<VerifiedOp>, Vec<usize>) {
-    static SMALL: OnceLock<(Vec<u8>, Vec<VerifiedOp>, Vec<usize>)> = OnceLock::new();
-    static LARGE: OnceLock<(Vec<u8>, Vec<VerifiedOp>, Vec<usize>)> = OnceLock::new();
-    let image = if count == 8 { &SMALL } else { &LARGE };
-    image.get_or_init(|| registry_image(path, count))
+/// Ligne d'un journal : CRC-32 (IEEE) du numéro d'arrivée et de l'enveloppe, puis l'enveloppe.
+fn row(arrival: u64, envelope: &[u8]) -> Vec<u8> {
+    let mut crc = !0_u32;
+    for byte in arrival.to_be_bytes().iter().chain(envelope) {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    [&(!crc).to_be_bytes()[..], envelope].concat()
 }
 
-/// Le bit 0 de chaque octet écrit : la part `part` sur `parts`. L'échantillon s'arrête au premier
+/// Comme [`registry_image`], mais les lignes sont écrites par `redb` seul, en une validation :
+/// `RedbStore` force le disque deux fois par opération, et `nextest` lance chaque test dans son
+/// processus. La disposition des pages n'est donc pas celle d'un journal tenu par `RedbStore`.
+fn sample_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usize>) {
+    const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operations");
+    let ops: Vec<_> = (1..=count).map(|number| mixed(2 * number)).collect();
+    drop(open(path));
+    let database = Database::open(path).expect("redb");
+    let write = database.begin_write().expect("écriture");
+    {
+        let mut table = write.open_table(OPERATIONS).expect("table");
+        for (arrival, op) in (0_u64..).zip(&ops) {
+            let row = row(arrival, &op.to_envelope().encode());
+            table.insert(arrival, row.as_slice()).expect("ligne");
+        }
+    }
+    write.commit().expect("validation");
+    // Comme `RedbStore` : les deux validations de l'en-tête portent les lignes.
+    let again = database.begin_write().expect("écriture");
+    again.commit().expect("validation");
+    drop(database);
+    let image = std::fs::read(path).expect("lecture");
+    let written = (0..image.len()).filter(|at| image[*at] != 0).collect();
+    (image, ops, written)
+}
+
+/// Le bit 0 des octets écrits : la part `part` sur `parts`. L'échantillon s'arrête au premier
 /// dégât refusé, cherché à partir d'un endroit du fichier propre à la part.
 fn flip_written_bytes(count: u64, part: usize, parts: usize) {
     let (scratch, sweep) = in_memory();
     let path = scratch.path();
-    let whole;
     let (image, ops, written) = match sweep {
-        Sweep::Whole => {
-            whole = registry_image(&path, count);
-            &whole
-        }
-        Sweep::Sample => shared_image(&path, count),
+        Sweep::Whole => registry_image(&path, count),
+        Sweep::Sample => sample_image(&path, count),
     };
     let mut tally = Tally::default();
     let places: Vec<_> = written.iter().skip(part).step_by(parts).copied().collect();
-    let start = match sweep {
-        Sweep::Whole => 0,
-        Sweep::Sample => places.len() * part / parts,
+    // La série complète va d'octet en octet. L'échantillon saute, pour sortir vite d'une page
+    // libre, où rien n'est refusé.
+    let (start, jump) = match sweep {
+        Sweep::Whole => (0, 1),
+        Sweep::Sample => (places.len() * part / parts, 101),
     };
-    for &at in places.iter().cycle().skip(start).take(places.len()) {
+    for turn in 0..places.len() {
+        let at = places[(start + turn * jump) % places.len()];
         let what = format!("{count} opérations, octet {at}");
-        refused_or_complete(&path, &flipped(image, at, 1), ops, &what, &mut tally);
+        refused_or_complete(&path, &flipped(&image, at, 1), &ops, &what, &mut tally);
         if sweep == Sweep::Sample && tally.refusals > 0 {
             break;
         }
