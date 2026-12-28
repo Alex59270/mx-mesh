@@ -35,12 +35,18 @@ mx-metrics = { path = "crates/mx-metrics" }
 mx-store-mem = { path = "crates/mx-store-mem" }
 mx-store-redb = { path = "crates/mx-store-redb" }
 mx-transport-sim = { path = "crates/mx-transport-sim" }
+mx-transport-udp = { path = "crates/mx-transport-udp" }
 thiserror = { version = "2", default-features = false }
 # Encodage CBOR (D-004, D-021).
 minicbor = { version = "2.3", default-features = false, features = ["alloc"] }
 # Hachage (SHA-256, D-087) et signature (D-035) : aucune feature par défaut, chaque feature est nommée.
 sha2 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# Chiffrement de lien (D-197) : aucune feature par défaut, donc pas de `getrandom`.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "zeroize"] }
+hkdf = { version = "0.13", default-features = false }
+snow = { version = "0.10.3", default-features = false, features = ["use-aes-gcm", "use-curve25519", "use-sha2"] }
+zeroize = { version = "1", default-features = false }
 # XML des événements CoT, hors du cœur (D-063, D-213) : aucune option.
 quick-xml = { version = "0.43", default-features = false }
 # TLS du client CoT (D-213) : `ring` seul, aucune option par défaut.
@@ -107,6 +113,8 @@ opt-level = 1
 [profile.dev.package.mx-core]
 opt-level = 1
 [profile.dev.package.mx-crypto]
+opt-level = 1
+[profile.dev.package.mx-crypto-link]
 opt-level = 1
 [profile.dev.package.mx-registry]
 opt-level = 1

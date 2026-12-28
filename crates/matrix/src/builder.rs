@@ -1,5 +1,5 @@
 use core::num::NonZeroUsize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use mx_core::{NodeId, OpId};
@@ -59,6 +59,8 @@ pub enum BuildError {
     IdentityLength { path: PathBuf },
     #[error("voisin déclaré deux fois : {0:?}")]
     DuplicateNeighbor(NodeId),
+    #[error("relais réglé pour un voisin non déclaré : {0:?}")]
+    UnknownNeighbor(NodeId),
     #[error("journal illisible : {0}")]
     Store(#[from] StoreError),
     #[error("opération de registre {op:?} du journal refusée : {cause}")]
@@ -67,6 +69,17 @@ pub enum BuildError {
         #[source]
         cause: RegistryError,
     },
+}
+
+/// Nature du lien vers un voisin, déclarée par l'hôte : le [`Transport`] ne la dit pas. Elle
+/// fixe le relais des alertes `Flash` sur ce lien (voir [`NodeBuilder::neighbor_over`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LinkKind {
+    /// Lien IP : le relais est actif.
+    Ip,
+    /// Lien radio : le relais est éteint.
+    Radio,
 }
 
 /// Assemble un [`Node`].
@@ -80,7 +93,10 @@ pub struct NodeBuilder<A = Missing, T = Missing, S = MemStore> {
     transport: Option<T>,
     store: S,
     registry: Option<Registry>,
-    neighbors: Vec<NodeId>,
+    /// Voisins dans l'ordre des déclarations, avec le relais que donne la nature de leur lien.
+    neighbors: Vec<(NodeId, bool)>,
+    /// Relais réglés par [`NodeBuilder::flash_relay`], prioritaires sur `neighbors`.
+    forced_relays: BTreeMap<NodeId, bool>,
 }
 
 impl<A, T, S> core::fmt::Debug for NodeBuilder<A, T, S> {
@@ -101,6 +117,7 @@ impl NodeBuilder {
             store: MemStore::new(),
             registry: None,
             neighbors: Vec::new(),
+            forced_relays: BTreeMap::new(),
         }
     }
 }
@@ -116,6 +133,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
@@ -129,6 +147,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
@@ -145,6 +164,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             store,
             registry: self.registry,
             neighbors: self.neighbors,
+            forced_relays: self.forced_relays,
         }
     }
 
@@ -155,11 +175,36 @@ impl<A, T, S> NodeBuilder<A, T, S> {
         self
     }
 
-    /// Déclare un voisin joint par le transport. Un appel par voisin : sans voisin, le nœud
-    /// n'émet rien et écarte toute trame reçue.
+    /// Déclare un voisin joint par le transport, sans dire la nature de son lien : le relais des
+    /// alertes `Flash` y reste éteint. Un appel par voisin, ici ou par
+    /// [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte toute
+    /// trame reçue.
     #[must_use]
     pub fn neighbor(mut self, neighbor: NodeId) -> Self {
-        self.neighbors.push(neighbor);
+        self.neighbors.push((neighbor, false));
+        self
+    }
+
+    /// Déclare un voisin et la nature du lien qui le joint. Sur [`LinkKind::Ip`], une opération
+    /// `Flash` hors `_mx`, reçue d'un autre voisin et nouvelle dans le journal, est aussi mise en
+    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'est ni acquittée ni
+    /// réémise : seule la réconciliation rattrape sa perte.
+    #[must_use]
+    pub fn neighbor_over(mut self, neighbor: NodeId, kind: LinkKind) -> Self {
+        let relay = match kind {
+            LinkKind::Ip => true,
+            LinkKind::Radio => false,
+        };
+        self.neighbors.push((neighbor, relay));
+        self
+    }
+
+    /// Force le relais des alertes `Flash` vers `neighbor`, quelle que soit la nature de son lien.
+    /// Le voisin peut être déclaré avant ou après cet appel ; le dernier appel pour un voisin
+    /// l'emporte. [`build`](Self::build) refuse un voisin jamais déclaré.
+    #[must_use]
+    pub fn flash_relay(mut self, neighbor: NodeId, relay: bool) -> Self {
+        self.forced_relays.insert(neighbor, relay);
         self
     }
 }
@@ -183,17 +228,25 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
         let mut registry = self.registry.ok_or(BuildError::MissingRegistry)?;
         let path = self.config.identity().ok_or(BuildError::MissingIdentity)?;
         let signer = identity::read(path)?;
-        for (index, neighbor) in self.neighbors.iter().enumerate() {
-            if self.neighbors.iter().take(index).any(|n| n == neighbor) {
+        let mut neighbors = self.neighbors;
+        for (index, (neighbor, _)) in neighbors.iter().enumerate() {
+            if neighbors.iter().take(index).any(|(n, _)| n == neighbor) {
                 return Err(BuildError::DuplicateNeighbor(*neighbor));
             }
+        }
+        for (id, forced) in self.forced_relays {
+            let (_, relay) = neighbors
+                .iter_mut()
+                .find(|(n, _)| *n == id)
+                .ok_or(BuildError::UnknownNeighbor(id))?;
+            *relay = forced;
         }
         let notices = replay(&self.store, &mut registry)?;
         let mut config = self.config.engine();
         // La façade laisse au plus une trame différée par voisin : une place chacun, pour que le
         // moteur n'en évince aucune.
-        if let Some(neighbors) = NonZeroUsize::new(self.neighbors.len()) {
-            config.unverified_wait_capacity = config.unverified_wait_capacity.max(neighbors);
+        if let Some(count) = NonZeroUsize::new(neighbors.len()) {
+            config.unverified_wait_capacity = config.unverified_wait_capacity.max(count);
         }
         let frame_bytes = config.frame_budget.0;
         let engine = Engine::new(
@@ -207,7 +260,7 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
             engine,
             adapter,
             transport,
-            self.neighbors,
+            neighbors,
             frame_bytes,
             notices,
         ))

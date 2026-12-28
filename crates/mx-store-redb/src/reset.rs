@@ -264,6 +264,7 @@ pub(crate) fn replace(
 #[cfg(test)]
 mod tests {
     use std::io::ErrorKind;
+    use std::ops::Bound;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
@@ -287,6 +288,69 @@ mod tests {
         let directory = Directory(directory);
         fs::write(&path, b"abime").expect("fichier");
         (directory, path)
+    }
+
+    /// Sans source, le lien échoue d'une erreur qu'aucun autre nom ne lèverait.
+    #[test]
+    fn a_link_that_fails_for_another_reason_than_a_taken_name_stops_at_once() {
+        let (_directory, path) = damaged("lien");
+        fs::remove_file(&path).expect("retrait");
+
+        let refused = preserve(&path);
+
+        assert!(
+            matches!(refused, Err(RedbOpenError::Io(ErrorKind::NotFound))),
+            "{refused:?}"
+        );
+    }
+
+    /// Support dont les verrous sont tenus par un autre.
+    #[derive(Debug)]
+    struct Held(FileBackend);
+
+    impl StorageBackend for Held {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.0.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.0.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.0.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            self.0.sync_data()
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.0.write(offset, data)
+        }
+        fn try_lock_range(&self, _: Bound<u64>, _: Bound<u64>) -> Result<bool, BackendError> {
+            Ok(false)
+        }
+        fn try_lock_shared_range(
+            &self,
+            _: Bound<u64>,
+            _: Bound<u64>,
+        ) -> Result<bool, BackendError> {
+            Ok(false)
+        }
+    }
+
+    /// Un refus qui n'est pas un dégât ne vaut pas une reprise vide, que la remise à zéro
+    /// suivrait.
+    #[test]
+    fn a_refusal_that_is_not_damage_stops_the_salvage() {
+        let (_directory, path) = journal("refus");
+
+        let refused = salvage(&path, "t1", &|file| {
+            Gate::over(Box::new(Held(FileBackend::new(file))))
+        });
+
+        assert!(
+            matches!(refused, Err(RedbOpenError::AlreadyOpen)),
+            "{:?}",
+            refused.map(|ops| ops.len())
+        );
     }
 
     #[test]

@@ -82,3 +82,20 @@ pub(crate) fn discard(path: &Path) -> Result<(), RedbOpenError> {
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Un dossier ne se supprime pas comme un fichier, sous Unix comme sous Windows.
+    #[test]
+    fn a_leftover_that_cannot_be_removed_is_an_error() {
+        let leftover = std::env::temp_dir().join(format!("mx-discard-{}", std::process::id()));
+        fs::create_dir_all(&leftover).expect("dossier");
+
+        let refused = discard(&leftover);
+
+        fs::remove_dir(&leftover).expect("retrait");
+        assert!(matches!(refused, Err(RedbOpenError::Io(_))), "{refused:?}");
+    }
+}

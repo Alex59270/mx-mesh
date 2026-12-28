@@ -108,3 +108,24 @@ impl From<redb::Error> for RedbOpenError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::*;
+
+    /// Une panne d'accès prise pour une troncature ferait dire abîmé un journal sain.
+    #[test]
+    fn only_a_premature_end_of_file_reads_as_truncated() {
+        let of = |kind: ErrorKind| RedbOpenError::from(redb::Error::Io(kind.into()));
+        assert!(matches!(
+            of(ErrorKind::UnexpectedEof),
+            RedbOpenError::Truncated
+        ));
+        assert!(matches!(
+            of(ErrorKind::PermissionDenied),
+            RedbOpenError::Io(ErrorKind::PermissionDenied)
+        ));
+    }
+}
