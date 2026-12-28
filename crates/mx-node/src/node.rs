@@ -1,0 +1,63 @@
+//! Assemblage d'un nœud depuis sa configuration.
+
+use matrix::mx_core::{NodeId, UnixMillis};
+use matrix::ports::{Store, StoreError, Transport};
+use matrix::{BuildError, Node, NodeBuilder};
+use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits};
+
+use crate::Config;
+
+/// Nœud assemblé et ce que l'hôte en garde.
+#[derive(Debug)]
+pub struct Assembled<T, S, C> {
+    pub node: Node<CotAdapter<C>, T, S>,
+    /// Où offrir les observations reçues du serveur TAK.
+    pub input: CotInput,
+    /// Client TAK à démarrer, publication branchée si la configuration la demande.
+    pub tak: Option<CotClientConfig>,
+}
+
+/// Nœud non assemblé.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AssembleError {
+    #[error("journal illisible : {0}")]
+    Journal(#[from] StoreError),
+    #[error(transparent)]
+    Build(#[from] BuildError),
+    #[error("publication vers TAK : {0}")]
+    Publication(#[from] mx_adapter_cot::ConfigError),
+}
+
+impl Config {
+    /// Assemble le nœud avec `transport`, le journal `store` et un voisin, sans rien émettre.
+    /// `clock` rend l'heure murale. Le journal de [`Config::journal`] n'est pas ouvert ici.
+    ///
+    /// `Ok` ne dit pas que le voisin est enrôlé dans les droits, ni qu'il est joignable.
+    ///
+    /// # Errors
+    ///
+    /// Une variante de [`AssembleError`].
+    pub fn assemble<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+        self,
+        transport: T,
+        store: S,
+        neighbor: NodeId,
+        clock: C,
+    ) -> Result<Assembled<T, S, C>, AssembleError> {
+        let adapter = CotAdapter::new(self.area, clock, CotLimits::default(), &store)?;
+        let input = adapter.input();
+        let tak = match self.tak {
+            Some(tak) if self.publish => Some(tak.with_publication(adapter.output())?),
+            tak => tak,
+        };
+        let node = NodeBuilder::new(self.node)
+            .adapter(adapter)
+            .transport(transport)
+            .store(store)
+            .registry(self.rights.into_registry())
+            .neighbor(neighbor)
+            .build()?;
+        Ok(Assembled { node, input, tak })
+    }
+}

@@ -55,7 +55,7 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 
 ## 4. Configuration TOML
 
-`NodeConfig::from_file` lit et **valide** le fichier : une clé inconnue, une valeur hors
+`NodeConfig::from_file` lit et **valide** le fichier (`NodeConfig::from_toml` fait de même depuis un texte) : une clé inconnue, une valeur hors
 bornes ou une fonctionnalité Cargo manquante (par exemple `backend = "redb"` sans la
 fonctionnalité `redb`) est une erreur au démarrage, jamais une valeur ignorée.
 

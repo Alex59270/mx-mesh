@@ -1,0 +1,417 @@
+//! Lecture de la configuration, depuis un fichier et depuis un texte : les refus.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::{key, rights_text, seed, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
+use matrix::mx_core::{EntityPrefix, Hlc};
+use matrix::mx_registry;
+use mx_node::{Config, ConfigError, FileError, OperationFault, RightsError};
+
+/// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
+fn node_a() -> (PathBuf, String) {
+    let dir = trial().join("a");
+    let text = std::fs::read_to_string(dir.join("node.toml")).expect("configuration");
+    (dir, text)
+}
+
+/// Le refus de `text`, le même depuis la mémoire et depuis un fichier.
+fn refusal(dir: &Path, text: &str) -> ConfigError {
+    let from_memory = Config::from_toml(text, dir).expect_err("refus");
+    write(&dir.join("essayee.toml"), text);
+    let from_file = Config::from_file(dir.join("essayee.toml")).expect_err("refus");
+    assert_eq!(from_memory, from_file);
+    from_memory
+}
+
+fn changed(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from} absent");
+    text.replace(from, to)
+}
+
+#[test]
+fn a_created_configuration_is_accepted_from_a_file_and_from_memory() {
+    let (dir, text) = node_a();
+    for config in [
+        Config::from_file(dir.join("node.toml")).expect("fichier"),
+        Config::from_toml(&text, &dir).expect("texte"),
+    ] {
+        assert_eq!(config.journal(), dir.join("journal.redb"));
+        assert_eq!(config.public_key(), key(NODE_A));
+        assert_eq!(config.rights().theatre(), "t1");
+        assert!(!config.has_tak());
+    }
+    // La création ne fabrique pas le journal.
+    assert!(!dir.join("journal.redb").exists());
+}
+
+#[test]
+fn an_unknown_key_or_table_is_named() {
+    let (dir, text) = node_a();
+    for (from, to) in [
+        ("journal =", "surplus = 1\njournal ="),
+        ("[cot]", "[surplus]\n\n[cot]"),
+        ("[cot]", "[cot]\nsurplus = 1"),
+    ] {
+        let refused = refusal(&dir, &changed(&text, from, to));
+        assert!(matches!(refused, ConfigError::Syntax(_)), "{refused:?}");
+        assert!(refused.to_string().contains("surplus"), "{refused}");
+    }
+    let refused = refusal(&dir, &changed(&text, "frame_bytes", "surplus"));
+    assert!(matches!(refused, ConfigError::Matrix(_)), "{refused:?}");
+    assert!(refused.to_string().contains("surplus"), "{refused}");
+}
+
+#[test]
+fn the_line_of_a_syntax_fault_is_given() {
+    let (dir, _) = node_a();
+    let refused = refusal(&dir, "journal = \"j\"\n\nrights = 3\n");
+    let ConfigError::Syntax(fault) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(fault.line(), 3);
+}
+
+#[test]
+fn a_link_setting_is_refused_by_name_and_never_ignored() {
+    let (dir, text) = node_a();
+    for link in ["[link]\n", "[link]\nlisten = \"0.0.0.0:7400\"\n"] {
+        let refused = refusal(&dir, &format!("{text}\n{link}"));
+        assert_eq!(refused, ConfigError::LinkNotSupported);
+        assert!(refused.to_string().contains("[link]"));
+    }
+    let refused = refusal(&dir, &format!("{text}\n[matrix.link]\n"));
+    assert!(refused.to_string().contains("link"), "{refused}");
+}
+
+#[test]
+fn a_frame_budget_out_of_bounds_is_refused_by_matrix() {
+    let (dir, text) = node_a();
+    let refused = refusal(&dir, &changed(&text, "1200", "199"));
+    assert!(
+        matches!(
+            &refused,
+            ConfigError::Matrix(cause)
+                if matches!(**cause, matrix::ConfigError::FrameBytesOutOfBounds(_))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_missing_or_wrong_identity_is_refused_from_memory_as_from_a_file() {
+    let (dir, text) = node_a();
+    let without = changed(&text, "identity = \"identity.key\"", "");
+    assert_eq!(refusal(&dir, &without), ConfigError::MissingIdentity);
+
+    let elsewhere = changed(&text, "identity.key", "absente.key");
+    let refused = refusal(&dir, &elsewhere);
+    assert!(
+        matches!(refused, ConfigError::File(FileError::Read { .. })),
+        "{refused:?}"
+    );
+
+    for length in [31, 33] {
+        write(&dir.join("identity.key"), vec![7; length]);
+        let refused = refusal(&dir, &text);
+        assert!(
+            matches!(refused, ConfigError::IdentityLength { .. }),
+            "{length} : {refused:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_that_others_can_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, text) = node_a();
+    let identity = dir.join("identity.key");
+    for mode in [0o640, 0o604, 0o620, 0o601] {
+        std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(mode)).unwrap();
+        let refused = refusal(&dir, &text);
+        assert!(
+            matches!(refused, ConfigError::File(FileError::SharedSecret { .. })),
+            "{mode:o} : {refused:?}"
+        );
+    }
+    std::fs::set_permissions(&identity, std::fs::Permissions::from_mode(0o400)).unwrap();
+    Config::from_toml(&text, &dir).expect("lecture seule par le propriétaire");
+}
+
+#[test]
+fn a_directory_in_place_of_a_file_is_refused() {
+    let (dir, text) = node_a();
+    let refused = refusal(&dir, &changed(&text, "identity.key", "."));
+    assert!(
+        matches!(refused, ConfigError::File(FileError::NotAFile { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_journal_that_cannot_be_a_file_is_refused() {
+    let (dir, text) = node_a();
+    for bad in ["", ".", "absent/journal.redb"] {
+        let refused = refusal(
+            &dir,
+            &changed(&text, "\"journal.redb\"", &format!("\"{bad}\"")),
+        );
+        assert!(
+            matches!(refused, ConfigError::Journal { .. }),
+            "{bad:?} : {refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reserved_cell_is_refused() {
+    let (dir, text) = node_a();
+    let refused = refusal(&dir, &changed(&text, "cell = \"c1\"", "cell = \"_mx\""));
+    assert!(matches!(refused, ConfigError::Area(_)), "{refused:?}");
+}
+
+/// Droits faits des opérations `contents`, signées par `author`.
+fn rights_of(dir: &Path, contents: Vec<(matrix::mx_core::EntityName, Vec<u8>)>, author: u8) {
+    let operations: Vec<_> = contents
+        .into_iter()
+        .map(|content| signed(content, &signer(author)))
+        .collect();
+    write(
+        &dir.join("rights.toml"),
+        rights_text(&[key(ADMIN)], &operations),
+    );
+}
+
+fn enrolment() -> (matrix::mx_core::EntityName, Vec<u8>) {
+    mx_registry::enrolment("t1", &key(NODE_A)).expect("enrôlement")
+}
+
+fn grant(prefix: &str) -> (matrix::mx_core::EntityName, Vec<u8>) {
+    let prefix: EntityPrefix = prefix.parse().expect("préfixe");
+    mx_registry::acl_grant("t1", &key(NODE_A), &prefix).expect("octroi")
+}
+
+#[test]
+fn a_false_signature_or_a_foreign_author_is_refused_at_startup() {
+    let (dir, text) = node_a();
+    rights_of(&dir, vec![enrolment(), grant("c1/obs")], NODE_B);
+    let refused = refusal(&dir, &text);
+    assert!(
+        matches!(
+            &refused,
+            ConfigError::Rights(RightsError::Operation { fault, .. })
+                if matches!(**fault, OperationFault::Refused(_))
+        ),
+        "{refused:?}"
+    );
+
+    let mut forged = signed(grant("c1/obs"), &signer(ADMIN));
+    let last = forged.pop().expect("chiffre");
+    forged.push(if last == '0' { '1' } else { '0' });
+    let good = signed(enrolment(), &signer(ADMIN));
+    write(
+        &dir.join("rights.toml"),
+        rights_text(&[key(ADMIN)], &[good, forged]),
+    );
+    let refused = refusal(&dir, &text);
+    assert!(
+        matches!(
+            &refused,
+            ConfigError::Rights(RightsError::Operation { fault, .. })
+                if matches!(**fault, OperationFault::Signature(_))
+        ),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_node_that_the_rights_do_not_enrol_is_refused() {
+    let (dir, text) = node_a();
+    let expired =
+        mx_registry::enrolment_with_expiry("t1", &key(NODE_A), Hlc::from_raw(2_000 << 16))
+            .expect("enrôlement");
+    for contents in [vec![grant("c1/obs")], vec![expired, grant("c1/obs")]] {
+        rights_of(&dir, contents, ADMIN);
+        assert_eq!(
+            refusal(&dir, &text),
+            ConfigError::NotEnrolled { key: key(NODE_A) }
+        );
+    }
+}
+
+#[test]
+fn a_node_that_cannot_write_its_cot_space_is_refused() {
+    let (dir, text) = node_a();
+    for contents in [
+        vec![enrolment()],
+        vec![enrolment(), grant("c1/state")],
+        vec![enrolment(), grant("c2/obs")],
+    ] {
+        rights_of(&dir, contents, ADMIN);
+        assert_eq!(
+            refusal(&dir, &text),
+            ConfigError::NoWriteRight { key: key(NODE_A) }
+        );
+    }
+}
+
+/// Autorité et identité cliente en PEM, sous `dir/tak`.
+fn certificates(dir: &Path) -> String {
+    let tak = dir.join("tak");
+    std::fs::create_dir_all(&tak).expect("dossier");
+    let (certificate, key) = common::certificate();
+    write(&tak.join("ca.pem"), &certificate);
+    write(&tak.join("client.pem"), &certificate);
+    let path = tak.join("client.key");
+    write(&path, &key);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    key
+}
+
+const TAK: &str = r#"
+[tak]
+connection = "tak-a"
+address = "127.0.0.1:8089"
+server_name = "tak.test"
+authorities = "tak/ca.pem"
+certificate = "tak/client.pem"
+key = "tak/client.key"
+presentation = "mx-a"
+publish = true
+"#;
+
+#[test]
+fn a_full_tak_section_is_accepted_and_no_secret_is_shown() {
+    let (dir, text) = node_a();
+    let pem = certificates(&dir);
+    let config = Config::from_toml(&format!("{text}{TAK}"), &dir).expect("configuration");
+    assert!(config.has_tak());
+    let shown = format!("{config:?}");
+    let identity = format!("{:?}", seed(NODE_A));
+    assert!(!shown.contains(identity.trim_matches(['[', ']'])));
+    assert!(!shown.contains(&common::hex(&seed(NODE_A))));
+    let secret_line = pem.lines().nth(1).expect("ligne");
+    assert!(!shown.contains(secret_line));
+}
+
+#[test]
+fn a_tak_section_without_client_certificate_or_publication_is_accepted() {
+    let (dir, text) = node_a();
+    certificates(&dir);
+    let minimal = TAK
+        .lines()
+        .filter(|line| {
+            !["certificate", "key", "presentation", "publish"]
+                .iter()
+                .any(|name| line.starts_with(name))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config = Config::from_toml(&format!("{text}{minimal}\n"), &dir).expect("configuration");
+    assert!(config.has_tak());
+}
+
+#[test]
+fn each_wrong_tak_setting_is_refused() {
+    use mx_adapter_cot::ConfigError as Cot;
+    let (dir, text) = node_a();
+    certificates(&dir);
+    write(&dir.join("tak/vide.pem"), "");
+    let text = format!("{text}{TAK}");
+    for (from, to, expected) in [
+        ("127.0.0.1:8089", "127.0.0.1", Cot::Address),
+        ("\"tak.test\"", "\"tak test\"", Cot::ServerName),
+        ("tak/ca.pem", "tak/vide.pem", Cot::NoAuthority),
+        ("tak/client.key", "tak/client.pem", Cot::ClientKey),
+        ("\"mx-a\"", "\"  \"", Cot::PresentationName),
+        (
+            "presentation = \"mx-a\"",
+            "",
+            Cot::PublicationWithoutPresentation,
+        ),
+    ] {
+        // Le certificat donné pour clé doit d'abord passer le contrôle d'accès.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                dir.join("tak/client.pem"),
+                std::fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+        }
+        let refused = refusal(&dir, &changed(&text, from, to));
+        assert_eq!(refused, ConfigError::Tak(expected), "{to}");
+    }
+    for half in [
+        "certificate = \"tak/client.pem\"",
+        "key = \"tak/client.key\"",
+    ] {
+        let refused = refusal(&dir, &changed(&text, half, ""));
+        assert_eq!(refused, ConfigError::HalfClientIdentity, "{half}");
+    }
+    let refused = refusal(&dir, &changed(&text, "\"tak-a\"", "\"\""));
+    assert!(matches!(refused, ConfigError::Connection(_)), "{refused:?}");
+    let refused = refusal(&dir, &changed(&text, "tak/ca.pem", "tak/absent.pem"));
+    assert!(matches!(refused, ConfigError::File(_)), "{refused:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tak_key_that_others_can_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, text) = node_a();
+    certificates(&dir);
+    std::fs::set_permissions(
+        dir.join("tak/client.key"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    let refused = refusal(&dir, &format!("{text}{TAK}"));
+    assert!(
+        matches!(refused, ConfigError::File(FileError::SharedSecret { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_secret_given_as_a_text_file_is_not_echoed() {
+    let (dir, text) = node_a();
+    let pem = certificates(&dir);
+    let secret_line = pem.lines().nth(1).expect("ligne");
+    for refused in [
+        Config::from_file(dir.join("tak/client.key")).expect_err("refus"),
+        refusal(&dir, &changed(&text, "rights.toml", "tak/client.key")),
+    ] {
+        for shown in [refused.to_string(), format!("{refused:?}")] {
+            assert!(!shown.contains(secret_line), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn a_configuration_that_is_not_text_is_refused() {
+    let (dir, _) = node_a();
+    write(&dir.join("node.toml"), [0xff, 0xfe]);
+    let refused = Config::from_file(dir.join("node.toml")).expect_err("refus");
+    assert!(
+        matches!(refused, ConfigError::NotText { .. }),
+        "{refused:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_name_that_is_not_utf8_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let (dir, text) = node_a();
+    let odd = dir.join(std::ffi::OsStr::from_bytes(b"\xff"));
+    let refused = Config::from_toml(&text, odd).expect_err("refus");
+    assert!(matches!(refused, ConfigError::Path { .. }), "{refused:?}");
+}
