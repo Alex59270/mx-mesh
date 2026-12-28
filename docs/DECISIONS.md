@@ -5197,6 +5197,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
   l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223
+  et D-249
 - **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 %
   des octets émis en médiane, 15,7 % au plus, sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame
   de 200 o prend environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien.
@@ -5679,3 +5680,31 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : la file d'envoi d'un lien met à court de mémoire un nœud dont tous les
   voisins suivent le protocole, sur une carte ou en simulation ; ou le rattrapage S2 devient plus
   lent de plus de 10 % en médiane qu'avant `#488`.
+
+## D-249 : les accusés de garde ne sont plus retardés par défaut
+
+- **Statut** : acceptée (2026-12-28, `#490`, choix de l'utilisateur) ; amende D-204
+- **Contexte** : D-204 fait attendre un accusé de garde 1 s au plus pour le regrouper, valeur à
+  confirmer par une mesure. La mesure ne la confirme pas. Simulé sur S2 avec garde, à 9,6 kbit/s,
+  30 graines, 1 s contre 0 :
+  - 25 % de signatures d'accusés et 19 % de leurs octets en moins ;
+  - octets émis au total : −1,8 %, écart non prouvé (p = 0,10) ;
+  - délai médian avant « sécurisé » : 30,5 s contre 21,2 s, soit +2,2 s en écart apparié
+    (p = 0,016), alors que D-204 annonçait 1 s au plus.
+- **Décision** :
+  - `EngineConfig::custody_ack_delay` vaut 0 par défaut, dans les deux profils : un accusé part au
+    `Tick` suivant, et seuls ceux déjà en attente à ce `Tick` sont regroupés ;
+  - le réglage reste : un hôte qui veut économiser des signatures le met, par exemple, à 1 s ;
+  - le reste de D-204 ne change pas : un lot plein ou un accusé `Flash` part aussitôt, et un
+    `LinkUp` ne repousse plus une échéance déjà fixée.
+- **Alternatives écartées** : garder 1 s (gain sur les signatures, mais état « sécurisé » plus
+  tardif) ; 100 ms (ne regroupe rien) ; 500 ms (regroupe moins que 1 s et retarde autant ou plus) ;
+  retirer le réglage.
+- **Conséquences** : un gardien signe plus souvent qu'avec 1 s : 166 accusés contre 125 en médiane
+  sur 30 min simulées. Au retour d'une coupure sous 15 % de pertes, le regroupement à 1 s coûtait
+  2,7 % des écritures `Routine` reçues ; à 0, aucun écart n'est mesuré avec la version d'avant
+  (429,5 contre 431, écart apparié médian nul, p = 0,77 ; simulé, 20 graines, une seule durée de
+  coupure : ce n'est pas une preuve d'égalité).
+- **On y revient si** : la même mesure, refaite après `#489`, prouve à 1 s une baisse des octets
+  émis au total sans retarder l'état « sécurisé » ; ou un gardien réel sur petite carte montre que
+  les signatures d'accusés pèsent sur son énergie ou son temps de calcul.
