@@ -94,7 +94,7 @@ Fixés dans `[workspace.lints]` de `Cargo.toml` et `clippy.toml`, `-D warnings` 
   fuzzing seulement). Critère : aucune panique après une campagne courte en local.
 - **Mutation par PR** : le job `mutants` de la CI lance `cargo mutants --in-diff` sur le
   diff de la PR, limité aux crates mutés (`sh scripts/mutants-diff.sh`, réparti sur 8 jobs) :
-  `CORE` plus `mx-store-mem` et `mx-store-redb`, liste unique
+  `CORE` plus `mx-store-mem`, `mx-store-redb` et `matrix`, liste unique
   `cargo run -p xtask -- mutated-packages`. Un mutant survivant fait échouer le job. Un mutant
   équivalent s'exclut par une entrée nommée et commentée de `.cargo/mutants.toml`, relue en
   code-review.
