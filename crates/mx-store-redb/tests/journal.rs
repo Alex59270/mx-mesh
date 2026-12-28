@@ -608,3 +608,58 @@ fn exhausted_arrival_numbers_are_an_error_not_an_overwrite() {
     drop(store);
     assert_eq!(rows(&last), [(u64::MAX - 1, framed(u64::MAX - 1, &held))]);
 }
+
+/// Fait de `path` un lien sur lui-même : son état ne se lit pas, sans qu'il soit absent. Sous
+/// Windows, une jonction, qui ne demande aucun privilège.
+fn link_onto_itself(path: &Path) {
+    // `mklink` prend pour une option un `/` d'un chemin sans espace.
+    let path = &path.components().collect::<std::path::PathBuf>();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(path, path).expect("lien");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([path, path])
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[test]
+fn a_journal_whose_state_cannot_be_read_is_an_access_error_and_creates_nothing() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    link_onto_itself(&path);
+
+    let refused = try_open(&path).map(drop);
+
+    assert!(matches!(refused, Err(RedbOpenError::Io(_))), "{refused:?}");
+    let mut new = path.into_os_string();
+    new.push(".new");
+    assert!(!Path::new(&new).exists(), "journal neuf préparé");
+}
+
+/// Deux lignes d'`obs` d'une entité, que seul un autre écrivain laisse : la réouverture retient
+/// la plus récente, et c'est sa ligne que la suivante retire.
+#[test]
+fn the_row_of_the_retained_observation_is_the_one_a_newer_one_removes() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let [older, retained, newest] = [10, 20, 30].map(|ms| verified(OBS, ms));
+    written(&path, &[&retained]);
+    put_row(&path, 1, &older.to_envelope().encode());
+
+    let mut store = open(&path);
+    assert_eq!(store.insert(newest.clone()), Ok(Inserted::New));
+    drop(store);
+
+    assert_eq!(
+        rows(&path),
+        [
+            (1, framed(1, &older.to_envelope().encode())),
+            (2, framed(2, &newest.to_envelope().encode()))
+        ]
+    );
+}
