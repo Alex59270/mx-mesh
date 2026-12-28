@@ -16,19 +16,19 @@ use crate::NodeConfig;
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
 /// type n'existe.
 #[derive(Debug)]
-pub enum Missing {}
+pub enum Missing {} // essai
 
-impl Adapter for Missing {
-    fn poll_write(&mut self) -> Option<LocalWrite> {
-        match *self {}
-    }
+impl Adapter for Missing { // essai
+    fn poll_write(&mut self) -> Option<LocalWrite> { // essai
+        match *self {} // essai
+    } // essai
 
-    fn publish(&mut self, _update: mx_ports::EntityUpdate) {
-        match *self {}
-    }
-}
+    fn publish(&mut self, _update: mx_ports::EntityUpdate) { // essai
+        match *self {} // essai
+    } // essai
+} // essai
 
-impl Transport for Missing {
+impl Transport for Missing { // essai
     fn send(&mut self, _to: &Destination, _frame: Frame) -> Result<(), mx_ports::TransportError> {
         match *self {}
     }
@@ -240,18 +240,18 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
                 .find(|(n, _)| *n == id)
                 .ok_or(BuildError::UnknownNeighbor(id))?;
             *relay = forced;
-        }
-        let notices = replay(&self.store, &mut registry)?;
-        let mut config = self.config.engine();
+        } // essai
+        let notices = replay(&self.store, &mut registry)?; // essai
+        let mut config = self.config.engine(); // essai
         // La façade laisse au plus une trame différée par voisin : une place chacun, pour que le
         // moteur n'en évince aucune.
-        if let Some(count) = NonZeroUsize::new(neighbors.len()) {
-            config.unverified_wait_capacity = config.unverified_wait_capacity.max(count);
-        }
-        let frame_bytes = config.frame_budget.0;
-        let engine = Engine::new(
-            self.store,
-            signer,
+        if let Some(count) = NonZeroUsize::new(neighbors.len()) { // essai
+            config.unverified_wait_capacity = config.unverified_wait_capacity.max(count); // essai
+        } // essai
+        let frame_bytes = config.frame_budget.0; // essai
+        let engine = Engine::new( // essai
+            self.store, // essai
+            signer, // essai
             registry,
             config,
             StaticPolicy::unsecured(),

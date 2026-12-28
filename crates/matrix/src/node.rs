@@ -3,16 +3,16 @@ use std::collections::{HashMap, VecDeque};
 use mx_core::{EntityName, NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
-    Ingestion, LinkId, Output, DEFAULT_SYNC_PERIOD,
-};
+    decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime, // essai
+    Ingestion, LinkId, Output, DEFAULT_SYNC_PERIOD, // essai
+}; // essai
 use mx_ports::{
-    Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
-    TransportError,
-};
+    Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport, // essai
+    TransportError, // essai
+}; // essai
 use mx_store_mem::MemStore;
 
-pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
+pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>; // essai
 
 const WRITES_PER_STEP: usize = 64;
 /// Trames reçues lues du transport : les ranger ne coûte aucune vérification.
@@ -212,16 +212,16 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Self {
             engine,
             adapter,
-            transport,
-            neighbors,
-            opened: false,
-            backlog: false,
-            turn: 0,
-            queue_bytes: frame_bytes.saturating_mul(QUEUE_FRAMES),
-            last: None,
-            stopped: None,
-            notices: held,
-        }
+            transport, // essai
+            neighbors, // essai
+            opened: false, // essai
+            backlog: false, // essai
+            turn: 0, // essai
+            queue_bytes: frame_bytes.saturating_mul(QUEUE_FRAMES), // essai
+            last: None, // essai
+            stopped: None, // essai
+            notices: held, // essai
+        } // essai
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
@@ -446,9 +446,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     fn pop(&mut self, at: usize) -> Option<Frame> {
         let neighbor = self.neighbors.get_mut(at)?;
         let frame = neighbor.queue.pop_front()?;
-        neighbor.bytes = neighbor.bytes.saturating_sub(frame.bytes.len());
-        Some(frame)
-    }
+        neighbor.bytes = neighbor.bytes.saturating_sub(frame.bytes.len()); // essai
+        Some(frame) // essai
+    } // essai
 
     /// Retire la plus ancienne trame à donner au moteur. Une composite est découpée : le moteur ne
     /// dit pas quel lien une échéance a débloqué, et les voisins en attente reprennent d'autant
@@ -456,13 +456,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// sauf un accusé de garde dont l'empreinte désigne plusieurs clés.
     ///
     /// Le booléen dit qu'une trame reçue est entamée : les éléments suivants ne comptent pas.
-    fn next_item(&mut self, at: usize) -> Option<(Frame, bool)> {
-        if let Some(part) = self.neighbors.get_mut(at)?.parts.pop_front() {
-            return Some((part, false));
-        }
-        let frame = self.pop(at)?;
-        let mut parts = split(&frame);
-        let Some(first) = parts.pop_front() else {
+    fn next_item(&mut self, at: usize) -> Option<(Frame, bool)> { // essai
+        if let Some(part) = self.neighbors.get_mut(at)?.parts.pop_front() { // essai
+            return Some((part, false)); // essai
+        } // essai
+        let frame = self.pop(at)?; // essai
+        let mut parts = split(&frame); // essai
+        let Some(first) = parts.pop_front() else { // essai
             return Some((frame, true));
         };
         self.neighbors.get_mut(at)?.parts = parts;
