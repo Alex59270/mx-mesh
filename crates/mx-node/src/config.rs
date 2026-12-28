@@ -71,13 +71,18 @@ pub enum ConfigError {
     KeyLength { path: PathBuf },
     #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]
     EpochFile { path: PathBuf },
-    /// `path`, le fichier d'époque, son `.new` ou son `.lock`, est aussi `other` : les écritures
-    /// d'époque pourraient le détruire ou le prendre pour verrou.
+    /// `path`, que le nœud ou son journal écrit ou efface, est aussi `other`.
     #[error(
-        "fichier d'époque : {path:?} est aussi {other:?}, un autre fichier du nœud : donner à \
-         `transport.encryption.epoch_file` un nom à lui"
+        "{path:?} est aussi {other:?}, un autre fichier du nœud : l'un des deux est écrit ou \
+         effacé, chacun doit avoir un nom à lui"
     )]
-    EpochFileInUse { path: PathBuf, other: PathBuf },
+    FileInUse { path: PathBuf, other: PathBuf },
+    /// Une écriture pourrait suivre le lien et créer sa cible, quelle qu'elle soit.
+    #[error(
+        "{path:?} est un lien symbolique sans cible, et le nœud écrit ce fichier : donner le \
+         fichier lui-même"
+    )]
+    DanglingLink { path: PathBuf },
     #[error("chemin {path:?} qui n'est pas en UTF-8")]
     Path { path: PathBuf },
     #[error("section [matrix] : {0}")]
@@ -152,8 +157,7 @@ pub(crate) enum Mode {
 
 impl Config {
     /// Comme [`Config::from_toml`], les chemins relatifs partant du dossier de `path`. Refuse
-    /// en plus, en `aead_psk`, un fichier d'époque qui, lui, son `.new` ou son `.lock`, est
-    /// `path`.
+    /// en plus un fichier écrit qui est `path` lui-même.
     ///
     /// # Errors
     ///
@@ -173,12 +177,14 @@ impl Config {
     /// un changement de dossier courant ensuite est sans effet. L'enrôlement et le droit du nœud
     /// sont jugés à l'heure du système.
     ///
-    /// En `aead_psk`, un fichier d'époque qui, lui, son `.new` ou son `.lock`, est un autre
-    /// fichier désigné ici est refusé, chemins résolus ; sous Unix, un lien dur aussi. Ne sont pas
-    /// vus : le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le
-    /// compare) ; la future cible d'un journal qui est un lien symbolique pendant ; un journal pas
-    /// encore créé dont le nom ne diffère que par la casse, sur un système de fichiers qui
-    /// l'ignore ; un lien créé après la lecture.
+    /// Le nœud écrit ou efface le journal et, en `aead_psk`, le fichier d'époque, chacun avec son
+    /// `.new` et son `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa
+    /// cible. Sont refusés : un de ces fichiers qui est un autre d'entre eux ou un fichier
+    /// seulement lu (identité, clé partagée, droits, fichiers TAK), chemins résolus et, sous Unix,
+    /// liens durs compris ; et l'un d'eux qui est un lien symbolique sans cible. Ne sont pas vus :
+    /// le fichier de configuration, qui n'est pas comparé ([`Config::from_file`] le compare) ; deux
+    /// noms qui ne diffèrent que par la casse, pour un fichier pas encore créé, sur un système de
+    /// fichiers qui l'ignore ; un lien créé après la lecture.
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
@@ -247,13 +253,15 @@ impl Config {
         if file.journal.as_os_str().is_empty() || journal.is_dir() || !in_a_directory {
             return Err(ConfigError::Journal { path: journal });
         }
-        let mut others = vec![identity, journal.clone(), directory.join(&file.rights)];
-        others.extend(itself.map(|name| directory.join(name)));
-        others.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
+        let mut read = vec![identity, directory.join(&file.rights)];
+        read.extend(itself.map(|name| directory.join(name)));
+        read.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
         let mode = mode(choice, directory)?;
-        if let Mode::AeadPsk { epoch_file, .. } = &mode {
-            keep_apart(epoch_file, &others)?;
-        }
+        let epoch_file = match &mode {
+            Mode::AeadPsk { epoch_file, .. } => Some(epoch_file.as_path()),
+            Mode::External { .. } => None,
+        };
+        keep_apart(&journal, epoch_file, &read)?;
 
         let rights = Rights::from_file(directory.join(&file.rights))?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
@@ -390,18 +398,51 @@ fn cited<'a>(choice: &'a Choice, tak: Option<&'a TakSection>) -> impl Iterator<I
         .chain(tak.into_iter().flatten().flatten())
 }
 
-/// Refuse un fichier d'époque qui, lui, son `.new` ou son `.lock`, est l'un de `others`.
-fn keep_apart(epoch_file: &Path, others: &[PathBuf]) -> Result<(), ConfigError> {
-    for suffix in ["", ".new", ".lock"] {
-        let path = epoch::beside(epoch_file, suffix);
-        if let Some(other) = others.iter().find(|other| same_file(&path, other)) {
-            return Err(ConfigError::EpochFileInUse {
-                path,
-                other: other.clone(),
-            });
+/// Refuse qu'un fichier écrit ou effacé, par le nœud ou par son journal, soit aussi un autre
+/// fichier du nœud, ou un lien symbolique sans cible. Deux fichiers de `read`, seulement lus,
+/// peuvent être le même.
+fn keep_apart(
+    journal: &Path,
+    epoch_file: Option<&Path>,
+    read: &[PathBuf],
+) -> Result<(), ConfigError> {
+    let written = written(journal, epoch_file);
+    if let Some(path) = written.iter().flatten().find(|path| dangling(path)) {
+        return Err(ConfigError::DanglingLink { path: path.clone() });
+    }
+    for (rank, names) in written.iter().enumerate() {
+        for path in names {
+            let later = written.iter().skip(rank + 1).flatten();
+            if let Some(other) = later.chain(read).find(|other| same_file(path, other)) {
+                return Err(ConfigError::FileInUse {
+                    path: path.clone(),
+                    other: other.clone(),
+                });
+            }
         }
     }
     Ok(())
+}
+
+/// Les fichiers écrits ou effacés, chacun sous ses noms : le journal, son `.new` et son `.lock`,
+/// au chemin donné et à la cible d'un lien symbolique, où `mx-store-redb` écrit ; puis ceux de
+/// l'époque. Les `.damaged-N` d'une remise à zéro sont des liens durs, qui n'écrasent rien.
+fn written(journal: &Path, epoch_file: Option<&Path>) -> Vec<Vec<PathBuf>> {
+    const SUFFIXES: [&str; 3] = ["", ".new", ".lock"];
+    let target = fs::canonicalize(journal).ok();
+    let journal = SUFFIXES.map(|suffix| {
+        let names = [Some(journal), target.as_deref()].into_iter().flatten();
+        names.map(|name| epoch::beside(name, suffix)).collect()
+    });
+    let epoch_file = epoch_file
+        .into_iter()
+        .flat_map(|path| SUFFIXES.map(|suffix| vec![epoch::beside(path, suffix)]));
+    journal.into_iter().chain(epoch_file).collect()
+}
+
+/// Vrai pour un lien symbolique dont la cible manque ou ne s'atteint pas.
+fn dangling(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|it| it.is_symlink()) && fs::metadata(path).is_err()
 }
 
 /// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer, aux limites dites

@@ -463,8 +463,10 @@ fn a_reset_recreates_the_epoch_file_and_leaves_the_journal() {
 #[test]
 fn a_journal_that_is_a_dangling_symbolic_link_counts_as_existing() {
     let dir = trial().join("a");
+    // Posé après la lecture, qui le refuserait.
+    let config = config(&dir);
     std::os::unix::fs::symlink("ailleurs/journal.redb", dir.join("journal.redb")).expect("lien");
-    let refused = config(&dir)
+    let refused = config
         .open_link_on(socket(), &mut io::sink())
         .expect_err("refus");
     let missing = EpochFileError::Missing {
@@ -472,4 +474,38 @@ fn a_journal_that_is_a_dangling_symbolic_link_counts_as_existing() {
     };
     assert_eq!(refused, LinkError::Epoch(missing));
     assert!(!dir.join("link.epoch").exists());
+}
+
+/// Le journal se crée en effaçant `<journal>.new` : un fichier d'époque de ce nom disparaît, et le
+/// journal effacé seul fait repartir l'époque.
+#[test]
+fn an_epoch_is_not_issued_twice_after_the_journal_is_removed() {
+    let dir = trial().join("a");
+    let file = dir.join("node.toml");
+    let text = std::fs::read_to_string(&file).expect("configuration");
+    write(
+        &file,
+        text.replace("\"link.epoch\"", "\"journal.redb.new\""),
+    );
+    // Un démarrage, et l'époque qu'il a prise ; `None` s'il est refusé.
+    let start = || {
+        let config = Config::from_file(&file).ok()?;
+        let link = config
+            .open_link_on(socket(), &mut io::sink())
+            .expect("lien");
+        let issued = std::fs::read(dir.join("journal.redb.new")).expect("époque");
+        config.open_journal(&link).expect("journal");
+        Some(issued)
+    };
+    let first = start();
+    if first.is_some() {
+        std::fs::remove_file(dir.join("journal.redb")).expect("retrait");
+    }
+    let second = start();
+    assert!(
+        first.is_none() || first != second,
+        "époque répétée : {first:?}"
+    );
+    let refused = Config::from_file(&file).expect_err("refus").to_string();
+    assert!(refused.contains("autre fichier du nœud"), "{refused}");
 }

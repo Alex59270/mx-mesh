@@ -171,20 +171,22 @@ d'erreur à chaque ouverture du lien. Ni métrique ni console ne le signalent en
 l'écrit durablement, puis seulement émet. **Une époque répétée sous la même clé fait perdre la
 confidentialité.** Le premier démarrage crée le fichier. Ensuite, le démarrage est refusé si le
 fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient. Un journal
-qui est un lien symbolique sans cible compte comme existant.
+qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme existant.
 
 **Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
 dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
 et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
 confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
 
-En `aead_psk`, `check` et `reset-epoch` refusent un `epoch_file` qui, lui-même ou par ses compagnons
-`<epoch_file>.new` et `<epoch_file>.lock`, est un autre fichier désigné par la configuration (ou la
-configuration elle-même) : clés, droits, journal, fichiers TAK. Les chemins sont comparés une fois
-résolus (`..`, liens symboliques, et liens durs sous Unix seulement). **Ne sont pas vus** : la future
-cible d'un journal qui est un lien symbolique sans cible ; un journal pas encore créé dont le nom ne
-diffère que par la casse, sur un système de fichiers qui l'ignore. Les autres fichiers de la machine
-ne sont pas contrôlés.
+Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
+`.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
+`check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
+désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
+elle-même), et qu'un de ces fichiers soit un lien symbolique sans cible. Les chemins sont comparés
+une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
+seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
+pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la
+machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
 
 Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
 que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
@@ -251,7 +253,7 @@ n'authentifie rien, et mx ne détecte pas un mauvais réglage.
 
 `Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
 chemins relatifs. À la différence de `Config::from_file`, qu'emploient les commandes, elle ne compare
-pas `epoch_file` au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
+aucun fichier au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
 `reset_epoch` l'écraserait. La configuration désigne toujours les clés et les droits par des
 fichiers : les secrets restent hors d'elle.
 

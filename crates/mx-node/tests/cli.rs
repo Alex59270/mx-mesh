@@ -155,8 +155,8 @@ fn an_unknown_command_prints_the_usage_with_code_2() {
     }
 }
 
-/// Tous les fichiers sous `dir`, avec leur contenu ; les liens symboliques vers un dossier ne sont
-/// pas suivis.
+/// Tous les fichiers sous `dir`, avec leur contenu, et les liens pendants avec leur cible ; les
+/// liens symboliques vers un dossier ne sont pas suivis.
 fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     for entry in std::fs::read_dir(dir).expect("dossier") {
@@ -164,6 +164,9 @@ fn contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         let path = entry.path();
         if entry.file_type().expect("type").is_dir() {
             found.extend(contents(&path));
+        } else if !path.exists() {
+            let target = std::fs::read_link(&path).expect("lien");
+            found.insert(path, target.into_os_string().into_encoded_bytes());
         } else if !path.is_dir() {
             let bytes = std::fs::read(&path).expect("lecture");
             found.insert(path, bytes);
@@ -216,16 +219,22 @@ fn node_with_every_file() -> PathBuf {
 /// `check` et `reset-epoch` refusent `epoch_file`, et aucun fichier de `dir` ne change.
 fn refused_by_both(dir: &Path, epoch_file: &str) {
     set(dir, "epoch_file", epoch_file);
-    let before = contents(dir);
     let file = dir.join("node.toml");
+    refused(dir, &file, "autre fichier du nœud", epoch_file);
+}
+
+/// `check` et `reset-epoch` refusent la configuration `file` en disant `reason`, et aucun fichier
+/// de `dir` ne change.
+fn refused(dir: &Path, file: &Path, reason: &str, case: &str) {
+    let before = contents(dir);
     let check: [&std::ffi::OsStr; 2] = ["check".as_ref(), file.as_ref()];
     let reset: [&std::ffi::OsStr; 3] =
         ["reset-epoch".as_ref(), file.as_ref(), "--new-key".as_ref()];
     for arguments in [&check[..], &reset[..]] {
         let (output, _, stderr) = mx_node(arguments);
-        assert_eq!(contents(dir), before, "{epoch_file} : {arguments:?}");
-        assert_eq!(output.status.code(), Some(1), "{epoch_file} : {stderr}");
-        assert!(stderr.contains("autre fichier du nœud"), "{stderr}");
+        assert_eq!(contents(dir), before, "{case} : {arguments:?}");
+        assert_eq!(output.status.code(), Some(1), "{case} : {stderr}");
+        assert!(stderr.contains(reason), "{case} : {stderr}");
     }
 }
 
@@ -294,4 +303,197 @@ fn every_file_in_place_with_an_epoch_file_of_its_own_is_accepted() {
     let file = node_with_every_file().join("node.toml");
     let (checked, _, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
     assert!(checked.status.success(), "{stderr}");
+}
+
+const SUFFIXES: [&str; 3] = ["", ".new", ".lock"];
+
+/// Les réglages dont le fichier est écrit : le journal, puis en `aead_psk` le fichier d'époque.
+fn written_settings(aead: bool) -> &'static [&'static str] {
+    match aead {
+        true => &["journal", "epoch_file"],
+        false => &["journal"],
+    }
+}
+
+/// Les réglages dont le fichier est seulement lu, et ce fichier. La configuration n'a pas de
+/// réglage.
+fn read_files(aead: bool) -> Vec<(Option<&'static str>, &'static str)> {
+    let mut files = vec![
+        (Some("identity"), "identity.key"),
+        (Some("rights"), "rights.toml"),
+        (None, "node.toml"),
+        (Some("authorities"), "tak/ca.pem"),
+        (Some("certificate"), "tak/client.pem"),
+        (Some("key"), "tak/client.key"),
+    ];
+    if aead {
+        files.push((Some("key_file"), "link.key"));
+    }
+    files
+}
+
+/// [`node_with_every_file`] sans journal, en `aead_psk` ou en `external`.
+fn node_without_journal(aead: bool) -> PathBuf {
+    let dir = node_with_every_file();
+    std::fs::remove_file(dir.join("journal.redb")).expect("retrait");
+    if !aead {
+        let file = dir.join("node.toml");
+        let text = std::fs::read_to_string(&file)
+            .expect("configuration")
+            .replace(
+                "mode = \"aead_psk\"",
+                "mode = \"external\"\nreason = \"VPN\"",
+            )
+            .replace("key_file = \"link.key\"\n", "")
+            .replace("key_id = 0\n", "")
+            .replace("epoch_file = \"link.epoch\"\n", "");
+        write(&file, text);
+    }
+    dir
+}
+
+#[test]
+fn a_file_that_is_written_is_refused_when_it_is_a_file_that_is_read() {
+    for aead in [true, false] {
+        for &setting in written_settings(aead) {
+            for suffix in SUFFIXES {
+                for (read, name) in read_files(aead) {
+                    let dir = node_without_journal(aead);
+                    // Avant le renommage : le fichier renommé peut être la configuration.
+                    set(&dir, setting, "x");
+                    let taken = format!("x{suffix}");
+                    std::fs::rename(dir.join(name), dir.join(&taken)).expect("renommage");
+                    let file = match read {
+                        Some(read) => {
+                            set(&dir, read, &taken);
+                            dir.join("node.toml")
+                        }
+                        None => dir.join(&taken),
+                    };
+                    let case = format!("aead {aead} : {setting}{suffix} est {name}");
+                    refused(&dir, &file, "autre fichier du nœud", &case);
+                }
+            }
+        }
+    }
+}
+
+/// Chaque paire de fichiers écrits, réunis par un lien symbolique.
+#[cfg(unix)]
+#[test]
+fn two_files_that_are_written_are_refused_when_they_are_one() {
+    for aead in [true, false] {
+        let written: Vec<(&str, &str)> = written_settings(aead)
+            .iter()
+            .flat_map(|&setting| SUFFIXES.map(|suffix| (setting, suffix)))
+            .collect();
+        for (rank, &(one, one_suffix)) in written.iter().enumerate() {
+            for &(other, other_suffix) in written.iter().skip(rank + 1) {
+                let dir = node_without_journal(aead);
+                let base = |setting| if setting == "journal" { "j" } else { "e" };
+                for &setting in written_settings(aead) {
+                    set(&dir, setting, base(setting));
+                }
+                let real = format!("{}{one_suffix}", base(one));
+                let link = format!("{}{other_suffix}", base(other));
+                write(&dir.join(&real), b"contenu");
+                std::os::unix::fs::symlink(&real, dir.join(&link)).expect("lien");
+                let case = format!("aead {aead} : {link} est {real}");
+                let file = dir.join("node.toml");
+                refused(&dir, &file, "autre fichier du nœud", &case);
+            }
+        }
+    }
+}
+
+/// Le journal et le fichier d'époque désignés par des noms qui se rejoignent, aucun présent.
+#[test]
+fn an_epoch_file_and_a_journal_that_meet_by_name_are_refused() {
+    for journal_suffix in SUFFIXES {
+        for epoch_suffix in SUFFIXES {
+            // `.new` et `.lock` ne se rejoignent que par un lien.
+            let (journal, epoch) = match (journal_suffix, epoch_suffix) {
+                (journal, "") => ("x".to_owned(), format!("x{journal}")),
+                ("", epoch) => (format!("x{epoch}"), "x".to_owned()),
+                (journal, epoch) if journal == epoch => ("x".to_owned(), "x".to_owned()),
+                _ => continue,
+            };
+            let dir = node_without_journal(true);
+            set(&dir, "journal", &journal);
+            refused_by_both(&dir, &epoch);
+        }
+    }
+    for name in ["journal.redb.new", "journal.redb.lock"] {
+        refused_by_both(&node_with_every_file(), name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_written_file_that_is_a_dangling_link_is_refused() {
+    for aead in [true, false] {
+        for &setting in written_settings(aead) {
+            for suffix in SUFFIXES {
+                let dir = node_without_journal(aead);
+                set(&dir, setting, "x");
+                let link = dir.join(format!("x{suffix}"));
+                std::os::unix::fs::symlink("nulle-part", link).expect("lien");
+                let case = format!("aead {aead} : {setting}{suffix}");
+                let file = dir.join("node.toml");
+                refused(&dir, &file, "lien symbolique sans cible", &case);
+            }
+        }
+    }
+    // Vers un fichier d'époque à venir, directement puis par un second lien.
+    for target in ["link.epoch.new", "link.epoch"] {
+        let dir = node_without_journal(true);
+        std::os::unix::fs::symlink("saut", dir.join("journal.redb")).expect("lien");
+        std::os::unix::fs::symlink(target, dir.join("saut")).expect("lien");
+        let file = dir.join("node.toml");
+        refused(&dir, &file, "lien symbolique sans cible", target);
+    }
+}
+
+/// Le journal est écrit à la cible de son lien, et ses compagnons à côté d'elle.
+#[cfg(unix)]
+#[test]
+fn the_companions_of_a_linked_journal_are_those_of_its_target_too() {
+    for name in [
+        "ailleurs/j",
+        "ailleurs/j.new",
+        "ailleurs/j.lock",
+        "journal.redb.new",
+    ] {
+        let dir = node_without_journal(true);
+        std::fs::create_dir(dir.join("ailleurs")).expect("dossier");
+        write(&dir.join("ailleurs/j"), b"journal");
+        std::os::unix::fs::symlink("ailleurs/j", dir.join("journal.redb")).expect("lien");
+        refused_by_both(&dir, name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_journal_and_a_file_read_twice_are_accepted() {
+    for aead in [true, false] {
+        let dir = node_without_journal(aead);
+        std::fs::create_dir(dir.join("ailleurs")).expect("dossier");
+        write(&dir.join("ailleurs/j"), b"journal");
+        std::os::unix::fs::symlink("ailleurs/j", dir.join("journal.redb")).expect("lien");
+        // Une même PEM pour deux réglages.
+        set(&dir, "authorities", "tak/client.pem");
+        let file = dir.join("node.toml");
+        let (checked, _, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
+        assert!(checked.status.success(), "{stderr}");
+    }
+}
+
+#[test]
+fn the_configuration_of_a_new_trial_is_accepted() {
+    let trial = trial();
+    for node in ["a", "b"] {
+        let file = trial.join(node).join("node.toml");
+        let (checked, _, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
+        assert!(checked.status.success(), "{stderr}");
+    }
 }
