@@ -1436,6 +1436,7 @@ impl<
                 self.bring_up(link, now.unix)
             }
             Event::LinkReady { link, bytes, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
                 Ok(self.on_link_ready(link, bytes.0, now.unix))
             }
             Event::LinkDown { link } => {

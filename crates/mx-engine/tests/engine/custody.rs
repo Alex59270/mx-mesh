@@ -15,7 +15,7 @@ use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
     decode_frame, encode_custody_ack_frame, encode_envelope_frame, encode_frame_body,
     encode_registry_fingerprint_frame, Action, Engine, EngineConfig, Event, FrameBody, FrameBudget,
-    FrameError, Ingestion, LinkId, Output, RetransmitBudget,
+    FrameError, Ingestion, LinkId, Output, ReleasedBytes, RetransmitBudget,
 };
 use mx_ports::{CustodyPolicy, Frame, LocalWrite, Signer, Store};
 use mx_registry::{Registry, RegistryFingerprint};
@@ -2312,6 +2312,29 @@ fn a_link_flapping_every_two_seconds_still_lets_the_retransmission_leave() {
         }
     }
     assert!(sent_after.is_some_and(|ms| ms <= 7_600), "{sent_after:?}");
+}
+
+#[test]
+fn a_link_ready_dates_the_engine_like_the_other_events() {
+    let (mut engine, expiry_ms) = engine_with_expiring_g1(EngineConfig::default());
+    write_state(&mut engine, STATE, 1);
+    let _ = tick_at(&mut engine, NOW);
+    let ready = |engine: &mut TestEngine, at| {
+        engine
+            .handle(Event::LinkReady {
+                link: LINK,
+                bytes: ReleasedBytes(1),
+                now: host(at),
+            })
+            .expect("LinkReady");
+    };
+    let later = UnixMillis(expiry_ms - 2_000);
+    assert!(engine.next_deadline().is_some_and(|at| at < later));
+    ready(&mut engine, later);
+    assert_eq!(engine.next_deadline(), Some(later));
+    // G1 expiré, `k` n'est plus à portée : plus d'échéance.
+    ready(&mut engine, UnixMillis(expiry_ms + 1));
+    assert_eq!(engine.next_deadline(), None);
 }
 
 /// Engin auteur avec `k = 2`, G1 qui expire à `NOW + 10 s` et G2, tous deux reliés.
