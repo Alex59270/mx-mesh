@@ -4,7 +4,7 @@ mod common;
 #[path = "common/relay.rs"]
 mod relay;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -30,32 +30,57 @@ fn nothing_crosses(listener: &mut ZenohTransport, dialer: &mut ZenohTransport) {
     }
 }
 
+/// Les réglages des deux bouts d'un lien qui ne doit pas s'ouvrir : le port n'est pas réservé.
 fn quic_ends(listener: &QuicCredentials, dialer: &QuicCredentials) -> [LinkConfig; 2] {
-    let address = free_address_for(Protocol::Quic);
+    quic_ends_at(free_address_for(Protocol::Quic), listener, dialer)
+}
+
+fn quic_ends_at(
+    address: SocketAddr,
+    listener: &QuicCredentials,
+    dialer: &QuicCredentials,
+) -> [LinkConfig; 2] {
     let mut links = ends(Protocol::Quic, address, address);
     links[0].credentials = listener.clone();
     links[1].credentials = dialer.clone();
     links
 }
 
+/// Les deux bouts ouverts, celui qui écoute sur un port libre.
+fn quic_pair(
+    listener: &QuicCredentials,
+    dialer: &QuicCredentials,
+) -> (ZenohTransport, ZenohTransport) {
+    let (_, listener, dialing) = listen(Protocol::Quic, |address| {
+        let [listening, dialing] = quic_ends_at(address, listener, dialer);
+        (listening, dialing)
+    });
+    (listener, open(dialing))
+}
+
 #[test]
 fn a_certificate_of_another_authority_opens_no_session() {
-    let [listening, dialing] = quic_ends(
+    let (mut listener, mut dialer) = quic_pair(
         &Authority::new().issue("127.0.0.1", 4000),
         &Authority::new().trusted(),
     );
-    let mut listener = open(listening);
-    let mut dialer = open(dialing);
     nothing_crosses(&mut listener, &mut dialer);
 }
 
 #[test]
 fn a_certificate_of_another_authority_opens_no_session_on_ipv6() {
-    let address = free_address_v6();
-    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
-    listening.credentials = Authority::new().issue("::1", 4000);
-    dialing.credentials = Authority::new().trusted();
-    let mut listener = open(listening);
+    let (mut listener, dialing) = on_free_port_at(
+        Ipv6Addr::LOCALHOST.into(),
+        Protocol::Quic,
+        |address| {
+            quic_ends_at(
+                address,
+                &Authority::new().issue("::1", 4000),
+                &Authority::new().trusted(),
+            )
+        },
+        |_, [listening, dialing]| try_open(listening).map(|listener| (listener, dialing)),
+    );
     let mut dialer = open(dialing);
     nothing_crosses(&mut listener, &mut dialer);
 }
@@ -63,19 +88,31 @@ fn a_certificate_of_another_authority_opens_no_session_on_ipv6() {
 /// Le même bout qui joint passe dès que le voisin présente un bon certificat : seul le
 /// certificat le retenait.
 fn refused_then_accepted(bad_name: &str, bad_end: i32) {
-    refused_then_accepted_at(free_address_for(Protocol::Quic), bad_name, bad_end);
+    refused_then_accepted_at(Ipv4Addr::LOCALHOST.into(), bad_name, bad_end);
 }
 
-fn refused_then_accepted_at(address: SocketAddr, bad_name: &str, bad_end: i32) {
+fn refused_then_accepted_at(ip: IpAddr, bad_name: &str, bad_end: i32) {
     let authority = Authority::new();
-    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
-    listening.credentials = authority.issue(bad_name, bad_end);
-    dialing.credentials = authority.trusted();
-    let mut listener = open(listening.clone());
+    let (address, mut listening, mut listener, dialing) = on_free_port_at(
+        ip,
+        Protocol::Quic,
+        |address| {
+            quic_ends_at(
+                address,
+                &authority.issue(bad_name, bad_end),
+                &authority.trusted(),
+            )
+        },
+        |address, [listening, dialing]| {
+            try_open(listening.clone()).map(|listener| (address, listening, listener, dialing))
+        },
+    );
     let mut dialer = open(dialing);
     nothing_crosses(&mut listener, &mut dialer);
     drop(listener);
     listening.credentials = authority.issue(&address.ip().to_string(), 4000);
+    // Exception à `on_free_port` : Zenoh lie lui-même le port, le test ne peut pas le tenir
+    // jusqu'à la réouverture, et le bout qui joint, déjà réglé sur lui, interdit d'en changer.
     let mut listener = until("le port d'écoute rendu", || {
         ZenohTransport::open(listening.clone()).ok()
     });
@@ -94,7 +131,7 @@ fn a_certificate_for_a_name_but_not_the_joined_address_opens_no_session() {
 
 #[test]
 fn a_certificate_for_another_ipv6_address_opens_no_session() {
-    refused_then_accepted_at(free_address_v6(), "::2", 4000);
+    refused_then_accepted_at(Ipv6Addr::LOCALHOST.into(), "::2", 4000);
 }
 
 #[test]
@@ -112,9 +149,7 @@ fn an_authority_block_that_holds_no_certificate_never_joins_and_says_nothing() {
     wrong.authority = Some(file(
         "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n",
     ));
-    let [listening, dialing] = quic_ends(&listening, &wrong);
-    let mut listener = open(listening);
-    let mut dialer = open(dialing);
+    let (mut listener, mut dialer) = quic_pair(&listening, &wrong);
     nothing_crosses(&mut listener, &mut dialer);
     assert_eq!(dialer.stats(), Default::default());
 }
@@ -196,23 +231,24 @@ fn neither_debug_nor_the_error_shows_a_path() {
 /// petite, émise après elle, passe le relais mais reste derrière elle chez le destinataire.
 #[test]
 fn a_lost_quic_datagram_is_sent_again_and_holds_the_next_frame() {
-    let address = free_address_for(Protocol::Quic);
     let holding = Arc::new(AtomicBool::new(false));
     let lost = Arc::new(AtomicUsize::new(0));
     let passed = Arc::new(AtomicUsize::new(0));
-    let (hold, count_lost, count_passed) =
-        (Arc::clone(&holding), Arc::clone(&lost), Arc::clone(&passed));
-    let front = relay::udp(address, move |way, datagram| {
-        if way != relay::Way::Up || !hold.load(Ordering::SeqCst) {
-            return true;
-        }
-        let large = datagram.len() > 500;
-        let counter = if large { &count_lost } else { &count_passed };
-        counter.fetch_add(1, Ordering::SeqCst);
-        !large
+    let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+        let (hold, count_lost, count_passed) =
+            (Arc::clone(&holding), Arc::clone(&lost), Arc::clone(&passed));
+        let front = relay::udp(address, move |way, datagram| {
+            if way != relay::Way::Up || !hold.load(Ordering::SeqCst) {
+                return true;
+            }
+            let large = datagram.len() > 500;
+            let counter = if large { &count_lost } else { &count_passed };
+            counter.fetch_add(1, Ordering::SeqCst);
+            !large
+        });
+        let [listening, dialing] = ends(Protocol::Quic, address, front);
+        (listening, dialing)
     });
-    let [listening, dialing] = ends(Protocol::Quic, address, front);
-    let mut listener = open(listening);
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     thread::sleep(Duration::from_millis(300));
@@ -249,24 +285,25 @@ fn a_lost_quic_datagram_is_sent_again_and_holds_the_next_frame() {
 fn a_lost_datagram_leaves_no_direction_deaf_over_quic() {
     for way in [relay::Way::Up, relay::Way::Down] {
         for nth in 0..6 {
-            let address = free_address_for(Protocol::Quic);
             let lost = Arc::new(AtomicBool::new(false));
-            let flag = Arc::clone(&lost);
-            let mut short = 0;
-            let front = relay::udp(address, move |seen, datagram| {
-                // En-tête court : bit de poids fort nul.
-                if seen != way || datagram.first().is_none_or(|first| first & 0x80 != 0) {
-                    return true;
-                }
-                short += 1;
-                if short == nth + 1 {
-                    flag.store(true, Ordering::SeqCst);
-                    return false;
-                }
-                true
+            let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+                let flag = Arc::clone(&lost);
+                let mut short = 0;
+                let front = relay::udp(address, move |seen, datagram| {
+                    // En-tête court : bit de poids fort nul.
+                    if seen != way || datagram.first().is_none_or(|first| first & 0x80 != 0) {
+                        return true;
+                    }
+                    short += 1;
+                    if short == nth + 1 {
+                        flag.store(true, Ordering::SeqCst);
+                        return false;
+                    }
+                    true
+                });
+                let [listening, dialing] = ends(Protocol::Quic, address, front);
+                (listening, dialing)
             });
-            let [listening, dialing] = ends(Protocol::Quic, address, front);
-            let mut listener = open(listening);
             let mut dialer = open(dialing);
             exchange(&mut dialer, &mut listener, b"aller");
             exchange(&mut listener, &mut dialer, b"retour");
@@ -279,20 +316,21 @@ fn a_lost_datagram_leaves_no_direction_deaf_over_quic() {
 /// jamais un voisin derrière un chemin aussi étroit.
 #[test]
 fn quic_needs_datagrams_of_1200_bytes_whatever_the_declared_mtu() {
-    let address = free_address_for(Protocol::Quic);
     let dropped = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&dropped);
-    let front = relay::udp(address, move |_, datagram| {
-        let fits = datagram.len() < 1_200;
-        if !fits {
-            count.fetch_add(1, Ordering::SeqCst);
-        }
-        fits
+    let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+        let count = Arc::clone(&dropped);
+        let front = relay::udp(address, move |_, datagram| {
+            let fits = datagram.len() < 1_200;
+            if !fits {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+            fits
+        });
+        let [mut listening, mut dialing] = ends(Protocol::Quic, address, front);
+        listening.mtu = Some(mx_transport_zenoh::Mtu(286));
+        dialing.mtu = Some(mx_transport_zenoh::Mtu(286));
+        (listening, dialing)
     });
-    let [mut listening, mut dialing] = ends(Protocol::Quic, address, front);
-    listening.mtu = Some(mx_transport_zenoh::Mtu(286));
-    dialing.mtu = Some(mx_transport_zenoh::Mtu(286));
-    let mut listener = open(listening);
     let mut dialer = open(dialing);
     nothing_crosses(&mut listener, &mut dialer);
     assert!(dropped.load(Ordering::SeqCst) > 0);
@@ -390,33 +428,7 @@ fn a_path_that_zenoh_would_misread_is_refused_at_open_and_named() {
 #[test]
 fn paths_with_spaces_accents_and_other_marks_carry_a_frame() {
     let authority = Authority::new();
-    let address = free_address_for(Protocol::Quic);
-    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
-    listening.credentials = authority.issue("127.0.0.1", 4000);
-    dialing.credentials = authority.trusted();
-    for (end, element) in FILES {
-        let link = if end == 0 {
-            &mut listening
-        } else {
-            &mut dialing
-        };
-        let path = path_of(&mut link.credentials, element);
-        *path = path
-            .as_deref()
-            .map(|path| renamed(path, "clé de l'été #1=a"));
-    }
-    let mut listener = open(listening);
-    let mut dialer = open(dialing);
-    exchange(&mut dialer, &mut listener, b"aller");
-}
-
-/// U+2028 et U+2029 sont admis dans un nom de fichier, mais doivent être échappés dans le réglage
-/// que lit Zenoh.
-#[test]
-fn a_path_with_a_line_or_paragraph_separator_carries_a_frame() {
-    let authority = Authority::new();
-    for separator in ["\u{2028}", "\u{2029}"] {
-        let address = free_address_for(Protocol::Quic);
+    let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
         let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
         listening.credentials = authority.issue("127.0.0.1", 4000);
         dialing.credentials = authority.trusted();
@@ -427,9 +439,37 @@ fn a_path_with_a_line_or_paragraph_separator_carries_a_frame() {
                 &mut dialing
             };
             let path = path_of(&mut link.credentials, element);
-            *path = path.as_deref().map(|path| renamed(path, separator));
+            *path = path
+                .as_deref()
+                .map(|path| renamed(path, "clé de l'été #1=a"));
         }
-        let mut listener = open(listening);
+        (listening, dialing)
+    });
+    let mut dialer = open(dialing);
+    exchange(&mut dialer, &mut listener, b"aller");
+}
+
+/// U+2028 et U+2029 sont admis dans un nom de fichier, mais doivent être échappés dans le réglage
+/// que lit Zenoh.
+#[test]
+fn a_path_with_a_line_or_paragraph_separator_carries_a_frame() {
+    let authority = Authority::new();
+    for separator in ["\u{2028}", "\u{2029}"] {
+        let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+            let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+            listening.credentials = authority.issue("127.0.0.1", 4000);
+            dialing.credentials = authority.trusted();
+            for (end, element) in FILES {
+                let link = if end == 0 {
+                    &mut listening
+                } else {
+                    &mut dialing
+                };
+                let path = path_of(&mut link.credentials, element);
+                *path = path.as_deref().map(|path| renamed(path, separator));
+            }
+            (listening, dialing)
+        });
         let mut dialer = open(dialing);
         exchange(&mut dialer, &mut listener, b"aller");
     }
@@ -500,21 +540,22 @@ fn a_file_without_a_block_of_the_expected_type_is_refused_at_open() {
 /// `rcgen` finit ses lignes par `\n` ou, sous Windows, par `\r\n` : le test impose `\r\n` partout.
 #[test]
 fn files_with_windows_line_endings_carry_a_frame() {
-    let address = free_address_for(Protocol::Quic);
-    let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
-    for (end, element) in FILES {
-        let link = if end == 0 {
-            &mut listening
-        } else {
-            &mut dialing
-        };
-        let path = path_of(&mut link.credentials, element);
-        let pem = std::fs::read_to_string(path.as_deref().expect("chemin"))
-            .expect("lecture")
-            .replace("\r\n", "\n");
-        *path = Some(file(&pem.replace('\n', "\r\n")));
-    }
-    let mut listener = open(listening);
+    let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+        let [mut listening, mut dialing] = ends(Protocol::Quic, address, address);
+        for (end, element) in FILES {
+            let link = if end == 0 {
+                &mut listening
+            } else {
+                &mut dialing
+            };
+            let path = path_of(&mut link.credentials, element);
+            let pem = std::fs::read_to_string(path.as_deref().expect("chemin"))
+                .expect("lecture")
+                .replace("\r\n", "\n");
+            *path = Some(file(&pem.replace('\n', "\r\n")));
+        }
+        (listening, dialing)
+    });
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"aller");
 }
