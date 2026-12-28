@@ -121,10 +121,12 @@ que mx fait, ce qui est reporté.
   signés individuellement : un pair hostile peut masquer la perte d'un voisin ou fausser la
   mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
 - **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
-  atténué face aux observateurs et injecteurs externes dès la tranche 8 par le chiffrement
-  authentifié de lien `mx-crypto-link` (D-134).
+  atténué face aux observateurs et injecteurs externes, depuis la tranche 8, sur les seuls liens
+  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`, D-134).
+  Aucun mode n'est actif par défaut (D-240).
 - **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
-- **Statut.** Risque accepté en v1 (atténué en externe dès T8 ; réévalué en T15).
+- **Statut.** Risque accepté en v1 (atténué en externe depuis T8 sur les seuls liens enveloppés par
+  l'hôte ; réévalué en T15).
 
 ## M-8 : déni de service par amplification de requêtes ou saturation CPU (L-13, L-15 ; D-129, D-131)
 

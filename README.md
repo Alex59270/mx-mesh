@@ -43,11 +43,17 @@ technologies et un parcours de lecture.
 - `mx-crdt` : fusion convergente (dernière valeur pour `obs`, CRDT pour `state`).
 - `mx-engine` : moteur du nœud sans entrées-sorties, machine à états événements vers actions.
 - `mx-store-mem` : implémentation en mémoire du port `Store`, pour les tests et la simulation.
+- `mx-store-redb` : implémentation persistante du port `Store` sur `redb`.
+- [`mx-transport-udp`](crates/mx-transport-udp/README.md) : port `Transport` sur UDP, une socket par lien ; il ne chiffre pas.
+- [`mx-transport-zenoh`](crates/mx-transport-zenoh/README.md) : port `Transport` sur Zenoh en UDP, TCP ou QUIC, une session par lien.
+- [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut, `noise` n'est pas livré.
+- `mx-adapter-cot` : adaptateur Cursor-on-Target, client TLS d'un serveur TAK.
+- [`mx-node`](crates/mx-node/README.md) : programme d'un nœud relié à un serveur TAK ; pour l'instant configuration, clés et droits, sans lancer de nœud.
 - `mx-transport-sim` : liaison simulée à sens unique, latence et perte paramétrables.
 - `mx-sim` : simulation déterministe à temps virtuel et graine unique (hors cœur).
 - [`xtask`](xtask/README.md) : outil de développement (règle de dépendance, lints du cœur, hygiène).
 
-Les autres répertoires de `crates/` sont encore des squelettes ([carte des crates](docs/course/README.md#crate-map)).
+`mx-adapter-hydris` et `mx-fec` sont encore des squelettes ([carte des crates](docs/course/README.md#crate-map)).
 Hors workspace : [`tools/mx-console`](tools/mx-console/README.md), console qui relit un scénario simulé
 dans un navigateur.
 

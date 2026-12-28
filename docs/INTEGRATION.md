@@ -883,6 +883,11 @@ M-1).
   vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
   `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
   `transport.frame_bytes` au plus égal à ce budget).
+- **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
+  autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
+  `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
+  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un `AeadPskLink`
+  partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la raison n'est ni journalisée ni comptée.
