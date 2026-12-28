@@ -13,6 +13,12 @@ use crate::window::{Replay, Stale};
 /// Clés actives en plus de la plus récente.
 const OLDER_KEYS: usize = 2;
 
+/// Trames émises sans en lire une du voisin avant d'essayer une autre clé.
+const SILENT_FRAMES: u32 = 16;
+
+/// Passé ce silence, une trame sur ce nombre essaie une autre clé.
+const TRY_EVERY: u32 = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum KeyError {
@@ -98,6 +104,10 @@ pub(crate) struct KeyRing {
     latest: Key,
     /// Une seule pour tout le lien.
     announced: Option<Announced>,
+    /// Clé de la dernière trame authentifiée qui a avancé la position de sa clé.
+    last_read: Option<KeyId>,
+    /// Trames scellées depuis la dernière trame rendue.
+    silence: u32,
 }
 
 impl KeyRing {
@@ -107,6 +117,8 @@ impl KeyRing {
             older: Vec::new(),
             latest: Key::new(peers, id, psk)?,
             announced: None,
+            last_read: None,
+            silence: 0,
         })
     }
 
@@ -157,9 +169,20 @@ impl KeyRing {
         self.latest.id
     }
 
+    /// Retient une trame qui va être rendue : le silence prend fin.
+    pub(crate) fn heard(&mut self) {
+        self.silence = 0;
+    }
+
+    /// Retient la clé et l'annonce d'une trame qui a avancé la position de sa clé.
+    pub(crate) fn advanced(&mut self, used: KeyId, latest: KeyId, epoch: Epoch, counter: u32) {
+        self.last_read = Some(used);
+        self.follow(latest, epoch, counter);
+    }
+
     /// Suit l'annonce d'une trame qui a avancé la position de sa clé, sauf si elle est en
     /// retard, dans la même époque, sur la trame de la dernière annonce suivie.
-    pub(crate) fn follow(&mut self, latest: KeyId, epoch: Epoch, counter: u32) {
+    fn follow(&mut self, latest: KeyId, epoch: Epoch, counter: u32) {
         let late = self.announced.is_some_and(|announced| {
             let (followed_epoch, followed_counter) = announced.position;
             followed_epoch == epoch && counter < followed_counter
@@ -172,11 +195,35 @@ impl KeyRing {
         }
     }
 
-    /// La clé à utiliser pour émettre : celle que le voisin annonce si elle est active ici,
-    /// sinon la plus récente d'ici.
-    pub(crate) fn key_to_send(&self) -> &Key {
-        self.announced
+    /// La clé sous laquelle émettre la trame de compteur `counter`, comptée dans le silence.
+    ///
+    /// La clé de base est celle que le voisin annonce si elle est active ici, sinon la dernière
+    /// lue si elle l'est encore, sinon la plus récente d'ici. Après [`SILENT_FRAMES`] trames sans
+    /// lecture, une sur [`TRY_EVERY`], la première comprise, prend une autre clé active. Le
+    /// compteur choisit laquelle, pour qu'une lecture ne ramène pas le tour à son début.
+    pub(crate) fn key_to_send(&mut self, counter: u32) -> &Key {
+        let silence = self.silence;
+        self.silence = silence.saturating_add(1);
+        let base = self
+            .announced
             .and_then(|announced| self.get(announced.key))
-            .unwrap_or(&self.latest)
+            .or_else(|| self.last_read.and_then(|id| self.get(id)))
+            .unwrap_or(&self.latest);
+        silence
+            .checked_sub(SILENT_FRAMES)
+            .filter(|past| past.is_multiple_of(TRY_EVERY))
+            .and_then(|_| self.other_than(base.id, counter / TRY_EVERY))
+            .unwrap_or(base)
+    }
+
+    /// Une des autres clés actives, `turn` les parcourant ; `None` s'il n'y en a pas.
+    fn other_than(&self, base: KeyId, turn: u32) -> Option<&Key> {
+        // Les clés autres que `base` sont aussi nombreuses que les anciennes.
+        let at = usize::try_from(turn).ok()?.checked_rem(self.older.len())?;
+        self.older
+            .iter()
+            .chain([&self.latest])
+            .filter(|key| key.id != base)
+            .nth(at)
     }
 }

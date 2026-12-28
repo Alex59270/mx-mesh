@@ -98,6 +98,20 @@ impl Node {
         let octet = self.send()[0];
         (octet >> 4, octet & 0x0f)
     }
+
+    /// Les clés utilisées par les `count` prochaines trames.
+    fn used(&mut self, count: usize) -> Vec<u8> {
+        (0..count).map(|_| self.next_octet().0).collect()
+    }
+}
+
+/// `base` seize fois, puis un essai toutes les quatre trames, `probes` dans l'ordre.
+fn probing(base: u8, probes: &[u8]) -> Vec<u8> {
+    let mut keys = vec![base; 16];
+    for &probe in probes {
+        keys.extend([probe, base, base, base]);
+    }
+    keys
 }
 
 #[test]
@@ -215,7 +229,24 @@ fn an_unseen_frame_of_an_earlier_opening_is_accepted_under_a_key_that_saw_nothin
     let mut b = Node::open(B, 1, &[1, 2]);
     let unseen = Node::open(A, 3, &[2]).send();
     assert!(b.receive(&Node::open(A, 4, &[1]).send()));
+    assert_eq!(b.next_octet(), (1, 2));
     assert!(b.receive(&unseen));
+    // Elle fait redescendre ou remonter l'annonce, jusqu'à la trame suivante du voisin.
+    assert_eq!(b.next_octet(), (2, 2));
+    assert!(!b.receive(&unseen));
+    assert_eq!(b.link.stats().replayed, 1);
+}
+
+#[test]
+fn removing_the_old_key_ends_the_late_announcement_of_an_earlier_opening() {
+    let mut b = Node::open(B, 1, &[1, 2, 3]);
+    let mut earlier = Node::open(A, 3, &[1]);
+    let unseen = earlier.send();
+    assert!(b.receive(&Node::open(A, 4, &[2]).send()));
+    assert_eq!(b.next_octet(), (2, 3));
+    b.remove(1);
+    assert!(!b.receive(&unseen));
+    assert_eq!(b.next_octet(), (2, 3));
 }
 
 /// Sauvegarde restaurée qui redonne au voisin l'époque de sa dernière annonce suivie.
@@ -334,6 +365,186 @@ fn a_forged_altered_or_replayed_announcement_has_no_effect() {
     assert_eq!(b.link.stats().replayed, 1);
 }
 
+/// A : K1, K2 ; B : K2, K3 ; chacun a suivi une annonce de K1. K2 est commune.
+#[test]
+fn two_nodes_sharing_a_key_still_read_each_other() {
+    let mut a = Node::open(A, 1, &[1]);
+    let mut b = Node::open(B, 2, &[1]);
+    assert!(b.receive(&a.send()));
+    assert!(a.receive(&b.send()));
+    a.add(2);
+    b.add(2);
+    b.add(3);
+    b.remove(1);
+    let (mut to_b, mut to_a) = (0, 0);
+    for _ in 0..64 {
+        let frame = a.send();
+        to_b += u32::from(b.receive(&frame));
+        let frame = b.send();
+        to_a += u32::from(a.receive(&frame));
+    }
+    assert!(to_b > 0 && to_a > 0, "vers B : {to_b}, vers A : {to_a}");
+}
+
+#[test]
+fn sixteen_frames_leave_without_a_reading_before_one_in_four_tries_another_key() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    assert_eq!(a.used(28), probing(2, &[1, 1, 1]));
+}
+
+/// Le silence commence à un compteur quelconque du lien.
+#[test]
+fn the_seventeenth_frame_of_a_silence_tries_another_key_wherever_the_counter_stands() {
+    for sent_before in 0..4 {
+        let mut a = Node::open(A, 1, &[1, 2]);
+        let mut b = Node::open(B, 2, &[2]);
+        a.used(sent_before);
+        assert!(a.receive(&b.send()));
+        assert_eq!(a.used(24), probing(2, &[1, 1]), "{sent_before} avant");
+    }
+}
+
+#[test]
+fn the_other_keys_are_tried_in_turn_and_the_latest_stays_announced() {
+    let mut a = Node::open(A, 1, &[1, 2, 3]);
+    let octets: Vec<(u8, u8)> = (0..28).map(|_| a.next_octet()).collect();
+    let used: Vec<u8> = octets.iter().map(|&(used, _)| used).collect();
+    assert_eq!(used, probing(3, &[1, 2, 1]));
+    assert!(octets.iter().all(|&(_, latest)| latest == 3));
+}
+
+#[test]
+fn a_single_key_is_used_whatever_the_silence() {
+    let mut a = Node::open(A, 1, &[7]);
+    assert_eq!(a.used(40), [7; 40]);
+}
+
+#[test]
+fn a_frame_refused_before_sealing_is_not_counted_as_silence() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    assert_eq!(a.used(10), [2; 10]);
+    for _ in 0..10 {
+        let frame = Frame {
+            bytes: b"charge".to_vec(),
+        };
+        assert!(a.link.send(&Destination::Peer(A), frame).is_err());
+    }
+    assert_eq!(a.used(7), [2, 2, 2, 2, 2, 2, 1]);
+}
+
+#[test]
+fn the_first_frame_read_stops_the_tries() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    let mut b = Node::open(B, 2, &[2]);
+    assert_eq!(a.used(20), probing(2, &[1]));
+    assert!(a.receive(&b.send()));
+    assert_eq!(a.used(20), probing(2, &[1]));
+}
+
+/// Une trame en retard est rendue sans avancer la position de sa clé.
+#[test]
+fn a_frame_read_late_stops_the_tries_too() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    let mut b = Node::open(B, 2, &[2]);
+    let late = b.send();
+    assert!(a.receive(&b.send()));
+    assert_eq!(a.used(20), probing(2, &[1]));
+    assert!(a.receive(&late));
+    assert_eq!(a.used(20), probing(2, &[1]));
+}
+
+#[test]
+fn an_altered_replayed_or_foreign_frame_does_not_stop_the_tries() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    let mut b = Node::open(B, 2, &[2]);
+    let first = b.send();
+    let mut altered = b.send();
+    let last = altered.len() - 1;
+    altered[last] ^= 0x01;
+    let other = b.send();
+    assert!(a.receive(&first));
+    assert_eq!(a.used(10), [2; 10]);
+    assert!(!a.receive(&first));
+    assert!(!a.receive(&altered));
+    a.wire.deliver(NodeId([0xcc; 32]), &other);
+    assert!(a.link.poll_recv().is_none());
+    assert_eq!(a.used(10), [2, 2, 2, 2, 2, 2, 1, 2, 2, 2]);
+}
+
+/// Une trame du voisin sous la clé 1, qui annonce la clé 3.
+fn under_key_1_announcing_key_3(epoch: u32) -> Vec<u8> {
+    let mut b = Node::open(B, epoch, &[1]);
+    assert!(b.receive(&Node::open(A, 1, &[1]).send()));
+    b.add(3);
+    for _ in 0..4 {
+        b.send();
+    }
+    b.send()
+}
+
+#[test]
+fn the_last_key_read_is_used_when_the_announced_one_is_absent_until_it_is_removed() {
+    let mut a = Node::open(A, 1, &[1, 4, 2]);
+    assert!(a.receive(&under_key_1_announcing_key_3(9)));
+    assert_eq!(a.next_octet(), (1, 2));
+    a.remove(1);
+    assert_eq!(a.next_octet(), (2, 2));
+}
+
+#[test]
+fn a_frame_whose_announcement_is_late_still_gives_the_last_key_read() {
+    let mut a = Node::open(A, 1, &[1, 2, 4]);
+    let late = Node::open(B, 9, &[2]).send();
+    assert!(a.receive(&under_key_1_announcing_key_3(9)));
+    assert_eq!(a.next_octet(), (1, 4));
+    assert!(a.receive(&late));
+    assert_eq!(a.next_octet(), (2, 4));
+}
+
+#[test]
+fn a_frame_that_does_not_advance_its_key_leaves_the_last_key_read() {
+    let mut a = Node::open(A, 1, &[1, 2, 4]);
+    let mut b = Node::open(B, 9, &[2]);
+    let late = b.send();
+    assert!(a.receive(&b.send()));
+    assert!(a.receive(&under_key_1_announcing_key_3(9)));
+    assert!(a.receive(&late));
+    assert_eq!(a.next_octet(), (1, 4));
+}
+
+/// Sauvegarde restaurée : le voisin change de PSK et reprend l'époque de la dernière annonce
+/// suivie. Nous le lisons, donc nous n'essayons aucune autre clé, mais il refuse nos trames.
+#[test]
+fn a_restored_neighbor_refuses_our_frames_until_the_old_key_is_removed() {
+    let mut b = Node::open(B, 1, &[1, 2]);
+    let mut a = Node::open(A, 7, &[1]);
+    for _ in 0..100 {
+        assert!(b.receive(&a.send()));
+    }
+    let mut restored = Node::open(A, 7, &[2]);
+    for _ in 0..40 {
+        assert!(b.receive(&restored.send()));
+        let frame = b.send();
+        assert!(!restored.receive(&frame));
+    }
+    assert_eq!(restored.link.stats().unknown_key, 40);
+    b.remove(1);
+    let frame = b.send();
+    assert!(restored.receive(&frame));
+}
+
+#[test]
+fn one_frame_in_four_is_refused_by_a_neighbor_that_holds_only_the_latest_key() {
+    let mut a = Node::open(A, 1, &[1, 2]);
+    let mut b = Node::open(B, 2, &[2]);
+    for _ in 0..16 {
+        assert!(b.receive(&a.send()));
+    }
+    let read = (0..40).filter(|_| b.receive(&a.send())).count();
+    assert_eq!(read, 30);
+    assert_eq!(b.link.stats().unknown_key, 10);
+}
+
 #[test]
 fn debug_lists_the_key_numbers() {
     let a = Node::open(A, 1, &[5, 9]);
@@ -390,51 +601,118 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// Ce qu'un pas a produit.
+enum Outcome {
+    Nothing,
+    Emitted { side: usize, frame: Vec<u8> },
+    Rendered(Vec<u8>),
+}
+
+/// Deux liens et les trames en route vers chacun.
+struct Pair {
+    nodes: [Node; 2],
+    highest: [u8; 2],
+    in_flight: [Vec<Vec<u8>>; 2],
+}
+
+impl Pair {
+    fn new() -> Self {
+        Self {
+            nodes: [Node::open(A, 1, &[0]), Node::open(B, 2, &[0])],
+            highest: [0; 2],
+            in_flight: Default::default(),
+        }
+    }
+
+    fn apply(&mut self, step: &Step) -> Outcome {
+        match *step {
+            Step::Add { side, skip } => {
+                let number = self.highest[side] + 1 + skip;
+                if number <= LAST_NUMBER && self.nodes[side].keys().len() < 3 {
+                    self.highest[side] = number;
+                    self.nodes[side].add(number);
+                }
+            }
+            Step::Remove { side, at } => {
+                let keys = self.nodes[side].keys();
+                if keys.len() > 1 {
+                    self.nodes[side].remove(keys[at % keys.len()]);
+                }
+            }
+            Step::Send { side } => {
+                let frame = self.nodes[side].send();
+                self.in_flight[1 - side].push(frame.clone());
+                return Outcome::Emitted { side, frame };
+            }
+            Step::Deliver { side, at } => {
+                if !self.in_flight[side].is_empty() {
+                    let frame = self.in_flight[side][at % self.in_flight[side].len()].clone();
+                    if self.nodes[side].receive(&frame) {
+                        return Outcome::Rendered(frame);
+                    }
+                }
+            }
+        }
+        Outcome::Nothing
+    }
+
+    fn share_a_key(&self) -> bool {
+        let theirs = self.nodes[1].keys();
+        self.nodes[0].keys().iter().any(|key| theirs.contains(key))
+    }
+}
+
 proptest! {
+    // Environ un tirage sur deux ne laisse aucune clé commune et ne compte pas.
+    #![proptest_config(ProptestConfig {
+        cases: 2_048,
+        max_global_rejects: 8_192,
+        ..ProptestConfig::default()
+    })]
+
+    /// Après des ajouts, des retraits, des pertes et du désordre, sans plus aucun changement ni
+    /// perte, deux liens qui partagent une clé se lisent. Les époques ne reculent pas.
+    #[test]
+    fn two_links_sharing_a_key_are_never_stuck(
+        steps in prop::collection::vec(step(), 0..120),
+        first in 0usize..2,
+    ) {
+        let mut pair = Pair::new();
+        for step in &steps {
+            pair.apply(step);
+        }
+        prop_assume!(pair.share_a_key());
+        let mut read = [false; 2];
+        for _ in 0..32 {
+            for side in [first, 1 - first] {
+                let frame = pair.nodes[side].send();
+                read[1 - side] |= pair.nodes[1 - side].receive(&frame);
+            }
+        }
+        prop_assert_eq!(read, [true; 2], "{:?} et {:?}", pair.nodes[0].keys(), pair.nodes[1].keys());
+    }
+
     /// Ajouts, retraits, pertes et désordre des deux côtés, sans jamais remettre une PSK retirée.
     #[test]
     fn no_frame_is_accepted_twice_and_no_nonce_is_reused(
         steps in prop::collection::vec(step(), 0..120),
     ) {
-        let mut nodes = [Node::open(A, 1, &[0]), Node::open(B, 2, &[0])];
-        let mut highest = [0u8; 2];
-        let mut in_flight: [Vec<Vec<u8>>; 2] = Default::default();
+        let mut pair = Pair::new();
         let mut sent = BTreeSet::new();
         let mut accepted = BTreeSet::new();
-        for step in steps {
-            match step {
-                Step::Add { side, skip } => {
-                    let number = highest[side] + 1 + skip;
-                    if number <= LAST_NUMBER && nodes[side].keys().len() < 3 {
-                        highest[side] = number;
-                        nodes[side].add(number);
-                    }
-                }
-                Step::Remove { side, at } => {
-                    let keys = nodes[side].keys();
-                    if keys.len() > 1 {
-                        nodes[side].remove(keys[at % keys.len()]);
-                    }
-                }
-                Step::Send { side } => {
-                    let frame = nodes[side].send();
-                    // Époque et compteur, propres à l'émetteur : jamais repris, quelle que soit
-                    // la clé.
+        for step in &steps {
+            match pair.apply(step) {
+                // Époque et compteur, propres à l'émetteur : jamais repris, quelle que soit la
+                // clé.
+                Outcome::Emitted { side, frame } => {
                     prop_assert!(sent.insert((side, frame[1..9].to_vec())));
-                    in_flight[1 - side].push(frame);
                 }
-                Step::Deliver { side, at } => {
-                    if !in_flight[side].is_empty() {
-                        let frame = in_flight[side][at % in_flight[side].len()].clone();
-                        if nodes[side].receive(&frame) {
-                            prop_assert!(accepted.insert(frame));
-                        }
-                    }
-                }
+                Outcome::Rendered(frame) => prop_assert!(accepted.insert(frame)),
+                Outcome::Nothing => {}
             }
         }
         // Tout est rejoué : seules les trames jamais rendues peuvent encore l'être.
-        for (node, frames) in nodes.iter_mut().zip(&in_flight) {
+        for (node, frames) in pair.nodes.iter_mut().zip(&pair.in_flight) {
             for frame in frames {
                 if node.receive(frame) {
                     prop_assert!(accepted.insert(frame.clone()));

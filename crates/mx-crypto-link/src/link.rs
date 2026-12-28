@@ -80,21 +80,34 @@ pub enum OpenError {
 /// Une à trois clés actives, que [`add_key`](Self::add_key) et [`remove_key`](Self::remove_key)
 /// changent sans rouvrir le lien. Chaque trame annonce la plus récente de l'émetteur, c'est-à-dire
 /// la dernière ajoutée, quel que soit son numéro. Il émet avec la clé que le voisin a annoncée si
-/// elle est active ici, sinon avec la plus récente d'ici. L'annonce suivie est celle de la
-/// dernière trame authentifiée qui avance la position de sa clé sans retard dans la même époque ;
-/// elle peut revenir à une clé plus ancienne.
+/// elle est active ici, sinon avec la dernière sous laquelle une trame du voisin a avancé la
+/// position, si elle l'est encore, sinon avec la plus récente d'ici. L'annonce suivie est celle de
+/// la dernière trame authentifiée qui avance la position de sa clé sans retard dans la même
+/// époque ; elle peut revenir à une clé plus ancienne.
+///
+/// Après 16 trames émises sans qu'une trame du voisin soit rendue, une sur 4, à commencer par la
+/// dix-septième, part avec une autre clé active, à tour de rôle. La première trame rendue arrête
+/// ces essais. L'octet de tête annonce toujours la plus récente d'ici, et l'époque comme le
+/// compteur sont communs à toutes les clés.
 ///
 /// Limites :
-/// - **deux nœuds qui partagent une clé peuvent ne plus se lire**, quand chacun émet avec une
-///   clé que l'autre n'a pas : la clé commune n'est pas cherchée ;
-/// - sur un lien à sens unique, l'émetteur n'apprend jamais les clés du voisin ;
+/// - sur un lien à sens unique, l'émetteur n'apprend jamais les clés du voisin : avec plusieurs
+///   clés, il continue les essais, et un voisin qui n'a que la plus récente refuse une trame
+///   sur 4 ;
+/// - si chacun a une clé neuve que l'autre n'a pas, le lien peut rester sur une clé commune plus
+///   ancienne que la plus récente commune, jusqu'à la rotation suivante ;
+/// - toute clé active peut servir, et un tiers qui coupe la réception provoque des essais : seul
+///   le retrait d'une clé garantit qu'elle ne sert plus ;
 /// - une PSK retirée ne doit jamais être remise sur le lien, sous ce numéro ou un autre : sa
 ///   fenêtre anti-rejeu serait neuve et d'anciennes trames seraient acceptées une seconde fois ;
 /// - chaque clé ayant sa fenêtre, une trame jamais reçue d'une ouverture antérieure du voisin est
-///   encore acceptée sous une clé qui n'a rien reçu d'une époque plus haute ;
+///   encore acceptée, une seule fois, sous une clé qui n'a rien reçu d'une époque plus haute.
+///   Elle peut faire redescendre l'annonce jusqu'à la trame suivante du voisin. Retirer
+///   l'ancienne clé y met fin ;
 /// - si le voisin reprend, sous une autre PSK, l'époque de la dernière annonce suivie (sauvegarde
 ///   restaurée), ses annonces sont ignorées tant que son compteur est sous celui de la trame qui
-///   portait cette annonce.
+///   portait cette annonce : il peut refuser nos trames alors que nous lisons les siennes, donc
+///   sans essai. Retirer l'ancienne clé y met fin.
 ///
 /// [`Transport::send`] rend la réponse du lien interne : son `Ok` ne garantit ni le départ ni
 /// l'arrivée de la trame, ni que le voisin possède la clé utilisée. Une trame reçue et refusée est
@@ -221,8 +234,9 @@ impl<T: Transport> AeadPskLink<T> {
             return Err(TransportError::FrameTooLarge { len, max });
         }
         self.next_counter = (counter < LAST_COUNTER).then(|| counter.saturating_add(1));
-        let key = self.keys.key_to_send();
-        let octet = encode_key_octet(key.id, self.keys.latest());
+        let latest = self.keys.latest();
+        let key = self.keys.key_to_send(counter);
+        let octet = encode_key_octet(key.id, latest);
         let position = position(self.epoch, counter);
         let tag = key
             .sealing()
@@ -280,8 +294,9 @@ impl<T: Transport> AeadPskLink<T> {
             return count(&mut self.stats.unauthenticated);
         }
         if key.record(epoch, counter) {
-            self.keys.follow(latest, epoch, counter);
+            self.keys.advanced(used, latest, epoch, counter);
         }
+        self.keys.heard();
         Some(body)
     }
 }
