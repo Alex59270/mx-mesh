@@ -13,7 +13,8 @@
 #
 # Sources : docs/ARCHITECTURE.md §6 et docs/PLAN.md (convergence sous 30 % de perte) ;
 # docs/recherche/reflexion-post-t3.md §3.2 (9,6 kbit/s VHF/UHF, débit utile à 30 % de perte) ;
-# entretiens P19 (coupures radio, 2 à 10 nœuds). Choix propres à ce fichier, sans source :
+# entretiens P19, fiches hors du dépôt (coupures radio, 2 à 10 nœuds). Choix propres à ce
+# fichier, sans source :
 # durées moyennes des états du canal (6 s et 2 s), pertes 10 % et 90 % par état, latence de 50 ms,
 # file de 4 096 o, historique commun de 200 écritures, charges utiles de 16 o et 24 o, durée de 2 h,
 # graines 1 à 12.

@@ -8,8 +8,8 @@
 # Sources : docs/ARCHITECTURE.md §2 (débit de 1 kbit/s à quelques Mbit/s, trame de 200 o) ;
 # docs/recherche/reflexion-post-t3.md §3.2 (1 kbit/s : un paquet de 230 o dure 1,84 s) et §3.3
 # (coupure de 10 minutes, `obs` rafraîchies toutes les 5 s, 10 changements `state` par minute) ;
-# entretiens P19 (coupures de quelques minutes, 2 à 10 nœuds, positions à haute fréquence,
-# `Flash` pour les détections). Choix propres à ce fichier, sans source : latence de 50 ms, file
+# entretiens P19, fiches hors du dépôt (coupures de quelques minutes, 2 à 10 nœuds, positions à
+# haute fréquence, `Flash` pour les détections). Choix propres à ce fichier, sans source : latence de 50 ms, file
 # de service de 2 048 o (environ 16 s de débit), nombre d'entités et de nœuds (3, dont un relais),
 # charges utiles de 16 o (`state`) et 24 o (`obs`), durée de 1 h pour laisser le rattrapage
 # finir, graines 1 à 12.
