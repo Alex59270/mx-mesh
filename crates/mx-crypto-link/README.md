@@ -9,8 +9,9 @@ par demande. Une session de lien qu'aucune trame n'a prouvée peut être fermée
 illisible après un silence fait émettre une nouvelle demande ; la session remplacée reste lisible
 un temps borné.
 
-L'emploi du mode `noise` est dans [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) : le manquer
-peut bloquer le lien sans erreur.
+La règle d'emploi du mode `noise` est dans
+[`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) : ne pas la suivre peut bloquer le lien sans
+erreur.
 
 Sources : D-134, D-197, D-212, D-226 et D-228 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
 place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la

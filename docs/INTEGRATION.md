@@ -700,26 +700,58 @@ M-1).
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
 
-À chaque tour de boucle : lire (événements et trames, tant qu'il en vient ou que `more_to_read`
-est vrai), puis `poll`, puis `release`. **Lire avant `poll`, sauf au premier tour**, avant lequel
-rien n'est lu : sinon une preuve déjà reçue peut arriver après l'abandon de la session qu'elle
-prouvait. `Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+À chaque tour de boucle :
+
+1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;
+   s'arrêter plus tôt quand rien ne vient et que `more_to_read` est faux ;
+2. puis `poll`, `release` et le tour du moteur, **même si `more_to_read` reste vrai** : la lecture
+   reprend au tour suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
+
+`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
 
 ```rust
-while let Some(event) = link.poll_event() {
-    let output = match event {
-        LinkEvent::Opened(_) => engine.handle(Event::LinkUp { link: LINK, now })?,
-        LinkEvent::Replaced { .. } => {
-            engine.handle(Event::LinkDown { link: LINK })?;
-            engine.handle(Event::LinkUp { link: LINK, now })?
-        }
-        LinkEvent::Closed(_) => engine.handle(Event::LinkDown { link: LINK })?,
-        _ => continue,
-    };
-    // Exécuter `output.actions`, puis lire les trames avec `poll_recv`.
+fn relay(event: LinkEvent) {
+    match event {
+        LinkEvent::Opened(_) => { /* LinkUp */ }
+        LinkEvent::Replaced { .. } => { /* LinkDown, puis LinkUp */ }
+        LinkEvent::Closed(_) => { /* LinkDown */ }
+        _ => {}
+    }
 }
+
+for _ in 0..READS_PER_TURN {
+    while let Some(event) = link.poll_event() {
+        relay(event);
+    }
+    if let Some((peer, frame)) = link.poll_recv() {
+        // FrameReceived
+    } else if let Some(event) = link.poll_event() {
+        relay(event);
+    } else if !link.more_to_read() {
+        break;
+    }
+}
+while let Some(event) = link.poll_event() {
+    relay(event);
+}
+link.poll(now)?;
+// Tick du moteur, puis les octets de `link.release(now)` en LinkReady.
 ```
 
+- **Choix de N** : quelques dizaines, 32 dans les essais du dépôt. Un appel rend au plus une trame
+  `mx` et traite au plus un message de poignée de main : N doit dépasser ce que le lien apporte en
+  un tour. Un appel fait au plus 64 ouvertures, donc un tour au plus 64 × N (2 048 pour 32) et N
+  messages de poignée de main. Leur coût sur la cible n'est pas mesuré.
+- **Lire avant `poll`, sauf au premier tour**, avant lequel rien n'est lu : sinon une preuve déjà
+  reçue peut arriver après l'abandon de la session qu'elle prouvait. La borne laisse ce cas
+  possible sous un afflux : une preuve encore dans la file arrive après l'abandon, et la session se
+  ferme.
+- **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
+  lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
+  garder de la marge (`docs/LIMITES.md` L-36).
+- **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 286 s et maximum 510 s
+  (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
 - **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
   `NoiseLink::budget` le déduit.
 - **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
