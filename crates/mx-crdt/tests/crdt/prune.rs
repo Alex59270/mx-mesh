@@ -1,37 +1,8 @@
-use std::cell::Cell;
-use std::convert::Infallible;
 
 use mx_core::OpId;
 use mx_crdt::{Causality, EntityState, Entry, Mutation, StateError};
 
-use crate::support::{author, entry, id, name, MemDag, MAP, MAPSET, SET, STATE};
-
-struct CountingDag {
-    inner: MemDag,
-    calls: Cell<usize>,
-}
-
-impl CountingDag {
-    fn new(inner: MemDag) -> Self {
-        Self {
-            inner,
-            calls: Cell::new(0),
-        }
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.get()
-    }
-}
-
-impl Causality for CountingDag {
-    type Error = Infallible;
-
-    fn parents(&self, id: &OpId) -> Result<Option<Vec<OpId>>, Infallible> {
-        self.calls.set(self.calls.get() + 1);
-        self.inner.parents(id)
-    }
-}
+use crate::support::{author, entry, id, name, CountingDag, MemDag, MAP, MAPSET, SET, STATE};
 
 struct FailingDag;
 
