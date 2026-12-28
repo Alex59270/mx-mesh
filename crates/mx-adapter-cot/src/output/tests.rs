@@ -9,7 +9,9 @@ use mx_ports::{Adapter, EntityUpdate, Store};
 use mx_store_mem::MemStore;
 
 use super::*;
-use crate::{ConnectionId, CotAdapter, CotLimits, CotStream, CotType, Latitude, Longitude, Uid};
+use crate::{
+    ConnectionId, CotAdapter, CotLimits, CotStream, CotType, EntityArea, Latitude, Longitude, Uid,
+};
 
 const NOW: u64 = 1_700_000_000_000;
 const MINUTES_10: u64 = 600_000;
@@ -248,19 +250,28 @@ fn what_is_not_a_cot_object_of_the_area_under_its_name_is_not_sent() {
 
 #[test]
 fn a_content_that_is_no_longer_cot_withdraws_the_object() {
-    for later in [
-        b"pas du CoT".to_vec(),
-        object("autre", NOW).encode().expect("contenu"),
-    ] {
-        let mut host = host();
-        let early = client(&host, "tak-b");
-        publish(&mut host, &object("u", NOW));
-        publish_at(&mut host, name("u"), later);
-        assert_eq!(drain(&early, NOW), []);
-        // Ni à la connexion suivante.
-        early.connected(UnixMillis(NOW));
-        assert_eq!(drain(&early, NOW), []);
-    }
+    let mut host = host();
+    let early = client(&host, "tak-b");
+    publish(&mut host, &object("u", NOW));
+    publish_at(&mut host, name("u"), b"pas du CoT".to_vec());
+    assert_eq!(drain(&early, NOW), []);
+    // Ni à la connexion suivante.
+    early.connected(UnixMillis(NOW));
+    assert_eq!(drain(&early, NOW), []);
+}
+
+#[test]
+fn an_ignored_content_leaves_the_last_valid_value_to_send() {
+    let mut host = host();
+    let early = client(&host, "tak-b");
+    publish(&mut host, &object("u", NOW));
+    let intruder = object("autre", NOW + 1).encode().expect("contenu");
+    publish_at(&mut host, name("u"), intruder);
+    assert_eq!(drain(&early, NOW), [sent("u", NOW)]);
+    // À la connexion suivante aussi.
+    early.connected(UnixMillis(NOW));
+    assert_eq!(drain(&early, NOW), [sent("u", NOW)]);
+    assert_eq!(early.counts(), counts(|c| c.other_uid = 1));
 }
 
 #[test]
