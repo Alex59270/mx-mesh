@@ -210,7 +210,7 @@ fn key(seed: [u8; 32]) -> PublicKey {
     Ed25519Signer::from_seed(seed).public_key()
 }
 
-fn node_id(seed: [u8; 32]) -> NodeId {
+fn node_of(seed: [u8; 32]) -> NodeId {
     NodeId(key(seed).0)
 }
 
@@ -324,7 +324,7 @@ impl World {
             return;
         }
         let buffers = Rc::new(RefCell::new(Buffers::default()));
-        let (seed, neighbor) = (SEEDS[side], node_id(SEEDS[peer]));
+        let (seed, neighbor) = (SEEDS[side], node_of(SEEDS[peer]));
         let port = Port {
             buffers: Rc::clone(&buffers),
             neighbor,
@@ -351,7 +351,7 @@ impl World {
                 let link = AeadPskLink::open(
                     port,
                     LinkPeers {
-                        local: node_id(seed),
+                        local: node_of(seed),
                         neighbor,
                     },
                     KeyId::try_from(1).expect("numéro de clé"),
@@ -423,7 +423,7 @@ impl World {
                     let Some(channel) = host.channels.get_mut(&peer) else {
                         continue;
                     };
-                    let to = Destination::Peer(node_id(SEEDS[peer]));
+                    let to = Destination::Peer(node_of(SEEDS[peer]));
                     // Sans session de lien, l'envoi est refusé : le moteur le rattrape.
                     let _ = match &mut channel.link {
                         Sealed::Noise(link) => link.send(&to, frame),
