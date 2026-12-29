@@ -1,5 +1,5 @@
 //! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
-//! configuration, reprend une époque perdue, lance un nœud.
+//! configuration, reprend une époque perdue, remet à zéro un journal abîmé, lance un nœud.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use mx_node::{create, system_entropy, Config, Rights};
+use mx_node::{create, system_entropy, Config, Rights, RESET_LOSSES};
 #[cfg(target_os = "linux")]
 use mx_node::{start, Report, SystemHost};
 
@@ -17,6 +17,7 @@ const USAGE: &str = "usage :
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+  mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
   mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
@@ -80,6 +81,21 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         {
             Config::from_file(file)?.reset_epoch()?;
             Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
+        }
+        [command, file] if command == "reset-journal" => {
+            return Err(format!(
+                "rien n'est fait sans `--accept-loss`. {RESET_LOSSES} L'ancien journal est gardé \
+                 à côté, rien n'est effacé. Arrêter le nœud, puis relancer `mx-node \
+                 reset-journal {} --accept-loss`.",
+                Path::new(file).display()
+            )
+            .into());
+        }
+        [command, file, confirmation]
+            if command == "reset-journal" && confirmation == "--accept-loss" =>
+        {
+            let report = Config::from_file(file)?.reset_journal()?;
+            Some(format!("{report}\n{RESET_LOSSES}"))
         }
         _ => None,
     })

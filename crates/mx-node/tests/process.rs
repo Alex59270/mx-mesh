@@ -17,15 +17,20 @@ use std::io::{self, Read, Write};
 use std::net::UdpSocket;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use common::{hex, key, pem, trial, write, NODE_A, NODE_B};
+use common::{hex, key, pem, signer, trial, write, ADMIN, NODE_A, NODE_B};
+use matrix::mx_core::{Hlc, Operation, Priority, VerifiedOp};
+use matrix::mx_crypto::{open, seal};
+use matrix::ports::Store;
+use mx_node::RESET_LOSSES;
 use mx_store_redb::RedbStore;
 use pki::Authority;
 use program::Program;
-use rustix::process::Signal;
+use rustix::process::{kill_process, Pid, Signal};
 use server::{Server, Session};
 
 /// Deux ports UDP libres, relâchés avant que le programme les prenne. Ils sont pris sous la plage
@@ -412,8 +417,8 @@ fn each_start_refusal_names_the_file_and_the_gesture() {
         &file,
         &format!(
             "journal {journal:?} abîmé (le fichier n'est pas un fichier redb) : mx-node ne \
-             démarre pas et n'y a pas touché. Le copier à l'abri et ne pas créer de fichier vide \
-             à sa place ; voir « journal abîmé » au mode d'emploi"
+             démarre pas et n'y a pas touché. Le copier à l'abri, ne pas créer de fichier vide à \
+             sa place, puis `mx-node reset-journal <configuration>`. {RESET_LOSSES}"
         ),
     );
     assert_eq!(std::fs::read(&journal).expect("journal"), b"abime");
@@ -432,4 +437,159 @@ fn each_start_refusal_names_the_file_and_the_gesture() {
         ),
     );
     assert_eq!(std::fs::read(&journal).expect("journal"), before);
+}
+
+/// Le programme `mx-node reset-journal`, lancé sur `file`.
+fn reset_journal(file: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mx-node"));
+    command
+        .arg("reset-journal")
+        .arg(file)
+        .arg("--accept-loss")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+/// Lance la remise à zéro et la gèle pendant qu'elle écrit le journal neuf, avant de le mettre
+/// en place.
+fn frozen_reset(file: &Path) -> Child {
+    let new = file.with_file_name("journal.redb.new");
+    let journal = file.with_file_name("journal.redb");
+    // Une remise à zéro finie avant d'être gelée se refait sur un journal abîmé de nouveau.
+    for _ in 0..50 {
+        std::fs::write(&journal, b"abime").expect("écriture");
+        let mut child = reset_journal(file).spawn().expect("lancement");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut ended = false;
+        while !new.exists() && !ended {
+            assert!(Instant::now() < deadline, "ni journal neuf ni fin");
+            ended = child.try_wait().expect("état").is_some();
+        }
+        if ended {
+            continue;
+        }
+        kill_process(Pid::from_child(&child), Signal::STOP).expect("gel");
+        thread::sleep(Duration::from_millis(20));
+        if new.exists() && std::fs::read(&journal).expect("journal") == b"abime" {
+            return child;
+        }
+        kill_process(Pid::from_child(&child), Signal::CONT).expect("dégel");
+        child.wait().expect("fin");
+    }
+    panic!("jamais gelée avant la mise en place");
+}
+
+/// Gelée au milieu, la remise à zéro tient le verrou : un nœud ne démarre pas. Tuée là, elle
+/// laisse le journal à sa place et l'époque intacte, et se refait.
+#[test]
+fn a_node_cannot_start_during_a_reset_and_a_cut_reset_loses_nothing() {
+    for cut in [false, true] {
+        let (_, [file, _]) = essai();
+        stopped(launched(&file));
+        let journal = file.with_file_name("journal.redb");
+        let mut reset = frozen_reset(&file);
+
+        refused(
+            &file,
+            &format!(
+                "journal {journal:?} déjà ouvert : arrêter l'autre mx-node qui emploie ce dossier"
+            ),
+        );
+        let before = epoch(&file);
+        if cut {
+            reset.kill().expect("coupure");
+            reset.wait().expect("fin");
+            assert_eq!(std::fs::read(&journal).expect("journal"), b"abime");
+            assert!(reset_journal(&file).status().expect("reprise").success());
+        } else {
+            kill_process(Pid::from_child(&reset), Signal::CONT).expect("dégel");
+            assert!(reset.wait().expect("fin").success());
+        }
+        assert_eq!(epoch(&file), before, "coupé {cut}");
+        let said = stopped(launched(&file));
+        assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
+        assert!(epoch(&file) > before);
+    }
+}
+
+/// La révocation d'une troisième clé, signée par l'administrateur.
+fn revocation() -> VerifiedOp {
+    let horizon = Hlc::from_raw(1_000 << 16);
+    let (entity, payload) =
+        matrix::mx_registry::revocation("t1", &key(0x10), horizon).expect("révocation");
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(2_000 << 16),
+        key(ADMIN),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération");
+    open(seal(&op, &signer(ADMIN)).expect("scellement")).expect("ouverture")
+}
+
+/// Le journal arrêté de `file` porte-t-il `op` ?
+fn holds(file: &Path, node: u8, op: &VerifiedOp) -> bool {
+    let journal = file.with_file_name("journal.redb");
+    let store = RedbStore::open(journal, "t1", key(node)).expect("journal");
+    store.get(&op.id()).expect("lecture").is_some()
+}
+
+#[test]
+fn after_a_reset_a_node_takes_back_from_its_neighbor_revocation_included() {
+    let (_, files) = essai();
+    let taks = [tak(&files[0], "tak-a"), tak(&files[1], "tak-b")];
+    exchange(&files, &taks);
+    let revoked = revocation();
+    let journal_b = files[1].with_file_name("journal.redb");
+    let mut at_b = RedbStore::open(journal_b, "t1", key(NODE_B)).expect("journal");
+    at_b.insert(revoked.clone()).expect("insertion");
+    drop(at_b);
+    // `a` la reçoit de `b` : ainsi elle est dans son journal avant le dégât.
+    let received = (0..5).any(|turn| {
+        let programs = files.each_ref().map(|file| launched(file));
+        let [mut a, mut b] = taks
+            .each_ref()
+            .map(|tak| tak.server.accept().expect("client"));
+        send(&mut b, &format!("tour-{turn}"));
+        receive(&mut a, &format!("tour-{turn}"));
+        for program in programs {
+            stopped(program);
+        }
+        holds(&files[0], NODE_A, &revoked)
+    });
+    assert!(received, "révocation jamais reçue");
+    let journal = files[0].with_file_name("journal.redb");
+    std::fs::write(&journal, b"abime").expect("écriture");
+
+    let ended = Program::run(&files[0]).end();
+    assert_eq!(ended.code, Some(1), "{}", ended.said);
+    assert!(
+        ended.said.contains("mx-node reset-journal"),
+        "{}",
+        ended.said
+    );
+    let before = epoch(&files[0]);
+    assert!(reset_journal(&files[0])
+        .status()
+        .expect("remise à zéro")
+        .success());
+    assert_eq!(epoch(&files[0]), before);
+
+    let b = launched(&files[1]);
+    let a = launched(&files[0]);
+    let mut at_a = taks[0].server.accept().expect("client");
+    receive(&mut at_a, "de-b");
+    let mut at_b = taks[1].server.accept().expect("client");
+    send(&mut at_b, "apres");
+    receive(&mut at_a, "apres");
+    let said = stopped(a);
+    stopped(b);
+    assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
+    assert!(said.contains("journal remis à zéro"), "{said}");
+    assert!(epoch(&files[0]) > before);
+    assert!(holds(&files[0], NODE_A, &revoked));
+    assert!(!stopped(launched(&files[0])).contains("ATTENTION"));
 }

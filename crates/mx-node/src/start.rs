@@ -41,8 +41,9 @@ pub enum StartError {
     JournalHeld { journal: PathBuf },
     #[error(
         "journal {journal:?} abîmé ({error}) : mx-node ne démarre pas et n'y a pas touché. Le \
-         copier à l'abri et ne pas créer de fichier vide à sa place ; voir « journal abîmé » au \
-         mode d'emploi"
+         copier à l'abri, ne pas créer de fichier vide à sa place, puis `mx-node reset-journal \
+         <configuration>`. {losses}",
+        losses = crate::RESET_LOSSES
     )]
     JournalDamaged {
         journal: PathBuf,

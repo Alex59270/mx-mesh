@@ -59,9 +59,9 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 **Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
 cours de route (le nœud s'arrête et dit quoi faire).
 
-**Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
-une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle est tenue pour lue dès
-qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
+**Au redémarrage**, le nœud retrouve son journal. Après une remise à zéro (`reset-journal`, ou un
+autre programme), une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle
+est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
@@ -71,7 +71,7 @@ invisible (#607).
 est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
 
 **Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
-`docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
+« Remettre à zéro un journal abîmé ».
 
 **Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
 fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
@@ -82,6 +82,37 @@ s'il est plus ouvert, faire `chmod 600` sur lui et sur les `journal.redb.damaged
 là est ramené à 0600, sauf si c'est un lien, s'il a un autre nom ou si le système le refuse ; s'il
 n'est pas un fichier ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en
 mode 0700.
+
+## Remettre à zéro un journal abîmé
+
+Jamais automatique. Nœud arrêté :
+
+```sh
+mx-node reset-journal a/node.toml                # dit ce qui sera perdu, ne touche à rien, code 1
+mx-node reset-journal a/node.toml --accept-loss  # remet à zéro
+```
+
+`--accept-loss` confirme que la perte est acceptée :
+
+- le nœud perd les données que ses voisins n'ont pas ;
+- **des révocations peuvent manquer**, voire toutes : seules les opérations `_mx` du théâtre,
+  lisibles et à la signature valide, sont reprises ;
+- **joindre un voisin avant d'écrire**.
+
+L'ancien journal est gardé entier à côté, sous `<journal>.damaged-N`, et la commande affiche son
+nom ; elle n'efface rien. Elle ne lit ni n'écrit le fichier d'époque : la clé partagée reste la
+même. Si le fichier d'époque est lui aussi perdu ou abîmé, le démarrage le refuse encore : changer
+de clé partagée puis `reset-epoch` (« Reprise »). En `external`, il n'y a pas d'époque et la
+commande est la même.
+
+Au démarrage suivant, une ligne `ATTENTION` redit l'avertissement, une fois.
+
+Refus, code 1, sans toucher au journal : journal sain, d'un autre théâtre ou d'un autre nœud, base
+qui n'est pas un journal mx ; journal absent (rien n'est créé) ; nœud en marche (« déjà ouvert »).
+Un disque qui refuse laisse à la place du journal l'ancien ou le neuf, complet : relancer la
+commande. Un support sans liens physiques (FAT, exFAT) ne convient pas. Sur une erreur de lecture
+du support, voir `docs/INTEGRATION.md` §10. Si la sortie standard est fermée, la commande rend le
+code 1 alors que la remise à zéro a pu être faite.
 
 ## Lire l'état
 
@@ -156,6 +187,7 @@ mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
 mx-node run <configuration>                    lance le nœud (Linux seulement)
 ```
 
@@ -335,7 +367,7 @@ confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
-`check` et `reset-epoch` refusent qu'un de ces fichiers :
+`check`, `reset-epoch` et `reset-journal` refusent qu'un de ces fichiers :
 
 - soit un autre d'entre eux, ou un autre fichier désigné par la configuration (identité, clé
   partagée, droits, fichiers TAK, ou la configuration elle-même) ;
