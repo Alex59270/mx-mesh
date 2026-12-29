@@ -16,7 +16,9 @@ mod harness;
 
 use harness::{Crossing, Mode, Target, World, A, B, C, STEP};
 
-const SEEDS: [u64; 3] = [1, 2, 3];
+const SEED_1: u64 = 1;
+const SEED_2: u64 = 2;
+const SEED_3: u64 = 3;
 /// Pas au plus pour une convergence, ou pour que la révocation arrive.
 const STEPS: u64 = 3_000;
 /// Temps laissé à C sur la session de lien qu'il croit ouverte.
@@ -217,39 +219,71 @@ fn witness(mode: Mode, seed: u64) {
 }
 
 #[test]
-fn in_noise_the_relay_closes_its_link_to_the_revoked_node() {
-    for seed in SEEDS {
-        closure(Mode::Noise, seed);
-    }
+fn in_noise_at_seed_1_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Noise, SEED_1);
 }
 
 #[test]
-fn with_a_shared_key_the_relay_closes_its_link_to_the_revoked_node() {
-    for seed in SEEDS {
-        closure(Mode::Psk, seed);
-    }
+fn in_noise_at_seed_2_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Noise, SEED_2);
 }
 
 #[test]
-fn in_noise_revoking_an_absent_node_leaves_the_link_open() {
-    for seed in SEEDS {
-        witness(Mode::Noise, seed);
-    }
+fn in_noise_at_seed_3_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Noise, SEED_3);
 }
 
 #[test]
-fn with_a_shared_key_revoking_an_absent_node_leaves_the_link_open() {
-    for seed in SEEDS {
-        witness(Mode::Psk, seed);
-    }
+fn with_a_shared_key_at_seed_1_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Psk, SEED_1);
+}
+
+#[test]
+fn with_a_shared_key_at_seed_2_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Psk, SEED_2);
+}
+
+#[test]
+fn with_a_shared_key_at_seed_3_the_relay_closes_its_link_to_the_revoked_node() {
+    closure(Mode::Psk, SEED_3);
+}
+
+#[test]
+fn in_noise_at_seed_1_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Noise, SEED_1);
+}
+
+#[test]
+fn in_noise_at_seed_2_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Noise, SEED_2);
+}
+
+#[test]
+fn in_noise_at_seed_3_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Noise, SEED_3);
+}
+
+#[test]
+fn with_a_shared_key_at_seed_1_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Psk, SEED_1);
+}
+
+#[test]
+fn with_a_shared_key_at_seed_2_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Psk, SEED_2);
+}
+
+#[test]
+fn with_a_shared_key_at_seed_3_revoking_an_absent_node_leaves_the_link_open() {
+    witness(Mode::Psk, SEED_3);
 }
 
 #[test]
 fn in_noise_the_same_seed_gives_the_same_run() {
-    assert_eq!(closure(Mode::Noise, 1), closure(Mode::Noise, 1));
+    assert_eq!(closure(Mode::Noise, SEED_1), closure(Mode::Noise, SEED_1));
 }
 
 #[test]
 fn with_a_shared_key_the_same_seed_gives_the_same_run() {
-    assert_eq!(closure(Mode::Psk, 1), closure(Mode::Psk, 1));
+    assert_eq!(closure(Mode::Psk, SEED_1), closure(Mode::Psk, SEED_1));
 }
