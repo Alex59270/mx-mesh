@@ -734,3 +734,39 @@ fn an_unknown_key_in_a_single_table_has_no_rank() {
     assert!(shown.contains("surplus"), "{shown}");
     assert!(!shown.contains("lien "), "{shown}");
 }
+
+/// Une faute hors de la liste, avant elle ou après elle, n'est attribuée à aucun lien.
+fn refused_without_rank(text: &str, unknown: &str) {
+    let (dir, _) = node_a();
+    let shown = refusal(&dir, text).to_string();
+    let fault = format!("unknown field `{unknown}`");
+    assert!(shown.contains(&fault), "{shown}");
+    assert!(!shown.contains("lien "), "{shown}");
+}
+
+/// La configuration de `a`, à deux liens écrits en liste.
+fn two_listed() -> String {
+    let (_, text) = node_a();
+    listed(
+        &text,
+        &[FIRST, (NODE_C, "127.0.0.1:7401", "127.0.0.1:7502")],
+    )
+}
+
+#[test]
+fn an_unknown_key_written_before_the_list_has_no_rank() {
+    refused_without_rank(&format!("surplus = 1\n{}", two_listed()), "surplus");
+}
+
+#[test]
+fn an_unknown_key_of_a_table_written_after_the_list_has_no_rank() {
+    refused_without_rank(&format!("{}[cot2]\nsurplus = 1\n", two_listed()), "cot2");
+}
+
+#[test]
+fn an_unknown_key_of_a_known_table_after_the_list_has_no_rank() {
+    let text = two_listed();
+    let cell = "[cot]\ncell = \"c1\"\n";
+    let moved = changed(&text, cell, "");
+    refused_without_rank(&format!("{moved}{cell}surplus = 1\n"), "surplus");
+}

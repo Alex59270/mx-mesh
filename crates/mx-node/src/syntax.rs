@@ -60,14 +60,20 @@ impl core::fmt::Display for TomlFault {
     }
 }
 
-/// Le rang du dernier lien de la liste `link` commencé avant l'octet `at`.
+/// Le rang du lien de la liste `link` dont l'en-tête, une clé ou une valeur porte l'octet `at`.
 fn link_at(text: &str, at: usize) -> Option<LinkRank> {
     let document = DeTable::parse(text).ok()?;
     let DeValue::Array(links) = document.get_ref().get("link")?.get_ref() else {
         return None;
     };
-    let started = links.iter().filter(|link| link.span().start <= at).count();
-    (started > 0).then_some(LinkRank(started))
+    let index = links.iter().position(|link| {
+        let written = link.get_ref().as_table().is_some_and(|table| {
+            let mut entries = table.iter();
+            entries.any(|(key, value)| key.span().contains(&at) || value.span().contains(&at))
+        });
+        written || link.span().contains(&at)
+    })?;
+    Some(LinkRank(index.saturating_add(1)))
 }
 
 /// `serde` cite la valeur d'un type ou d'un domaine faux : seul ce qui était attendu est gardé.

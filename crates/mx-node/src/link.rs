@@ -279,10 +279,9 @@ impl Config {
     }
 
     /// Ouvre le lien d'un nœud à un voisin sur `socket`, déjà liée ; `link.listen` est alors sans
-    /// effet. En
-    /// `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le fichier
-    /// d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec la
-    /// raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
+    /// effet. En `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le
+    /// fichier d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec
+    /// la raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
     /// ignoré. Hors d'Unix, la durabilité du renommage de l'époque n'est pas assurée.
     ///
     /// À appeler avant [`Config::open_journal`] : un journal sans fichier d'époque fait refuser
@@ -370,9 +369,9 @@ impl Config {
     /// aux limites dites par [`Config::from_toml`]. En particulier, `from_toml` ne connaît pas son
     /// fichier : un fichier d'époque qui le désigne est écrasé ici.
     ///
-    /// **La clé partagée doit être neuve**, sur tous les nœuds qui la partagent : recréer l'époque sous une clé
-    /// déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne peut le vérifier :
-    /// l'hôte ne l'appelle que sur une confirmation de l'opérateur.
+    /// **La clé partagée doit être neuve**, sur tous les nœuds qui la partagent : recréer
+    /// l'époque sous une clé déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne
+    /// peut le vérifier : l'hôte ne l'appelle que sur une confirmation de l'opérateur.
     ///
     /// # Errors
     ///
