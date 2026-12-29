@@ -302,6 +302,7 @@ pub trait Store {
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError>;
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError>;
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError>;
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError>; // révocation (D-235)
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize)
         -> Result<Vec<SyncKey>, StoreError>; // parcours ordonné pour la réconciliation
     // méthodes indexées, balayage du journal par défaut ; un adaptateur indexé les surcharge :
