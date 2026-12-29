@@ -228,6 +228,7 @@ fn in_noise_at_seed_2_the_relay_closes_its_link_to_the_revoked_node() {
     closure(Mode::Noise, SEED_2);
 }
 
+// Lien gardé, l'écriture de C n'atteint pas B : sa non-publication ne prouve rien, `given` si.
 #[test]
 fn in_noise_at_seed_3_the_relay_closes_its_link_to_the_revoked_node() {
     closure(Mode::Noise, SEED_3);
