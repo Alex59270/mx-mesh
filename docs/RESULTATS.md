@@ -5535,11 +5535,13 @@ MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mc
 publications par seconde : les alertes reçues attendent des secondes et certaines se perdent. Avec
 les écritures groupées, le trafic offert est tenu, aucune alerte n'est perdue, et le retard médian
 va de 1 à 14 ms. Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1 000 `obs` par seconde.
+Dans les quatre cas à 10 voisins sans coupure, le p99, sur 300 alertes de chaque sorte, est d'au
+plus 21,5 ms.
 
 ### Conditions
 
 - Tête mesurée : `dcb72661` ; base : `023b75d3`. Même banc (`tools/mesure-alloc`, façade publique).
-  La mémoire d'un pas et la passe courte, plus bas, sont sur `10d6f77`.
+  Le p99, la passe courte et la mémoire d'un pas, plus bas, sont sur `10d6f77`.
 - PC (Xeon E3-1505M v6), Linux 7.0, journal `redb` sur SSD SATA, `ext4`, profil `release`, priorité
   basse (`nice 19`). **Machine partagée** : charge à une minute de 1,0 à 13,3 au départ des essais.
   **Carte SD et Raspberry Pi non mesurés.**
@@ -5553,8 +5555,8 @@ va de 1 à 14 ms. Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1
 - L'hôte appelle `step` à chaque arrivée, et au moins toutes les 10 ms.
 - 35 s par essai, les 2 premières exclues ; 3 passes, base et tête alternées (trafic identique d'une
   passe à l'autre, pas de graine). 33 alertes de chaque sorte par essai : le p99 d'un essai serait
-  son maximum, donc **le p99 n'est pas estimable ici**. Ci-dessous : médiane des p50, médiane des
-  maximums, plus grand maximum.
+  son maximum. Cette série donne donc la médiane des p50, la médiane des maximums et le plus grand
+  maximum ; le p99 est mesuré à part, sur des essais de 302 s.
 
 ### Retard des alertes (ms : p50 / maximum médian / plus grand maximum ; 33 alertes par essai)
 
@@ -5581,6 +5583,21 @@ va de 1 à 14 ms. Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1
 et 100 `state` par seconde d'un seul voisin, la base a, dans une passe au moins, perdu toutes les
 alertes `obs` reçues. La coupure livre d'un coup les trames de 10 s, sans le rythme de la
 réconciliation.
+
+### p99 des alertes (méthode ; ms : p50 / p99 / maximum ; 300 alertes de chaque sorte)
+
+Tête mesurée : `10d6f77`. 302 s par essai, les 2 premières exclues, 10 voisins, sans coupure, **un
+passage** par cas. Charge : à une minute, au départ.
+
+| `obs`/s, `state`/s | charge | `obs` reçue | `state` reçue | `obs` écrite ici | perdues | validation |
+|---|---:|---:|---:|---:|---:|---:|
+| 300, 1 | 0,48 | 1,5 / 5,2 / 14,2 | 13,0 / 18,7 / 41,6 | 1,6 / 6,3 / 14,3 | 0 | 11,3 / 19,3 / 49,5 |
+| 300, 10 | 0,36 | 1,6 / 8,9 / 10,7 | 7,6 / 16,0 / 33,6 | 1,6 / 10,3 / 73,0 | 0 | 5,6 / 11,6 / 75,5 |
+| 1 000, 1 | 0,67 | 1,4 / 12,0 / 19,4 | 14,0 / 21,5 / 33,1 | 1,5 / 12,7 / 35,7 | 0 | 11,9 / 21,7 / 80,2 |
+| 1 000, 10 | 1,73 | 1,6 / 13,4 / 27,9 | 7,9 / 21,5 / 58,3 | 1,5 / 11,9 / 23,5 | 0 | 6,0 / 13,0 / 69,6 |
+
+« validation » : durée d'une validation, mêmes trois valeurs. Sur 300 valeurs, le p99 est la 4e plus
+grande : c'est une estimation. La base n'est pas refaite ici : elle ne tient pas ce trafic.
 
 ### Lots et octets (méthode ; base : une ligne et 40 Ko par validation)
 
@@ -5621,7 +5638,9 @@ Les 5,5 s de la section « Retrait de l'`obs` révoquée » précèdent les écr
 `matrix` a changé depuis la série (écritures jetées nommées à l'hôte, fusionné en `401e581`). Un cas
 est refait : 1 000 `obs` et 10 `state` par seconde, 10 voisins, sans coupure, binaire de `10d6f77`
 (même code livré que `401e581`) et binaire gardé de `dcb72661`, alternés. p50 / maximum
-(33 alertes), en ms.
+(33 alertes), en ms. Le cas est passé deux fois : sous charge, puis rejoué au calme.
+
+Sous charge (`10d6f77` contre `dcb72661`) :
 
 | binaire, passage | charge au départ | `obs` reçue | `state` reçue | `obs` écrite ici | pire validation | pas le plus long |
 |---|---:|---:|---:|---:|---:|---:|
@@ -5630,20 +5649,38 @@ est refait : 1 000 `obs` et 10 `state` par seconde, 10 voisins, sans coupure, bi
 | `10d6f77`, 2 | 4,0 | 1,4 / 77 | 7,3 / 101 | 1,2 / 19 | 93 | 94 |
 | `dcb72661`, 2 | 8,2 | 1,3 / 396 | 7,7 / 515 | 1,2 / 30 | 336 | 350 |
 
-Aucune alerte perdue, 421 à 425 validations et 27,6 à 27,8 Mo écrits. Dans la série, ce cas donnait
-des p50 de 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 et des maximums de 6 à 8 / 7,5 à 68 / 4,6 à 63. Les
-maximums montent pour **les deux binaires ensemble** (les quatre passages sur les alertes reçues, un
-passage de chaque sur l'alerte écrite ici) : ce n'est pas la fusion. La machine partagée est la
-cause probable, non prouvée. À passage égal, les p50 des deux binaires diffèrent d'au plus 0,8 ms,
-sous le plus grand écart entre deux passages d'un même binaire (0,9 ms). La série n'est pas
-refaite.
+Aucune alerte perdue, 421 à 425 validations et 27,6 à 27,8 Mo écrits.
+
+Au calme (mêmes binaires, `10d6f77` contre `dcb72661`) :
+
+| binaire, passage | charge au départ | `obs` reçue | `state` reçue | `obs` écrite ici | pire validation | pas le plus long |
+|---|---:|---:|---:|---:|---:|---:|
+| `10d6f77`, 1 | 0,37 | 1,3 / 10,6 | 7,7 / 13,2 | 1,5 / 11,3 | 70 | 71 |
+| `dcb72661`, 1 | 0,32 | 1,4 / 7,8 | 7,9 / 17,0 | 1,5 / 11,0 | 15 | 16 |
+| `10d6f77`, 2 | 0,65 | 1,6 / 8,0 | 7,5 / 19,2 | 2,1 / 9,2 | 49 | 50 |
+| `dcb72661`, 2 | 0,75 | 1,4 / 8,3 | 8,7 / 16,6 | 1,6 / 9,8 | 61 | 62 |
+
+Aucune alerte perdue, 427 à 428 validations et 27,8 à 27,9 Mo écrits.
+
+Dans la série, ce cas donnait des p50 de 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 et des maximums de
+6 à 8 / 7,5 à 68 / 4,6 à 63. Sous charge, les maximums montent pour **les deux binaires ensemble**
+(les quatre passages sur les alertes reçues, un passage de chaque sur l'alerte écrite ici), jusqu'à
+396 ms (`obs` reçue) et 515 ms (`state` reçu). Au calme, le plus grand maximum est de 19,2 ms. La
+charge de la machine est la cause très probable, non prouvée ; ce n'est pas la fusion.
+
+Sous charge, à passage égal, les p50 des deux binaires diffèrent d'au plus 0,8 ms, sous le plus
+grand écart entre deux passages d'un même binaire (0,9 ms). Au calme, un écart le dépasse : `state`
+reçu, second passage, 7,5 ms pour `10d6f77` contre 8,7 ms pour `dcb72661` (1,2 ms, contre 0,8 ms au
+plus entre deux passages d'un même binaire), en faveur de `10d6f77`. Au calme, les p50 des
+deux binaires sont en haut de la plage de la série ou un peu au-dessus. La série n'est pas refaite.
 
 ### Mémoire d'un pas
 
 Pic du tas pendant un `step` de la façade, au-dessus de l'état d'avant : sur l'hôte, `MemStore`,
-10 voisins, **un passage**, base `023b75d3` puis tête `10d6f77`, en octets. « calme » : 10 `obs`
+10 voisins, **deux passages**, base `023b75d3` puis tête `10d6f77`, en octets. « calme » : 10 `obs`
 reçues et 2 écrites ; « plein » : 256 reçues en file (un pas en traite 128) et 64 à écrire.
 « + state » : un `state` écrit en premier, qui retient aussi les publications et les écritures.
+Le tableau donne le premier passage ; au second, chaque valeur en diffère de moins de 0,3 %.
 
 | cas | Routine | Flash | Routine + state | Flash + state |
 |---|---:|---:|---:|---:|
@@ -5652,13 +5689,16 @@ reçues et 2 écrites ; « plein » : 256 reçues en file (un pas en traite 128)
 | plein, 1 000 o | 987 993 -> 1 420 991 | 447 548 -> 2 686 399 | 981 169 -> 1 545 361 | 453 841 -> 2 867 201 |
 
 Le pic compte aussi ce que `MemStore` garde, des deux côtés. Le plus grand passe de 988 Ko (base,
-`Routine`) à 2,87 Mo ; dans son propre cas, de 454 Ko à 2,87 Mo. L'arrêt (`shutdown`) n'a pas de
+`Routine`) à 2,87 Mo ; dans son propre cas (plein, 1 000 o, `Flash` + `state`), de 453 à 454 Ko
+selon le passage à 2,87 Mo. L'arrêt (`shutdown`) n'a pas de
 plafond et n'est pas mesuré.
 
 ```sh
 cargo build --release --manifest-path tools/mesure-alloc/Cargo.toml
 # MX_DIR : dossier sur le support à mesurer (un `/tmp` en mémoire fausserait tout).
 MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retard <obs/s> <state/s> <voisins> 35 [coupure]
+# p99 : 302 s, soit 300 alertes de chaque sorte.
+MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retard <obs/s> <state/s> 10 302
 MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retrait
 MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc gardes
 ```
