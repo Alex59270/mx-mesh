@@ -28,6 +28,7 @@ mod reconcile;
 mod registry;
 mod registry_propagation;
 mod relay;
+mod republication;
 mod revocation;
 mod revocation_property;
 mod scheduler;

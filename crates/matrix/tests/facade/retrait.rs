@@ -1,5 +1,8 @@
 //! L'hôte ne reçoit un `Retract` que si l'entité est encore sans valeur quand l'avis est rendu.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use matrix::mx_core::{EntityName, Hlc, Operation, Priority, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
@@ -219,7 +222,7 @@ fn a_value_cancels_a_retraction_kept_by_a_failed_step() {
 fn a_storage_failure_after_the_value_does_not_carry_the_cancelled_retraction() {
     let faults = Faults::default();
     let store = Failing {
-        inner: written_by_1(&[OBS]),
+        inner: Rc::new(RefCell::new(written_by_1(&[OBS]))),
         faults: faults.clone(),
     };
     let mut net = star(ADMIN, &[2], store);

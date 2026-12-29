@@ -368,6 +368,8 @@ pub(crate) struct FlakyStore {
     pub(crate) fail_get: Rc<Cell<bool>>,
     /// Seul le retrait d'une `obs` échoue tant que ce drapeau vaut vrai.
     pub(crate) fail_remove: Rc<Cell<bool>>,
+    /// Lectures d'opérations encore servies ; les suivantes échouent.
+    pub(crate) gets_left: Rc<Cell<usize>>,
 }
 
 impl FlakyStore {
@@ -378,6 +380,7 @@ impl FlakyStore {
             fail_scan: Rc::new(Cell::new(false)),
             fail_get: Rc::new(Cell::new(false)),
             fail_remove: Rc::new(Cell::new(false)),
+            gets_left: Rc::new(Cell::new(usize::MAX)),
         }
     }
 
@@ -403,9 +406,11 @@ impl Store for FlakyStore {
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-        if self.fail_get.get() {
+        let left = self.gets_left.get();
+        if self.fail_get.get() || left == 0 {
             return Err(StoreError::Corrupted);
         }
+        self.gets_left.set(left - 1);
         self.inner.get(id)
     }
 
