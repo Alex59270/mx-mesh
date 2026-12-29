@@ -90,7 +90,7 @@ Référence : `obs` 64 o en Forme 3 = **161 o** (dont 66 o de signature Ed25519 
 
 ## 4. Conséquences pour *Why mx* (`D-146`) et les entretiens (`D-143`)
 
-1. **Discours *Why mx* (`D-144`, `D-146`)** : positionner `mx` comme **la brique Apache 2.0 de confiance hors ligne et de convergence CRDT au-dessus des radios/middlewares existants** — jamais comme un remplaçant radio. Ne publier que le livré/mesuré et assumer le `1/5` mobile.
+1. **Discours *Why mx* (`D-144`, `D-146`)** : positionner `mx` comme **la brique Apache 2.0 de confiance hors ligne et de convergence CRDT au-dessus des radios/middlewares existants** — jamais comme un remplaçant radio. Ne publier que le livré/mesuré et assumer l'angle mort mobile.
 2. **4 questions décisives pour les entretiens opérateurs (`D-143`)** :
    - Besoin réel d'appairage direct smartphone-à-smartphone BLE/Wi-Fi Direct (déclenche ou écarte l'adaptateur proximité post-T9a) ;
    - Fréquence de perte/vol de terminaux et coût actuel de re-keying PSK (valide `D-028` et `expires_at`) ;
