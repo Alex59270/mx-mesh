@@ -70,6 +70,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 | L-37 | Après le retrait d'une `obs` révoquée, un voisin non informé est sollicité à chaque échange | faible | nouvelle (#592) ; **acceptée** (D-235) | 6 |
+| L-42 | L'hôte ne peut pas remettre une opération de registre à un `matrix::Node` en marche | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -1037,6 +1038,18 @@ ne bouge. Le risque croît avec les pertes, donc sur les liens dégradés. Le tr
 (`mx-transport-udp`) n'a pas cette déclaration. **Parade en attendant** : ne pas employer Zenoh sur
 un lien qui perd des datagrammes. **Statut (2026-12-27) : ouverte, suivie par `#550` ; remède à
 valider par l'utilisateur.**
+
+---
+
+## L-42 : l'hôte ne peut pas remettre une révocation à un nœud en marche (#599, #672)
+
+**Constat.** `matrix::Node` n'a pas de méthode pour recevoir une opération de registre déjà signée
+pendant qu'il tourne. Il reçoit en revanche celles qu'un voisin lui envoie. **Conséquence.** Pour
+faire entrer une révocation dans le réseau, il faut arrêter un nœud, la ranger dans son journal
+persistant et l'assembler de nouveau. **Contournement** : `docs/INTEGRATION.md` §11.
+**Statut (2026-12-29) : ouverte, suivie par `#672` (tranche 9 : exclure un nœud perdu sans
+redémarrage) ; si une fonction publique est nécessaire, sa forme est soumise au responsable avant
+le code.**
 
 ---
 

@@ -578,8 +578,11 @@ fn poll_recv(&mut self) -> Option<(NodeId, Frame)>;
   `None` s'il n'y a rien. Il ne bloque pas. C'est à votre transport de savoir qui émet (adresse,
   port, canal). Ce `NodeId` n'est pas une preuve d'identité (§9).
 - Une trame d'un `NodeId` non déclaré par `neighbor` est écartée (`Notice::UnknownPeer`).
-- `send` reçoit `Destination::Neighbor(id)` ; la façade n'émet pas vers d'autres que les voisins
+- `send` reçoit `Destination::Peer(id)` ; la façade n'émet pas vers d'autres que les voisins
   déclarés.
+
+`Node` est générique (`Node<A, T, S = MemStore>`) : adaptateur, transport et journal font partie
+de son type, et `.store()` le change.
 
 ### Exemple complet : deux nœuds en mémoire
 
@@ -807,6 +810,8 @@ Un hôte qui publie vers TAK avec `mx-adapter-cot` **doit** passer chaque retrai
 l'adaptateur, sans quoi l'objet retiré est renvoyé à chaque connexion jusqu'à son `stale` :
 
 ```rust
+use matrix::{Action, Notice};
+
 let output = adapter.output(); // avant de confier l'adaptateur au nœud
 // …
 for notice in node.step(clock())? {
@@ -964,6 +969,11 @@ avis `Notice::WriteRejected` : l'objet ne part pas. Le contenu d'un objet TAK fa
 auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des objets TAK valides sont
 refusés**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des tests de l'adaptateur,
 identique sur tous les nœuds, si le lien la porte.
+
+**Un identifiant par serveur** : deux serveurs TAK différents demandent deux `ConnectionId` ; avec
+le même, rien ne passe de l'un à l'autre, sans avis (seul `status().publication.own_origin` monte
+sur le client). À la publication, le `how` d'origine n'est pas repris : l'événement envoyé porte
+`how="h-g-i-g-o"`.
 
 La rustdoc du crate détaille le client, la réception et la publication ; les limites connues de la
 publication sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus
@@ -1421,6 +1431,8 @@ restent `enabled: false` par défaut).
   sien ; les deux anciens fichiers restent.
 
   ```rust,ignore
+  use mx_store_redb::RedbStore;
+
   let mut journal = RedbStore::open(path, theatre, node)?;
   if let Some(report) = journal.pending_reset() {
       operator.warn(&report.to_string())?; // votre canal vers l'opérateur
@@ -1507,8 +1519,11 @@ pub fn load_revocation(journal: &mut impl Store, bytes: &[u8]) -> Result<(), Box
 
 ### Comment elle arrive aux autres nœuds
 
-**Fonction absente** : `matrix::Node` n'a pas de méthode pour recevoir une opération de registre
-pendant qu'il tourne, et une écriture de l'hôte sous `_mx` est refusée. Aujourd'hui :
+Un nœud en marche **reçoit** bien une révocation envoyée par un voisin : il l'applique, la range à
+son journal et la transmet. **Fonction absente** : c'est l'hôte qui ne peut pas la lui remettre.
+`matrix::Node` n'a pas de méthode pour recevoir une opération de registre déjà signée, et une
+écriture de l'hôte sous `_mx`, signée par la clé du nœud, est refusée (cette clé n'est pas dans
+l'ancre). Aujourd'hui, pour la faire entrer dans le réseau :
 
 1. arrêtez un nœud (`shutdown`) ;
 2. rangez l'opération dans son journal (`load_revocation` ci-dessus) ; il faut un journal qui
@@ -1521,6 +1536,11 @@ pendant qu'il tourne, et une écriture de l'hôte sous `_mx` est refusée. Aujou
 Donner l'opération au seul `registry` de `NodeBuilder` la fait appliquer par ce nœud, sans la
 transmettre. **La révocation ne voyage qu'avec la connectivité** : de l'autre côté d'une coupure,
 la clé révoquée reste acceptée jusqu'au retour du lien (`docs/LIMITES.md` L-3).
+
+**Vérifier qu'elle a pris effet** sur un nœud : aucun avis ne l'annonce en marche ; après
+`shutdown`, rouvrez son journal, vérifiez que `get` y trouve l'opération (identifiant :
+`open(Envelope::decode(&octets)?)?.id()`), puis assemblez-le de nouveau : le premier `step` ne doit
+pas rendre `Notice::RevocationIneffective` pour cette clé.
 
 ### Ce qu'elle ne fait pas
 
