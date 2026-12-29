@@ -479,16 +479,26 @@ fn a_new_and_a_reconnected_client_get_no_revoked_object_after_a_restart() {
 }
 
 #[test]
-fn without_revocation_every_kept_object_is_sent_again_after_a_restart() {
+fn a_client_started_before_the_first_step_gets_every_kept_object_without_revocation() {
     let all = ["a", "b", "c", "d", "u", "w"];
     assert_sent_only_from_the_first_step(kept_journal([]), &all);
+}
+
+#[test]
+fn a_new_and_a_reconnected_client_get_every_kept_object_without_revocation() {
+    let all = ["a", "b", "c", "d", "u", "w"];
     assert_sent_to_a_new_and_a_reconnected_client(kept_journal([]), &all);
 }
 
 #[test]
-fn after_a_restart_an_object_written_before_the_horizon_is_sent_and_a_later_one_is_not() {
+fn a_client_started_before_the_first_step_gets_no_object_written_after_the_horizon() {
     let admitted = ["a", "c", "u", "w"];
     assert_sent_only_from_the_first_step(kept_journal(partial_cuts()), &admitted);
+}
+
+#[test]
+fn a_new_and_a_reconnected_client_get_no_object_written_after_the_horizon() {
+    let admitted = ["a", "c", "u", "w"];
     assert_sent_to_a_new_and_a_reconnected_client(kept_journal(partial_cuts()), &admitted);
 }
 
