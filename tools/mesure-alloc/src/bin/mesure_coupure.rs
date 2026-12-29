@@ -158,6 +158,7 @@ fn journal_of(path: &Path, shared: &[VerifiedOp]) -> RedbStore {
     for op in shared {
         store.insert(op.clone()).expect("insertion");
     }
+    store.commit().expect("validation");
     store
 }
 
@@ -169,11 +170,13 @@ fn inserted_alone(case: Case, path: &Path, (shared, theirs): &Peer) -> f64 {
         store
             .insert(theirs.next().expect("une opération"))
             .expect("insertion");
+        store.commit().expect("validation");
     }
     let measured: Vec<VerifiedOp> = theirs.collect();
     let started = Instant::now();
     for op in measured {
         store.insert(op).expect("insertion");
+        store.commit().expect("validation");
     }
     let millis = started.elapsed().as_secs_f64() * 1_000.0;
     drop(store);
@@ -209,6 +212,7 @@ fn timed(case: Case, path: &Path, (shared, theirs): &Peer) -> f64 {
                 now: host(now + index),
             })
             .expect("écriture");
+        engine.commit().expect("validation");
     }
 
     let budget = EngineConfig::default().frame_budget.0;
@@ -244,6 +248,7 @@ fn timed(case: Case, path: &Path, (shared, theirs): &Peer) -> f64 {
                 now: host(now + case.mine),
             })
             .expect("réception");
+        engine.commit().expect("validation");
         assert!(
             matches!(output.ingestions.as_slice(), [Ingestion::Inserted(held)] if *held == id),
             "opération non insérée : {:?}",

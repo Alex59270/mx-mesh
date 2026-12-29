@@ -54,7 +54,7 @@ pub use clock_guard::{
 pub use engine::{
     Action, ClockDriftMs, ClockPullMs, Engine, EngineConfig, EngineError, Event, FailoverAfter,
     FrameBudget, Ingestion, LinkId, MaxHeadsError, MaxHeadsPerAuthor, MissingData, Output, Refusal,
-    ReleasedBytes, RetransmitBudget, RetryLimit, RetrySeed, DEFAULT_CUSTODY_ACK_DELAY,
+    ReleasedBytes, RetransmitBudget, RetryLimit, RetrySeed, Uncommitted, DEFAULT_CUSTODY_ACK_DELAY,
     DEFAULT_ENTITY_INACTIVITY, DEFAULT_FRAME_BUDGET, DEFAULT_LINK_CREDIT_FRAMES,
     DEFAULT_MAX_CLOCK_DRIFT, DEFAULT_MAX_CLOCK_PULL, DEFAULT_MAX_HEADS_PER_AUTHOR,
     DEFAULT_NAME_DICTIONARY_CAPACITY, DEFAULT_PARENTS_ANSWER_CAPACITY,

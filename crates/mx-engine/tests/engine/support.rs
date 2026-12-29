@@ -439,6 +439,13 @@ impl FlakyStore {
 }
 
 impl Store for FlakyStore {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        if self.fail.get() {
+            return Err(StoreError::Corrupted);
+        }
+        self.inner.commit()
+    }
+
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         if self.fail.get() || self.fail_remove.get() {
             return Err(StoreError::Corrupted);
@@ -515,6 +522,10 @@ pub(crate) struct CountingStore {
 }
 
 impl Store for CountingStore {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.inner.commit()
+    }
+
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         self.inner.remove_obs(entity)
     }

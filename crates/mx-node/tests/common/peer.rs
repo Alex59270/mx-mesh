@@ -68,14 +68,23 @@ pub(crate) fn peer(
     (node, writes)
 }
 
-/// [`MemStore`] dont les insertions échouent une fois `left` à zéro.
+/// [`MemStore`] dont les insertions échouent une fois `left` à zéro, et les validations une fois
+/// `unsynced` vrai.
 #[derive(Default)]
 pub(crate) struct Failing {
     pub(crate) inner: MemStore,
     pub(crate) left: Rc<Cell<Option<usize>>>,
+    pub(crate) unsynced: Rc<Cell<bool>>,
 }
 
 impl Store for Failing {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        if self.unsynced.get() {
+            return Err(StoreError::Backend("disque plein".to_owned()));
+        }
+        self.inner.commit()
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         match self.left.get() {
             Some(0) => return Err(StoreError::Backend("disque plein".to_owned())),

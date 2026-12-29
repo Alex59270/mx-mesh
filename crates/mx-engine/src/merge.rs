@@ -606,17 +606,19 @@ impl Merged {
     }
 
     /// Enlève du journal les `obs` notées par les recalculs. À appeler hors de tout parcours du
-    /// journal par auteur en cours. Une erreur garde les noms non enlevés pour l'appel suivant.
+    /// journal par auteur en cours. Rend vrai si une au moins l'a été. Une erreur garde les noms non
+    /// enlevés pour l'appel suivant.
     pub(crate) fn remove_withdrawn<S: Store>(
         &mut self,
         store: &mut S,
         registry: &Registry,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
+        let mut removed = false;
         while let Some(entity) = self.withdrawn.first() {
-            withdraw(store, registry, entity)?;
+            removed |= withdraw(store, registry, entity)?;
             self.withdrawn.pop_first();
         }
-        Ok(())
+        Ok(removed)
     }
 
     fn recompute_entity<S: Store, A: AccessPolicy>(
@@ -725,21 +727,23 @@ pub(crate) fn withdraw<S: Store>(
     Ok(withdrawn)
 }
 
-/// Enlève du journal les `obs` de `author` qu'une révocation écarte.
+/// Enlève du journal les `obs` de `author` qu'une révocation écarte ; vrai si une au moins l'a
+/// été.
 pub(crate) fn withdraw_authored<S: Store>(
     store: &mut S,
     registry: &Registry,
     author: &PublicKey,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
+    let mut removed = false;
     // Le curseur est un nom : enlever pendant le parcours ne fait sauter aucune page.
     let mut after: Option<EntityName> = None;
     loop {
         let page = store.entities_by_author_page(author, after.as_ref(), RECALC_PAGE)?;
         let Some(last) = page.last().cloned() else {
-            return Ok(());
+            return Ok(removed);
         };
         for entity in &page {
-            withdraw(store, registry, entity)?;
+            removed |= withdraw(store, registry, entity)?;
         }
         after = Some(last);
     }
@@ -1094,6 +1098,10 @@ mod tests {
     }
 
     impl Store for CountingStore {
+        fn commit(&mut self) -> Result<(), StoreError> {
+            self.inner.commit()
+        }
+
         fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
             self.inner.remove_obs(entity)
         }

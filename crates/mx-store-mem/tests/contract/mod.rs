@@ -75,6 +75,29 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     indexed_methods_match_default_fallback(make());
     remove_obs_erases_the_kept_obs_from_every_read(make());
     remove_obs_leaves_everything_else(make());
+    commit_changes_nothing_a_read_returns(make());
+}
+
+/// Les changements se lisent avant la validation, qui ne les change pas, avec ou sans rien à
+/// écrire.
+pub(crate) fn commit_changes_nothing_a_read_returns<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let state = verified(&alice, STATE, vec![], hlc(10), b"state");
+    let obs = verified(&alice, OBS, vec![], hlc(20), b"obs");
+    assert_eq!(store.commit(), Ok(()));
+    store.insert(state.clone()).unwrap();
+    store.insert(obs.clone()).unwrap();
+    for _ in 0..3 {
+        assert_eq!(store.get(&state.id()), Ok(Some(state.clone())));
+        assert_eq!(store.latest_obs(obs.op().id()), Ok(Some(obs.clone())));
+        assert_eq!(store.commit(), Ok(()));
+    }
+    store.remove_obs(obs.op().id()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(store.latest_obs(obs.op().id()), Ok(None));
+        assert_eq!(store.get(&state.id()), Ok(Some(state.clone())));
+        assert_eq!(store.commit(), Ok(()));
+    }
 }
 
 pub(crate) fn remove_obs_erases_the_kept_obs_from_every_read<S: Store>(mut store: S) {
@@ -425,6 +448,10 @@ impl<'a, S: Store> DefaultView<'a, S> {
 }
 
 impl<S: Store> Store for DefaultView<'_, S> {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Err(StoreError::Backend("lecture seule".into()))
+    }
+
     fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
         Err(StoreError::Backend("lecture seule".into()))
     }

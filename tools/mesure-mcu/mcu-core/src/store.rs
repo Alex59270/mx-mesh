@@ -79,6 +79,10 @@ impl BTreeStore {
 }
 
 impl Store for BTreeStore {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         let id = op.id();
         if self.ops.contains_key(&id) {
