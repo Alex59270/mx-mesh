@@ -106,6 +106,10 @@ impl EntityState {
 
     /// Intègre une opération.
     ///
+    /// Pour une entité `state`, `dag` détient l'opération et ses ancêtres, et aucune opération
+    /// déjà intégrée ne descend d'elle. `Ok` ne dit pas que cet ordre est tenu : hors de
+    /// celui-ci, une écriture couverte peut rester dans l'état et la valeur publiée être fausse.
+    ///
     /// # Errors
     ///
     /// [`StateError`] si la relation causale est illisible.
