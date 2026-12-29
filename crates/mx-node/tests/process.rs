@@ -593,3 +593,26 @@ fn after_a_reset_a_node_takes_back_from_its_neighbor_revocation_included() {
     assert!(holds(&files[0], NODE_A, &revoked));
     assert!(!stopped(launched(&files[0])).contains("ATTENTION"));
 }
+
+#[test]
+fn a_reset_is_refused_while_the_node_runs() {
+    let (_, [file, _]) = essai();
+    let program = launched(&file);
+    let journal = file.with_file_name("journal.redb");
+    let before = epoch(&file);
+    let output = reset_journal(&file)
+        .stderr(Stdio::piped())
+        .output()
+        .expect("remise à zéro");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).expect("UTF-8"),
+        format!(
+            "mx-node : journal {journal:?} déjà ouvert : arrêter le mx-node qui emploie ce \
+             dossier, puis relancer la commande\n"
+        )
+    );
+    assert!(!file.with_file_name("journal.redb.damaged-1").exists());
+    assert_eq!(epoch(&file), before);
+    stopped(program);
+}
