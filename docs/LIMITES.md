@@ -73,6 +73,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-38 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
 | L-39 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
 | L-40 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
+| L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -1087,6 +1088,23 @@ borne à étudier après le MVP (`#623`).
   neuve sur chaque nœud, puis **retirer** l'ancienne.
 - **Écarté** : refuser les préfixes inconnus une fois la mémoire pleine, qui peut bloquer
   l'ouverture en cours après un redémarrage du récepteur.
+
+---
+
+## L-42 : une révocation signée ailleurs n'entre pas dans un nœud en marche (#599, #672)
+
+**Constat.** `matrix::Node` n'a pas de méthode pour recevoir une opération de registre déjà signée
+pendant qu'il tourne. Il reçoit en revanche celles qu'un voisin lui envoie. L'hôte ne peut révoquer
+en marche, par une écriture sous `_mx` en priorité `Flash`, que si la clé du nœud est elle-même
+une clé d'administration de l'ancre, et avec sa seule signature. Ce nœud ne peut pas être enrôlé et
+ses écritures ordinaires sont refusées (`AccessDenied`). C'est déconseillé : un nœud volé est alors
+une clé d'administration volée. **Conséquence.** Pour faire entrer dans le réseau une révocation
+signée ailleurs, il faut arrêter un nœud, la ranger dans son journal persistant et l'assembler de
+nouveau.
+**Contournement** : `docs/INTEGRATION.md` §11.
+**Statut (2026-12-29) : ouverte, suivie par `#672` (tranche 9 : exclure un nœud perdu sans
+redémarrage) ; si une fonction publique est nécessaire, sa forme est soumise au responsable avant
+le code.**
 
 ---
 
