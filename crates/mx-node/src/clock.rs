@@ -24,6 +24,10 @@ pub fn boot_time() -> Millis {
 }
 
 /// Heure du système ; 0 pour une heure d'avant 1970.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(unreachable_pub, reason = "exportée sous Linux seulement")
+)]
 #[must_use]
 pub fn wall_time() -> UnixMillis {
     let elapsed = SystemTime::now()
