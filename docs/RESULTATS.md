@@ -5597,7 +5597,8 @@ passage** par cas. Charge : à une minute, au départ.
 | 1 000, 10 | 1,73 | 1,6 / 13,4 / 27,9 | 7,9 / 21,5 / 58,3 | 1,5 / 11,9 / 23,5 | 0 | 6,0 / 13,0 / 69,6 |
 
 « validation » : durée d'une validation, mêmes trois valeurs. Sur 300 valeurs, le p99 est la 4e plus
-grande : c'est une estimation. La base n'est pas refaite ici : elle ne tient pas ce trafic.
+grande : c'est une estimation. Le plus grand maximum d'une alerte est de 73 ms (`obs` écrite ici,
+300 `obs` et 10 `state` par seconde). La base n'est pas refaite ici : elle ne tient pas ce trafic.
 
 ### Lots et octets (méthode ; base : une ligne et 40 Ko par validation)
 
@@ -5665,14 +5666,18 @@ Aucune alerte perdue, 427 à 428 validations et 27,8 à 27,9 Mo écrits.
 Dans la série, ce cas donnait des p50 de 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 et des maximums de
 6 à 8 / 7,5 à 68 / 4,6 à 63. Sous charge, les maximums montent pour **les deux binaires ensemble**
 (les quatre passages sur les alertes reçues, un passage de chaque sur l'alerte écrite ici), jusqu'à
-396 ms (`obs` reçue) et 515 ms (`state` reçu). Au calme, le plus grand maximum est de 19,2 ms. La
-charge de la machine est la cause très probable, non prouvée ; ce n'est pas la fusion.
+396 ms (`obs` reçue) et 515 ms (`state` reçu). Au calme, le plus grand maximum **des alertes** est
+de 19,2 ms ; une validation y monte à 70 ms. La charge de la machine est la cause très probable,
+non prouvée ; ce n'est pas la fusion.
 
 Sous charge, à passage égal, les p50 des deux binaires diffèrent d'au plus 0,8 ms, sous le plus
 grand écart entre deux passages d'un même binaire (0,9 ms). Au calme, un écart le dépasse : `state`
 reçu, second passage, 7,5 ms pour `10d6f77` contre 8,7 ms pour `dcb72661` (1,2 ms, contre 0,8 ms au
-plus entre deux passages d'un même binaire), en faveur de `10d6f77`. Au calme, les p50 des
-deux binaires sont en haut de la plage de la série ou un peu au-dessus. La série n'est pas refaite.
+plus entre deux passages d'un même binaire), en faveur de `10d6f77`.
+
+Au calme, les p50 des deux binaires vont de 1,3 à 1,6 ms (`obs` reçue), de 7,5 à 8,7 ms (`state`
+reçu) et de 1,5 à 2,1 ms (`obs` écrite ici), contre 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 ms dans la
+série ; la cause n'est pas cherchée. La série n'est pas refaite.
 
 ### Mémoire d'un pas
 
