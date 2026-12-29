@@ -13,6 +13,7 @@ mod frame;
 mod heads;
 mod hex;
 mod inactivity;
+mod is_revoked;
 mod leaf;
 mod link_budget;
 mod linkup;
