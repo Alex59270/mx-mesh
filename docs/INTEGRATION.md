@@ -1167,7 +1167,8 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
   d'opération et la signature en occupent déjà environ 142 pour une `obs` et 179 pour un
   `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1 dans
   PLAN.md). La cellule `_mx` est réservée au registre : une écriture de l'hôte sous `_mx`
-  est refusée.
+  est signée par la clé du nœud, et refusée sauf si cette clé est une clé d'administration de
+  l'ancre, ce qui est déconseillé (§11).
 
 ### Atomicité des données en v1 (D-154)
 
@@ -1520,10 +1521,11 @@ pub fn load_revocation(journal: &mut impl Store, bytes: &[u8]) -> Result<(), Box
 ### Comment elle arrive aux autres nœuds
 
 Un nœud en marche **reçoit** bien une révocation envoyée par un voisin : il l'applique, la range à
-son journal et la transmet. **Fonction absente** : c'est l'hôte qui ne peut pas la lui remettre.
-`matrix::Node` n'a pas de méthode pour recevoir une opération de registre déjà signée, et une
-écriture de l'hôte sous `_mx`, signée par la clé du nœud, est refusée (cette clé n'est pas dans
-l'ancre). Aujourd'hui, pour la faire entrer dans le réseau :
+son journal et la transmet. **Fonction absente** : l'hôte ne peut pas lui remettre une opération
+signée ailleurs, `matrix::Node` n'a pas de méthode pour la recevoir. Il ne peut révoquer en marche,
+par une écriture sous `_mx`, que si la clé du nœud est elle-même une clé d'administration de
+l'ancre, avec cette seule signature. **C'est déconseillé** : un nœud volé est alors une clé
+d'administration volée. Pour faire entrer dans le réseau une opération signée ailleurs :
 
 1. arrêtez un nœud (`shutdown`) ;
 2. rangez l'opération dans son journal (`load_revocation` ci-dessus) ; il faut un journal qui
