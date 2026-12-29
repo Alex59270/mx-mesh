@@ -174,10 +174,9 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 
 /// Fait tourner le nœud d'`assembled` jusqu'à ce que `host` demande l'arrêt, puis appelle
 /// `stop_client` et arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de sa sortie
-/// vers TAK. Les écritures
-/// refusées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
-/// opérations de registre sans effet et les erreurs du moteur sont écrites dans `report`, avec les
-/// lignes de `status`.
+/// vers TAK. Les écritures refusées, les trames non envoyées ou d'un émetteur non déclaré, les
+/// horloges suspectes, les opérations de registre sans effet et les erreurs du moteur sont écrites
+/// dans `report`, avec les lignes de `status`.
 ///
 /// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
