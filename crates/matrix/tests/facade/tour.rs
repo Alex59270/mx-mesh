@@ -7,7 +7,7 @@ use matrix::mx_core::{Hlc, Millis, Operation, Priority, UnixMillis, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
 use matrix::ports::{Destination, LocalWrite, Store};
-use matrix::{EngineError, HostTime, LinkKind, Node, NodeError};
+use matrix::{EngineError, HostTime, LinkKind, Node, NodeError, Notice};
 use mx_store_mem::MemStore;
 
 use crate::common::*;
@@ -346,6 +346,112 @@ fn an_observation_published_before_a_state_arrives_stays_published_when_the_comm
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "aucune trame");
     assert_eq!(net.host_a.published(), [(OBS.to_owned(), b"ici".to_vec())]);
+}
+
+fn rejected(write: LocalWrite) -> Notice {
+    Notice::WriteRejected {
+        write,
+        error: EngineError::Store(disk_full()),
+    }
+}
+
+/// L'`obs` écrite avant le premier `state` est déjà rendue à l'hôte ; tout ce qui suit est retenu,
+/// puis jeté et nommé.
+fn check_that_a_failed_commit_names_what_it_drops(stopping: bool) {
+    let mut net = settled();
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Commits;
+    let dropped = [
+        write(&entity("state", 0), Priority::Routine, &set(b'a')),
+        write(&entity("state", 1), Priority::Flash, &set(b'b')),
+        write(&entity("obs", 1), Priority::Flash, b"apres"),
+    ];
+    net.host_a.push(write(OBS, Priority::Routine, b"avant"));
+    for held in &dropped {
+        net.host_a.push(held.clone());
+    }
+
+    let failed = if stopping {
+        net.a.shutdown(at(net.now))
+    } else {
+        net.a.step(at(net.now))
+    };
+
+    assert_eq!(
+        failed,
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: dropped.map(rejected).to_vec(),
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "aucune trame");
+    assert_eq!(
+        net.host_a.published(),
+        [(OBS.to_owned(), b"avant".to_vec())]
+    );
+}
+
+#[test]
+fn a_failed_commit_names_in_order_every_write_it_drops() {
+    check_that_a_failed_commit_names_what_it_drops(false);
+}
+
+#[test]
+fn a_failed_commit_at_shutdown_names_in_order_every_write_it_drops() {
+    check_that_a_failed_commit_names_what_it_drops(true);
+}
+
+#[test]
+fn a_write_already_committed_is_not_named_by_a_later_failure() {
+    let mut net = settled();
+    net.host_a.push(write(STATE, Priority::Routine, &set(b'a')));
+    net.a.step(at(net.now)).expect("a");
+    *net.faults.borrow_mut() = Fault::Commits;
+    let lost = write(STATE, Priority::Routine, &set(b'b'));
+    net.host_a.push(lost.clone());
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: vec![rejected(lost)],
+        })
+    );
+}
+
+/// La seconde écriture ne s'enregistre pas : la première, acceptée, est jetée avec le tour.
+#[test]
+fn a_write_the_journal_cannot_record_names_the_writes_held_before_it() {
+    let mut net = settled();
+    *net.faults.borrow_mut() = Fault::Inserts { after: 1 };
+    let lost = [0, 1].map(|n| write(&entity("state", n), Priority::Routine, &set(b'a')));
+    for write in &lost {
+        net.host_a.push(write.clone());
+    }
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: lost.map(rejected).to_vec(),
+        })
+    );
+}
+
+/// L'erreur du moteur qui a coupé le tour est perdue : seul l'arrêt est rendu.
+#[test]
+fn a_failed_commit_hides_the_engine_failure_that_cut_the_turn() {
+    let mut net = linked_on_unreadable_state();
+    net.host_b.push(write(STATE, Priority::Flash, &set(b'b')));
+    net.host_b
+        .push(write(UNREADABLE, Priority::Flash, &set(b'c')));
+    net.b.step(at(net.now)).expect("b");
+    *net.faults.borrow_mut() = Fault::Commits;
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        })
+    );
 }
 
 /// Nœud sans voisin : seules les `obs` à valider ont une échéance.

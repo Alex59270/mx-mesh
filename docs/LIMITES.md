@@ -1003,11 +1003,11 @@ est plus. Si l'horloge murale de l'hôte est juste, sans effet. Si elle retarde,
 nœud écrit ensuite sur la même entité sont plus anciennes que celle que ses voisins ont gardée, et
 ils les ignorent. La réconciliation rend au nœud l'`obs` perdue, qui remplace alors la valeur écrite
 depuis, et son horloge repasse devant. Une `obs` `Flash`, au journal dès la fin de son tour (D-259),
-n'est pas concernée. **Portée.** L'`obs` perdue a au plus 30 s ; le retard subi, au plus celui de
-l'horloge de l'hôte. **Essayé** (test
-`a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost` : deux nœuds,
-horloge en retard de 10 s) ; sans voisin qui ait gardé l'`obs`, non essayé. Le moteur est inchangé.
-**Statut : ouverte.**
+n'est concernée que si la coupure tombe entre son envoi et la validation de ce tour. **Portée.**
+L'`obs` perdue a au plus 30 s ; le retard subi, au plus celui de l'horloge de l'hôte. **Essayé**
+(test `a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost` : deux
+nœuds, horloge en retard de 10 s) ; sans voisin qui ait gardé l'`obs`, non essayé. Le moteur est
+inchangé. **Statut : ouverte.**
 
 ---
 
