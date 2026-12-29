@@ -657,9 +657,13 @@ mod tests {
     }
 
     fn observation(ms: u64) -> VerifiedOp {
+        observation_of("/t1/c1/obs/pos/a", ms)
+    }
+
+    fn observation_of(entity: &str, ms: u64) -> VerifiedOp {
         let signer = Ed25519Signer::from_seed([1; 32]);
         let op = Operation::new(
-            "/t1/c1/obs/pos/a".parse().expect("nom"),
+            entity.parse().expect("nom"),
             Vec::new(),
             Hlc::default().local_write(UnixMillis(ms)).expect("horloge"),
             signer.public_key(),
@@ -668,6 +672,22 @@ mod tests {
         )
         .expect("opération");
         open(seal(&op, &signer).expect("scellement")).expect("ouverture")
+    }
+
+    /// Le lot suit les entités, pas les `obs` reçues : 30 s à 1 000 `obs` par seconde sur 5
+    /// entités font 5 lignes, puis autant à écrire et 5 à enlever.
+    #[test]
+    fn a_batch_grows_with_the_entities_and_not_with_the_observations_received() {
+        let (mut store, ..) = failing();
+        for (first, rows) in [(0, 5), (30_000, 10)] {
+            for n in 0..30_000 {
+                let entity = format!("/t1/c1/obs/pos/{}", n % 5);
+                let op = observation_of(&entity, first + n + 1);
+                assert_eq!(store.insert(op), Ok(Inserted::New));
+            }
+            assert_eq!(store.pending_rows.len(), rows);
+            store.commit().expect("validation");
+        }
     }
 
     #[test]

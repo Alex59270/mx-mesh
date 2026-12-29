@@ -657,6 +657,22 @@ enum Opened {
     Unresolved(MissingData, Priority),
 }
 
+/// Le plus pressé de ce que le journal porte depuis la dernière validation réussie
+/// ([`Engine::uncommitted`]). L'ordre des variantes est celui de l'urgence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[non_exhaustive]
+pub enum Uncommitted {
+    #[default]
+    Nothing,
+    /// Des `obs` non `Flash`, ou des retraits d'`obs` : la validation peut attendre.
+    Obs,
+    /// Au moins une `obs` `Flash`, sans `state` : à valider sans attendre, l'envoi pouvant
+    /// précéder la validation.
+    FlashObs,
+    /// Au moins un `state`, `_mx` compris : à valider avant tout envoi ou accusé.
+    State,
+}
+
 /// Résultat de [`Engine::handle`] : les actions, dans l'ordre, et le sort de chaque opération
 /// présentée au journal par l'événement, dans l'ordre du fil (une trame refusée avant toute
 /// opération compte pour un refus).
@@ -754,6 +770,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     boot_pending: bool,
     /// Les valeurs du journal restent à rendre à l'hôte.
     republish_pending: bool,
+    uncommitted: Uncommitted,
     pending_faults: Vec<ClockFault>,
     reconciler: R,
     syncs: SyncSchedule,
@@ -927,6 +944,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             ),
             boot_pending: true,
             republish_pending: true,
+            uncommitted: Uncommitted::Nothing,
             pending_faults: Vec::new(),
             reconciler: RangeReconciler::default(),
             syncs: SyncSchedule::default(),
@@ -988,6 +1006,7 @@ impl<
             guard: self.guard,
             boot_pending: self.boot_pending,
             republish_pending: self.republish_pending,
+            uncommitted: self.uncommitted,
             pending_faults: self.pending_faults,
             reconciler,
             syncs: self.syncs,
@@ -1236,14 +1255,28 @@ impl<
     /// [`StoreError`] si le stockage échoue : jetez les actions rendues depuis la dernière
     /// validation réussie et arrêtez le nœud.
     pub fn commit(&mut self) -> Result<(), StoreError> {
-        self.store.commit()
+        self.store.commit()?;
+        self.uncommitted = Uncommitted::Nothing;
+        Ok(())
+    }
+
+    /// Ce qui attend [`Engine::commit`], que l'événement qui l'a écrit ait réussi ou non. Le
+    /// moteur ne valide pas de lui-même.
+    #[must_use]
+    pub fn uncommitted(&self) -> Uncommitted {
+        self.uncommitted
+    }
+
+    fn note_uncommitted(&mut self, change: Uncommitted) {
+        self.uncommitted = self.uncommitted.max(change);
     }
 
     /// Traite un événement.
     ///
     /// Un hôte qui emploie le moteur sans la façade `matrix` appelle [`Engine::commit`] après
     /// chaque `handle`, erreur comprise, avant d'envoyer, de publier ou de tenir pour durable quoi
-    /// que ce soit : `handle` ne valide jamais le journal.
+    /// que ce soit : `handle` ne valide jamais le journal. [`Engine::uncommitted`] dit ce qui
+    /// attend.
     ///
     /// La première sortie réussie commence, après les défauts d'horloge, par un
     /// [`Action::Publish`] pour chaque entité qui a une valeur dans le journal avant
@@ -1316,8 +1349,12 @@ impl<
     fn remove_withdrawn(&mut self) -> Result<(), EngineError> {
         if self.merged.has_withdrawn() {
             self.syncs.restart(self.config.sync_period);
-            self.merged
-                .remove_withdrawn(&mut self.store, &self.registry)?;
+            if self
+                .merged
+                .remove_withdrawn(&mut self.store, &self.registry)?
+            {
+                self.note_uncommitted(Uncommitted::Obs);
+            }
         }
         Ok(())
     }
@@ -1348,7 +1385,9 @@ impl<
             authors.extend(self.registry.enrolment_targets(&key));
         }
         for author in &authors {
-            withdraw_authored(&mut self.store, &self.registry, author)?;
+            if withdraw_authored(&mut self.store, &self.registry, author)? {
+                self.note_uncommitted(Uncommitted::Obs);
+            }
         }
         Ok(())
     }
@@ -1841,7 +1880,9 @@ impl<
             if merging {
                 inserted.push(item.verified.clone());
             }
-            mx_dag::insert(&mut self.store, item.verified)?;
+            if mx_dag::insert(&mut self.store, item.verified)?.inserted == Inserted::New {
+                self.note_uncommitted(uncommitted_by(meta.class, meta.priority));
+            }
             self.syncs.restart(self.config.sync_period);
             self.clock = hlc;
             if meta.class == DataClass::State {
@@ -3160,6 +3201,10 @@ impl<
             }
         }
         let inserted = insertion.inserted;
+        if inserted == Inserted::New {
+            // Avant ce qui peut encore échouer : l'opération est déjà au journal.
+            self.note_uncommitted(uncommitted_by(class, priority));
+        }
         let is_registry = registry.is_some();
         if inserted == Inserted::New && class == DataClass::State && !is_registry && !extends_heads
         {
@@ -3476,6 +3521,17 @@ struct RetransmitData {
     envelope: Envelope,
     short: ShortNameUse,
     pending: Vec<NodeId>,
+}
+
+fn uncommitted_by(class: DataClass, priority: Priority) -> Uncommitted {
+    // `_mx` est toujours un `state` : le registre refuse toute autre classe.
+    if class == DataClass::State {
+        Uncommitted::State
+    } else if priority == Priority::Flash {
+        Uncommitted::FlashObs
+    } else {
+        Uncommitted::Obs
+    }
 }
 
 fn operation_item(meta: &OpMeta, bytes: Vec<u8>) -> Outgoing {
