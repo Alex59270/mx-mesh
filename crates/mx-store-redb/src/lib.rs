@@ -76,7 +76,9 @@ impl RedbStore {
     /// garde ses droits et s'ouvre tel quel : s'il est plus ouvert, faire `chmod 600` sur lui et
     /// sur les `<path>.damaged-N`. Un `<path>.lock` existant est ramené à 0600, sauf s'il est un
     /// lien symbolique, s'il a un autre nom ou si le système le refuse ; `Ok` ne dit donc pas
-    /// qu'il est privé. Sous Windows, ces fichiers reçoivent les droits que leur donne leur
+    /// qu'il est privé. Ce retour à 0600 ferme un journal partagé par un groupe au second compte,
+    /// qui ne peut plus ouvrir le verrou. Le verrou est ouvert en lecture et en écriture : en
+    /// 0200, il est refusé. Sous Windows, ces fichiers reçoivent les droits que leur donne leur
     /// dossier, sans contrôle.
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
