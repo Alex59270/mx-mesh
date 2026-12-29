@@ -6524,7 +6524,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 
-- **Statut** : acceptée (`#676`) ; ajout au port gelé (D-031, D-045, D-051)
+- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051)
 - **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
   `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
   peut donc pas employer `NoiseLink`.
