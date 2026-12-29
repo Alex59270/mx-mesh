@@ -55,10 +55,10 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file] if command == "check" => {
             let config = Config::from_file(file)?;
             Some(format!(
-                "Configuration acceptée. Clé publique : {}. Journal : {}, non ouvert. Serveur \
+                "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur \
                  TAK : {}. Lien : {}, non ouvert.",
                 config.public_key_text(),
-                config.journal().display(),
+                config.journal(),
                 if config.has_tak() {
                     "configuré"
                 } else {

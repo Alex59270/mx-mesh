@@ -1,6 +1,6 @@
 //! Sections `[transport.encryption]` et `[link]`, jugées sans lire aucun fichier.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use matrix::mx_core::NodeId;
@@ -60,6 +60,17 @@ pub enum LinkSettingError {
     KeyId,
     #[error("`link.neighbor` : 64 chiffres hexadécimaux en minuscules sont attendus")]
     Neighbor,
+    #[error(
+        "`link.neighbor` est tout à zéro : y mettre la clé publique du voisin, que `mx-node \
+         check` affiche sur sa machine"
+    )]
+    ZeroNeighbor,
+    #[error(
+        "`link.remote` : rien ne peut y être envoyé au voisin (égale à `link.listen`, adresse \
+         nulle, de diffusion ou de groupe, ou port 0) : donner l'adresse et le port où le voisin \
+         écoute"
+    )]
+    Remote,
     #[error("`link.neighbor` est la clé de ce nœud : donner celle du voisin")]
     SelfNeighbor,
     #[error("`{0}` : une adresse `IP:port` est attendue")]
@@ -149,16 +160,32 @@ fn address(value: Option<String>, field: &'static str) -> Result<SocketAddr, Lin
         .map_err(|_| LinkSettingError::Address(field))
 }
 
+/// Vrai si aucun voisin ne peut recevoir à `remote`. La diffusion d'un sous-réseau, qui demande
+/// son masque, n'est pas vue.
+fn cannot_reach(listen: SocketAddr, remote: SocketAddr) -> bool {
+    let canonical = |address: SocketAddr| (address.ip().to_canonical(), address.port());
+    let (ip, port) = canonical(remote);
+    let broadcast = matches!(ip, IpAddr::V4(ip) if ip.is_broadcast());
+    canonical(listen) == (ip, port)
+        || port == 0
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || broadcast
+}
+
 pub(crate) fn addresses(link: Option<LinkSection>) -> Result<Addresses, LinkSettingError> {
     let link = required(link, "link.neighbor")?;
     let neighbor = required(link.neighbor, "link.neighbor")?;
     let neighbor = hex::decode(&neighbor)
         .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
         .ok_or(LinkSettingError::Neighbor)?;
+    if neighbor == [0; 32] {
+        return Err(LinkSettingError::ZeroNeighbor);
+    }
     let listen = address(link.listen, "link.listen")?;
     let remote = address(link.remote, "link.remote")?;
-    if remote.port() == 0 || remote.ip().to_canonical().is_unspecified() {
-        return Err(LinkSettingError::Address("link.remote"));
+    if cannot_reach(listen, remote) {
+        return Err(LinkSettingError::Remote);
     }
     if listen.is_ipv4() != remote.is_ipv4() {
         return Err(LinkSettingError::Families);

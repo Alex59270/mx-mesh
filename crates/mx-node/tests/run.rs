@@ -9,7 +9,9 @@ mod peer;
 #[path = "common/wire.rs"]
 mod wire;
 
+use std::cell::Cell;
 use std::io::{self, Write};
+use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -21,8 +23,14 @@ use matrix::mx_core::{Hlc, Millis, NodeId, Operation, Priority, UnixMillis};
 use matrix::mx_crypto::{open, seal};
 use matrix::ports::{Destination, Frame, LocalWrite, Store, Transport, TransportError};
 use matrix::HostTime;
-use mx_adapter_cot::{ConnectionId, CotObservation, CotType, Latitude, Longitude, Uid};
-use mx_node::{boot_time, run, Assembled, Config, Host, Paths, Report};
+use mx_adapter_cot::{
+    ClientFailure, ClientStatus, ConnectionId, ConnectionState, CotObservation, CotType, Latitude,
+    Longitude, Refusals, Uid,
+};
+use mx_node::{
+    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Report, Sight, Status,
+    SystemHost, Watched,
+};
 use mx_store_mem::MemStore;
 use peer::{peer, Failing};
 use wire::{Queue, Wire};
@@ -106,18 +114,24 @@ fn paths() -> Paths<'static> {
     Paths {
         config: Path::new("node.toml"),
         journal: Path::new("journal.redb"),
+        rights: Path::new("rights.toml"),
     }
+}
+
+/// Lignes d'état d'un nœud sans serveur TAK, dont le transport n'est pas observé.
+fn quiet_status() -> Status<'static> {
+    Status::new(NodeId(key(NODE_B).0), Sight::default(), || None)
 }
 
 /// Fait tourner `running` sous `host` et rend ce qui a été dit.
 fn said(running: &mut Running, host: &mut impl Host) -> String {
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        running,
         || {},
         &paths(),
         host,
+        &mut quiet_status(),
         &mut report,
     )
     .expect("boucle");
@@ -176,8 +190,7 @@ fn the_tak_client_stops_before_the_node() {
     let input = running.input.clone();
     let mut host = Virtual::new(|_: &[Duration]| true);
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {
             for _ in 0..2 {
                 input.offer(observation("dernier", START)).expect("file");
@@ -185,6 +198,7 @@ fn the_tak_client_stops_before_the_node() {
         },
         &paths(),
         &mut host,
+        &mut quiet_status(),
         &mut Vec::new(),
     )
     .expect("boucle");
@@ -218,6 +232,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             input.offer(observation("perdu", START)).expect("file");
         };
         let mut stopped = 0;
+        let mut report = Vec::new();
         let mut host = Virtual::new(|_: &[Duration]| {
             if !at_shutdown {
                 write();
@@ -225,8 +240,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             at_shutdown
         });
         let failure = run(
-            &mut running.node,
-            &running.output,
+            &mut running,
             || {
                 stopped += 1;
                 if at_shutdown {
@@ -235,7 +249,8 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             },
             &paths(),
             &mut host,
-            &mut Vec::new(),
+            &mut quiet_status(),
+            &mut report,
         )
         .expect_err("panne")
         .to_string();
@@ -244,6 +259,21 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             failure,
             "journal \"journal.redb\" : écriture impossible, nœud arrêté (erreur du moteur de stockage : disque \
              plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
+        );
+        // Ni « refusée », ni les droits des nœuds, ni l'heure.
+        let report = String::from_utf8(report).expect("UTF-8");
+        let written = lines(&report, "écriture");
+        assert_eq!(written.len(), 1, "{report}");
+        assert!(
+            written[0].starts_with("écriture non confirmée (/t1/c1/obs/cot/"),
+            "{report}"
+        );
+        assert!(
+            written[0].ends_with(
+                ") : erreur du moteur de stockage : disque plein ; le nœud s'arrête : vérifier la \
+                 place libre et les droits du dossier du journal \"journal.redb\""
+            ),
+            "{report}"
         );
     }
 }
@@ -276,19 +306,23 @@ fn a_failed_send_is_shown() {
     let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,
+        &mut quiet_status(),
         &mut report,
     )
     .expect("boucle");
     assert_eq!(
         String::from_utf8(report).expect("UTF-8"),
-        "mx-node : trame non envoyée au voisin : destinataire injoignable ; vérifier \
-         `link.remote` dans \"node.toml\" et le réseau\n\
-         mx-node : arrêt demandé : client TAK puis nœud\nmx-node : arrêté\n"
+        format!(
+            "mx-node : voisin {} : rien reçu depuis le démarrage (0 s)\n\
+             mx-node : trame non envoyée au voisin : destinataire injoignable ; vérifier \
+             `link.remote` dans \"node.toml\" et le réseau\n\
+             mx-node : arrêt demandé : client TAK puis nœud\nmx-node : arrêté\n",
+            b_short()
+        )
     );
 }
 
@@ -327,11 +361,11 @@ fn a_blocked_output_neither_stalls_the_loop_nor_the_stop() {
         report.detach().expect("fil");
         let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 2_000);
         run(
-            &mut running.node,
-            &running.output,
+            &mut running,
             || {},
             &paths(),
             &mut host,
+            &mut quiet_status(),
             &mut report,
         )
         .expect("boucle");
@@ -513,4 +547,432 @@ fn the_monotonic_time_is_the_boot_time_clock() {
         (before.saturating_sub(10)..=after + 10).contains(&read),
         "{before} {read} {after}"
     );
+}
+
+#[test]
+fn the_system_host_gives_the_boot_time_clock() {
+    let mut host = SystemHost::new().expect("signaux");
+    let before = boot_time();
+    let read = host.now().monotonic;
+    assert!(
+        (before..=boot_time()).contains(&read),
+        "{before:?} {read:?}"
+    );
+}
+
+impl Counted for Wire {
+    fn counters(&self) -> LinkCounters {
+        LinkCounters::default()
+    }
+}
+
+/// Les lignes de `report` qui commencent par `mx-node : {start}`, sans ce préfixe.
+fn lines<'a>(report: &'a str, start: &str) -> Vec<&'a str> {
+    report
+        .lines()
+        .filter_map(|line| line.strip_prefix("mx-node : "))
+        .filter(|line| line.starts_with(start))
+        .collect()
+}
+
+/// Les 8 premiers chiffres de la clé du nœud `b`.
+fn b_short() -> String {
+    common::hex(&key(NODE_B).0)[..8].to_owned()
+}
+
+/// Fait tourner le nœud `a` sur `link`, observé, pendant `seconds` ; `each` voit le temps écoulé
+/// après chaque attente.
+fn watched<T: Counted>(link: T, seconds: u64, mut each: impl FnMut(u64)) -> String {
+    let (link, sight) = Watched::new(link);
+    let mut running = Config::from_file(trial().join("a/node.toml"))
+        .expect("configuration")
+        .assemble(
+            link,
+            MemStore::new(),
+            NodeId(key(NODE_B).0),
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        let elapsed = waits.iter().map(Duration::as_millis).sum::<u128>();
+        let elapsed = u64::try_from(elapsed).expect("durée");
+        each(elapsed);
+        elapsed > seconds * 1_000
+    });
+    let mut report = Vec::new();
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut Status::new(NodeId(key(NODE_B).0), sight, || None),
+        &mut report,
+    )
+    .expect("boucle");
+    String::from_utf8(report).expect("UTF-8")
+}
+
+/// Le silence est compté depuis le démarrage, puis depuis la dernière trame.
+#[test]
+fn a_neighbor_is_silent_at_90_s_and_not_at_89() {
+    let link = wire();
+    let inbox = link.inbox.clone();
+    let mut sent = false;
+    let report = watched(link, 130, |elapsed| {
+        if elapsed >= 30_000 && !sent {
+            sent = true;
+            let frame = Frame { bytes: vec![1] };
+            inbox.borrow_mut().push_back((NodeId(key(NODE_B).0), frame));
+        }
+    });
+    let b = b_short();
+    let mut expected: Vec<String> = [0, 10, 20]
+        .map(|s| format!("voisin {b} : rien reçu depuis le démarrage ({s} s)"))
+        .to_vec();
+    expected.extend((0..9).map(|n| format!("voisin {b} : reçu il y a {} s", n * 10)));
+    expected.extend([90, 100].map(|s| format!("voisin {b} : silencieux depuis {s} s")));
+    assert_eq!(lines(&report, "voisin"), expected, "{report}");
+}
+
+#[test]
+fn five_quiet_minutes_show_no_false_silence() {
+    let dir = trial();
+    let link = wire();
+    let neighbor = Wire {
+        me: NodeId(key(NODE_B).0),
+        inbox: link.outbox.clone(),
+        outbox: link.inbox.clone(),
+    };
+    let (mut b, _writes) = peer(
+        &dir.join("b/identity.key"),
+        &dir.join("b/rights.toml"),
+        key(NODE_A),
+        neighbor,
+        MemStore::new(),
+    );
+    let report = watched(link, 300, |elapsed| {
+        b.step(HostTime::new(UnixMillis(START + elapsed), Millis(elapsed)))
+            .expect("voisin");
+    });
+    assert!(!report.contains("silencieux"), "{report}");
+    let ages: Vec<u64> = lines(&report, "voisin")
+        .iter()
+        .filter_map(|line| {
+            line.split_once("reçu il y a ")?
+                .1
+                .split_once(" s")?
+                .0
+                .parse()
+                .ok()
+        })
+        .collect();
+    assert!(ages.len() >= 30, "{report}");
+    assert!(ages.iter().all(|&age| age <= 31), "{ages:?}");
+}
+
+/// Le nœud `a` sur un vrai lien chiffré, en boucle locale, et ses lignes sur `b` pendant 100 s.
+/// `other_key` : `b` tourne avec une autre clé partagée ; sinon il est absent.
+fn over_udp(other_key: bool) -> String {
+    let dir = trial();
+    let sockets = [(); 2].map(|()| UdpSocket::bind("127.0.0.1:0").expect("port"));
+    let [to_a, to_b] = sockets.each_ref().map(|s| s.local_addr().expect("adresse"));
+    for (node, default, remote) in [("a", 7401, to_b), ("b", 7400, to_a)] {
+        let file = dir.join(node).join("node.toml");
+        let text = std::fs::read_to_string(&file).expect("configuration");
+        let line = format!("remote = \"127.0.0.1:{default}\"");
+        assert!(text.contains(&line));
+        write(
+            &file,
+            text.replace(&line, &format!("remote = \"{remote}\"")),
+        );
+    }
+    if other_key {
+        write(&dir.join("b/link.key"), common::seed(7));
+    }
+    let open = |node: &str, socket| {
+        let config = Config::from_file(dir.join(node).join("node.toml")).expect("configuration");
+        let link = config.open_link_on(socket, &mut Vec::new()).expect("lien");
+        (config, link)
+    };
+    let [socket_a, socket_b] = sockets;
+    let (config_a, link_a) = open("a", socket_a);
+    let mut b = other_key.then(|| {
+        let (config, link) = open("b", socket_b);
+        config
+            .assemble(
+                link,
+                MemStore::new(),
+                NodeId(key(NODE_A).0),
+                clock as fn() -> UnixMillis,
+            )
+            .expect("assemblage")
+    });
+    let (link, sight) = Watched::new(link_a);
+    let mut a = config_a
+        .assemble(
+            link,
+            MemStore::new(),
+            NodeId(key(NODE_B).0),
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        let elapsed = waits.iter().map(Duration::as_millis).sum::<u128>();
+        let elapsed = u64::try_from(elapsed).expect("durée");
+        if let Some(b) = &mut b {
+            b.node
+                .step(HostTime::new(UnixMillis(START + elapsed), Millis(elapsed)))
+                .expect("voisin");
+        }
+        elapsed > 100_000
+    });
+    let mut report = Vec::new();
+    run(
+        &mut a,
+        || {},
+        &paths(),
+        &mut host,
+        &mut Status::new(NodeId(key(NODE_B).0), sight, || None),
+        &mut report,
+    )
+    .expect("boucle");
+    String::from_utf8(report).expect("UTF-8")
+}
+
+#[test]
+fn a_wrong_key_is_told_apart_from_an_absent_neighbor() {
+    let hint = "(quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux nœuds)";
+    let b = b_short();
+
+    let absent = over_udp(false);
+    assert_eq!(
+        lines(&absent, "voisin").last().copied(),
+        Some(format!("voisin {b} : silencieux depuis 100 s").as_str()),
+        "{absent}"
+    );
+
+    let wrong = over_udp(true);
+    let said = lines(&wrong, "voisin");
+    let last = said.last().expect("ligne");
+    assert!(
+        last.starts_with(&format!(
+            "voisin {b} : silencieux depuis 100 s ; sceau faux "
+        )),
+        "{wrong}"
+    );
+    assert!(last.ends_with(hint), "{wrong}");
+    // Avant 90 s, les refus se voient sans la conclusion.
+    let early = said
+        .iter()
+        .find(|line| line.contains("(80 s)"))
+        .expect("80 s");
+    assert!(early.contains(" ; sceau faux "), "{wrong}");
+    assert!(!early.contains(hint), "{wrong}");
+}
+
+type Tak = (ClientStatus, Refusals);
+
+/// Les lignes `serveur TAK` dites à chacun des états `states`, tenus 10 s chacun.
+fn tak_lines(states: &[Tak]) -> Vec<String> {
+    let current = Cell::new(states[0]);
+    let mut running = node_a(wire());
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        let elapsed = waits.iter().map(Duration::as_millis).sum::<u128>();
+        let at = usize::try_from(elapsed / 10_000).expect("rang");
+        match states.get(at) {
+            Some(state) => current.set(*state),
+            None => return true,
+        }
+        false
+    });
+    let mut report = Vec::new();
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut Status::new(NodeId(key(NODE_B).0), Sight::default(), || {
+            Some(current.get())
+        }),
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    let mut said: Vec<String> = lines(&report, "serveur TAK")
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    said.dedup();
+    said
+}
+
+fn tak(state: ConnectionState) -> Tak {
+    let mut client = ClientStatus::default();
+    client.state = state;
+    (client, Refusals::default())
+}
+
+#[test]
+fn the_status_shows_connection_received_published_and_refusals_by_reason() {
+    let mut connected = tak(ConnectionState::Connected);
+    connected.0.events = 12;
+    connected.0.publication.published = 34;
+    // Une fin passée ne se dit plus une fois reconnecté.
+    connected.0.last_failure = Some(ClientFailure::Closed);
+    let mut refused = connected;
+    let input = &mut refused.1;
+    (input.service, input.expired, input.future) = (1, 2, 3);
+    (input.not_newer, input.other_uid, input.uid_collision) = (4, 5, 6);
+    input.queue_full = 7;
+    let out = &mut refused.0.publication;
+    (out.replaced, out.not_cot, out.outside_area) = (1, 2, 3);
+    (out.other_uid, out.other_type, out.own_origin) = (4, 5, 6);
+    (out.expired, out.future, out.already_known, out.unwritable) = (7, 8, 9, 10);
+    let mut waiting = tak(ConnectionState::Waiting);
+    waiting.0.last_failure = Some(ClientFailure::UnknownAuthority);
+
+    assert_eq!(
+        tak_lines(&[
+            tak(ConnectionState::Connecting),
+            tak(ConnectionState::Negotiating),
+            connected,
+            refused,
+            waiting,
+        ]),
+        [
+            "serveur TAK : connexion ; reçus 0, publiés 0",
+            "serveur TAK : négociation TLS ; reçus 0, publiés 0",
+            "serveur TAK : connecté ; reçus 12, publiés 34",
+            "serveur TAK : connecté ; reçus 12, publiés 34 ; refusés : service TAK 1, périmés 2, \
+             datés dans le futur 3, pas plus récents 4, autre UID 5, collision d'UID 6, file \
+             pleine 7 ; non publiés : remplacés 1, contenu illisible 2, hors de l'espace 3, autre \
+             UID 4, type non publié 5, venus de ce serveur 6, périmés 7, datés dans le futur 8, \
+             déjà connus 9, non écrivables 10",
+            "serveur TAK : attente ; reçus 0, publiés 0 ; dernière fin : certificat serveur d'une \
+             autorité inconnue",
+        ]
+    );
+}
+
+/// Tous les événements refusés à la lecture : sans ce motif, le serveur passerait pour calme.
+#[test]
+fn the_status_counts_the_unreadable_events_of_a_connected_server_as_refused() {
+    let mut unreadable = tak(ConnectionState::Connected);
+    unreadable.0.rejected_events = 3;
+    assert_eq!(
+        tak_lines(&[unreadable]),
+        ["serveur TAK : connecté ; reçus 0, publiés 0 ; refusés : illisibles 3"]
+    );
+}
+
+/// L'arrêt vient 40 ms après la première ligne : retenu jusque-là, le changement serait perdu.
+#[test]
+fn a_change_just_before_the_stop_is_still_said() {
+    let current = Cell::new(tak(ConnectionState::Connecting));
+    let mut running = node_a(wire());
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        current.set(tak(ConnectionState::Connected));
+        waits.len() == 2
+    });
+    let mut report = Vec::new();
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut Status::new(NodeId(key(NODE_B).0), Sight::default(), || {
+            Some(current.get())
+        }),
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    assert_eq!(
+        lines(&report, "serveur TAK"),
+        [
+            "serveur TAK : connexion ; reçus 0, publiés 0",
+            "serveur TAK : connecté ; reçus 0, publiés 0",
+        ]
+    );
+}
+
+#[test]
+fn the_status_says_when_the_object_limit_is_reached() {
+    let full = |received, to_publish| {
+        let mut state = tak(ConnectionState::Connected);
+        state.1.too_many_uids = received;
+        state.0.publication.too_many_uids = to_publish;
+        state
+    };
+    let limit = |count| {
+        format!(
+            "serveur TAK : {count} refus d'objets neufs, 1024 objets déjà suivis ; ceux dont la \
+             validité est longue gardent leur place, même après un redémarrage"
+        )
+    };
+    let connected = "serveur TAK : connecté ; reçus 0, publiés 0".to_owned();
+    assert_eq!(tak_lines(&[full(0, 0)]), std::slice::from_ref(&connected));
+    for (received, to_publish, count) in [(2, 0, 2), (0, 3, 3), (2, 3, 5)] {
+        assert_eq!(
+            tak_lines(&[full(received, to_publish)]),
+            [connected.clone(), limit(count)]
+        );
+    }
+}
+
+/// Le journal porte la révocation du nœud `a` : son écriture est refusée. La trame d'ouverture
+/// ne part pas.
+#[test]
+fn a_rejected_write_and_a_failed_send_are_shown() {
+    let horizon = Hlc::from_raw((START - 60_000) << 16);
+    let (entity, payload) =
+        matrix::mx_registry::revocation("t1", &key(NODE_A), horizon).expect("révocation");
+    let revocation = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw((START - 1_000) << 16),
+        key(ADMIN),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération");
+    let mut store = MemStore::new();
+    let sealed = seal(&revocation, &signer(ADMIN)).expect("scellement");
+    store
+        .insert(open(sealed).expect("ouverture"))
+        .expect("insertion");
+    let mut running = Config::from_file(trial().join("a/node.toml"))
+        .expect("configuration")
+        .assemble(
+            Deaf,
+            store,
+            NodeId(key(NODE_B).0),
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    running
+        .input
+        .offer(observation("refuse", START))
+        .expect("file");
+    let mut host = Virtual::new(|_: &[Duration]| true);
+    let mut report = Vec::new();
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut quiet_status(),
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    let rejected = lines(&report, "écriture refusée (/t1/c1/obs/cot/");
+    assert_eq!(rejected.len(), 1, "{report}");
+    assert!(
+        rejected[0].ends_with(
+            " ; comparer le fichier des droits des deux nœuds (`sha256sum`), le théâtre et l'heure"
+        ),
+        "{report}"
+    );
+    assert_eq!(lines(&report, "trame non envoyée").len(), 1, "{report}");
 }

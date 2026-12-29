@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matrix::mx_core::{Millis, UnixMillis};
-use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
-use matrix::{Action, EngineError, HostTime, Node, NodeError, Notice};
-use mx_adapter_cot::CotOutput;
+use matrix::ports::{Store, StoreError, Transport, TransportError};
+use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
+
+use crate::hex::encode;
+use crate::status::Status;
+use crate::Assembled;
 
 /// Attente la plus longue entre deux pas.
 pub const STEP_PERIOD: Millis = Millis(20);
@@ -25,11 +28,12 @@ pub trait Host {
     fn wait(&mut self, duration: Duration);
 }
 
-/// Les deux fichiers que les messages de la boucle nomment.
+/// Les fichiers que les messages de la boucle nomment.
 #[derive(Debug, Clone, Copy)]
 pub struct Paths<'a> {
     pub config: &'a Path,
     pub journal: &'a Path,
+    pub rights: &'a Path,
 }
 
 /// Boucle arrêtée sur une panne.
@@ -44,29 +48,119 @@ pub enum RunError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Cause {
+enum Topic {
     Send(Discriminant<TransportError>),
     Engine(Discriminant<EngineError>),
+    Write(Discriminant<EngineError>),
+    Clock(Discriminant<ClockFault>),
+    UnknownPeer,
+}
+
+/// La ligne que dit un avis, et la cause sous laquelle la répéter au plus une fois par
+/// [`REPEAT`] ; sans cause, elle est toujours dite. `None` : rien à dire.
+fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, String)> {
+    Some(match notice {
+        Notice::SendFailed { error, .. } => (
+            Some(Topic::Send(discriminant(error))),
+            match error {
+                TransportError::Closed => {
+                    format!("lien fermé ({error}) : plus rien ne part vers le voisin ; relancer mx-node")
+                }
+                _ => format!(
+                    "trame non envoyée au voisin : {error} ; vérifier `link.remote` dans {:?} et \
+                     le réseau",
+                    paths.config
+                ),
+            },
+        ),
+        // Panne du stockage : l'écriture a pu être enregistrée en partie, et le nœud s'arrête.
+        Notice::WriteRejected {
+            write,
+            error: EngineError::Store(cause),
+        } => (
+            None,
+            format!(
+                "écriture non confirmée ({}) : {cause} ; le nœud s'arrête : vérifier la place libre \
+                 et les droits du dossier du journal {:?}",
+                write.entity.as_str(),
+                paths.journal
+            ),
+        ),
+        Notice::WriteRejected { write, error } => (
+            Some(Topic::Write(discriminant(error))),
+            format!(
+                "écriture refusée ({}) : {error} ; comparer le fichier des droits des deux nœuds \
+                 (`sha256sum`), le théâtre et l'heure",
+                write.entity.as_str()
+            ),
+        ),
+        Notice::Action(Action::ClockFault(fault)) => (
+            Some(Topic::Clock(discriminant(fault))),
+            format!(
+                "horloge suspecte ({}) : corriger l'heure. Redémarrer mx-node ne suffit que si \
+                 elle était en RETARD (mode d'emploi, « Heure »)",
+                clock_sense(*fault)
+            ),
+        ),
+        Notice::UnknownPeer(_) => (
+            Some(Topic::UnknownPeer),
+            "trame d'un émetteur non déclaré écartée".to_owned(),
+        ),
+        Notice::RevocationIneffective(key) => (
+            None,
+            format!(
+                "révocation sans effet : la clé {} n'est PAS révoquée par cette opération ; la \
+                 faire signer par assez de clés d'administration déclarées dans {:?}, ou le quota \
+                 de révocations est dépassé",
+                encode(&key.0),
+                paths.rights
+            ),
+        ),
+        Notice::PromotedKeyOpIgnored { key, .. } => (
+            None,
+            format!(
+                "opération de registre ignorée pour la clé d'administration {}",
+                encode(&key.0)
+            ),
+        ),
+        _ => return None,
+    })
+}
+
+/// En secondes entières, le sens écrit par l'écart.
+fn clock_sense(fault: ClockFault) -> String {
+    match fault {
+        ClockFault::BelowFloor { .. } => "sous le plancher".to_owned(),
+        ClockFault::Jump { deviation_ms } => format!("saut de {} s", deviation_ms / 1_000),
+        ClockFault::LocalLate { offset_ms } => {
+            format!("retard d'environ {} s", offset_ms / 1_000)
+        }
+        ClockFault::LocalEarly { offset_ms } => {
+            format!("avance d'environ {} s", offset_ms / 1_000)
+        }
+        // L'énumération peut grandir.
+        _ => "sens inconnu".to_owned(),
+    }
 }
 
 /// Lignes déjà dites : instant de la dernière, et occurrences tues depuis.
 #[derive(Debug, Default)]
-struct Repeats(HashMap<Cause, (Millis, u64)>);
+struct Repeats(HashMap<Topic, (Millis, u64)>);
 
 impl Repeats {
-    /// Écrit `line`, au plus une fois par [`REPEAT`] pour une même `cause`, avec le nombre
+    /// Écrit `line`, au plus une fois par [`REPEAT`] pour un même `topic`, avec le nombre
     /// d'occurrences que la ligne représente s'il dépasse un. Les occurrences tues et jamais
     /// suivies d'une autre ne sont pas dites.
-    fn say(&mut self, report: &mut dyn Write, cause: Cause, now: Millis, line: &str) {
+    fn say(&mut self, report: &mut dyn Write, topic: Topic, now: Millis, line: &str) {
         let mut times = 1;
-        if let Some((said, held)) = self.0.get_mut(&cause) {
+        if let Some((said, held)) = self.0.get_mut(&topic) {
             if now.0.saturating_sub(said.0) < REPEAT.0 {
                 *held = held.saturating_add(1);
                 return;
             }
             times = held.saturating_add(1);
         }
-        self.0.insert(cause, (now, 0));
+        self.0.insert(topic, (now, 0));
         if times > 1 {
             say(
                 report,
@@ -79,7 +173,7 @@ impl Repeats {
 }
 
 /// Une ligne préfixée. Une sortie fermée n'arrête pas le nœud.
-fn say(report: &mut dyn Write, line: &str) {
+pub(crate) fn say(report: &mut dyn Write, line: &str) {
     let _ = writeln!(report, "mx-node : {line}");
 }
 
@@ -91,40 +185,41 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
     (left > 0).then(|| Duration::from_millis(left))
 }
 
-/// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
-/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les trames non
-/// envoyées et les erreurs du moteur sont écrites dans `report`.
+/// Fait tourner le nœud d'`assembled` jusqu'à ce que `host` demande l'arrêt, puis appelle
+/// `stop_client` et arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de sa sortie
+/// vers TAK. Les écritures refusées ou non confirmées, les trames non envoyées ou d'un émetteur non
+/// déclaré, les horloges suspectes, les opérations de registre sans effet et les erreurs du moteur
+/// sont écrites dans `report`, avec les lignes de `status`.
 ///
-/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
-/// autres avis du nœud, dont les écritures refusées, sont ignorés.
+/// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
+///
+/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`matrix::Node::shutdown`]). Les
+/// autres avis du nœud sont ignorés, et un refus chez le voisin n'est pas connu ici.
 ///
 /// # Errors
 ///
 /// [`RunError::Storage`] si le stockage échoue, pendant un pas ou pendant l'arrêt :
 /// `stop_client` a alors été appelé.
-pub fn run<A: Adapter, T: Transport, S: Store>(
-    node: &mut Node<A, T, S>,
-    output: &CotOutput,
+pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+    assembled: &mut Assembled<T, S, C>,
     stop_client: impl FnOnce(),
     paths: &Paths<'_>,
     host: &mut impl Host,
+    status: &mut Status<'_>,
     report: &mut dyn Write,
 ) -> Result<(), RunError> {
+    let Assembled { node, output, .. } = assembled;
     let mut repeats = Repeats::default();
     let apply =
         |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
             for notice in notices {
-                match notice {
-                    Notice::Action(Action::Retract(entity)) => output.retract(&entity),
-                    Notice::SendFailed { error, .. } => {
-                        let line = format!(
-                            "trame non envoyée au voisin : {error} ; vérifier `link.remote` \
-                             dans {:?} et le réseau",
-                            paths.config
-                        );
-                        repeats.say(report, Cause::Send(discriminant(&error)), now, &line);
-                    }
-                    _ => {}
+                if let Notice::Action(Action::Retract(entity)) = &notice {
+                    output.retract(entity);
+                }
+                match notice_line(&notice, paths) {
+                    Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
+                    Some((None, line)) => say(report, &line),
+                    None => {}
                 }
             }
         };
@@ -132,6 +227,7 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
         journal: paths.journal.to_owned(),
         error,
     };
+    status.say(host.now().monotonic, report);
     while !host.stop_requested() {
         let now = host.now();
         let pause = match node.step(now) {
@@ -150,7 +246,7 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
                     let line = format!("erreur du moteur, le nœud continue : {cause}");
                     repeats.say(
                         report,
-                        Cause::Engine(discriminant(cause)),
+                        Topic::Engine(discriminant(cause)),
                         now.monotonic,
                         &line,
                     );
@@ -158,10 +254,12 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
                 Some(Duration::from_millis(STEP_PERIOD.0))
             }
         };
+        status.say(now.monotonic, report);
         if let Some(duration) = pause {
             host.wait(duration);
         }
     }
+    status.flush(host.now().monotonic, report);
     say(report, "arrêt demandé : client TAK puis nœud");
     stop_client();
     let now = host.now();
@@ -184,6 +282,8 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
 
 #[cfg(test)]
 mod tests {
+    use matrix::mx_core::{NodeId, OpId, PublicKey};
+
     use super::*;
 
     #[test]
@@ -199,13 +299,108 @@ mod tests {
         }
     }
 
+    fn key(byte: u8) -> PublicKey {
+        PublicKey([byte; 32])
+    }
+
+    #[test]
+    fn each_notice_of_the_node_has_its_line() {
+        let paths = Paths {
+            config: Path::new("c"),
+            journal: Path::new("j"),
+            rights: Path::new("r"),
+        };
+        let line = |notice| notice_line(&notice, &paths).map(|(_, line)| line);
+        assert_eq!(
+            line(Notice::RevocationIneffective(key(0xab))).as_deref(),
+            Some(
+                format!(
+                    "révocation sans effet : la clé {} n'est PAS révoquée par cette opération ; la \
+                     faire signer par assez de clés d'administration déclarées dans \"r\", ou le \
+                     quota de révocations est dépassé",
+                    "ab".repeat(32)
+                )
+                .as_str()
+            )
+        );
+        let ignored = Notice::PromotedKeyOpIgnored {
+            key: key(0xcd),
+            op: OpId([1; 32]),
+        };
+        assert_eq!(
+            line(ignored),
+            Some(format!(
+                "opération de registre ignorée pour la clé d'administration {}",
+                "cd".repeat(32)
+            ))
+        );
+        let closed = Notice::SendFailed {
+            to: NodeId([9; 32]),
+            error: TransportError::Closed,
+        };
+        assert_eq!(
+            line(closed),
+            Some(format!(
+                "lien fermé ({}) : plus rien ne part vers le voisin ; relancer mx-node",
+                TransportError::Closed
+            ))
+        );
+        assert_eq!(
+            line(Notice::UnknownPeer(NodeId([9; 32]))).as_deref(),
+            Some("trame d'un émetteur non déclaré écartée")
+        );
+        assert_eq!(
+            line(Notice::Action(Action::ClockFault(ClockFault::Jump {
+                deviation_ms: -600_500
+            })))
+            .as_deref(),
+            Some(
+                "horloge suspecte (saut de -600 s) : corriger l'heure. Redémarrer mx-node ne \
+                 suffit que si elle était en RETARD (mode d'emploi, « Heure »)"
+            )
+        );
+        assert_eq!(
+            line(Notice::Action(Action::NoLinkFits(OpId([1; 32])))),
+            None
+        );
+    }
+
+    #[test]
+    fn each_clock_fault_says_its_direction() {
+        for (fault, sense) in [
+            (
+                ClockFault::BelowFloor {
+                    wall: UnixMillis(0),
+                    floor: UnixMillis(1),
+                },
+                "sous le plancher",
+            ),
+            (
+                ClockFault::Jump {
+                    deviation_ms: 2_000,
+                },
+                "saut de 2 s",
+            ),
+            (
+                ClockFault::LocalLate { offset_ms: 3_999 },
+                "retard d'environ 3 s",
+            ),
+            (
+                ClockFault::LocalEarly { offset_ms: 4_000 },
+                "avance d'environ 4 s",
+            ),
+        ] {
+            assert_eq!(clock_sense(fault), sense);
+        }
+    }
+
     #[test]
     fn a_repeated_cause_is_said_once_in_10_s_with_its_count() {
         let mut repeats = Repeats::default();
         let mut report = Vec::new();
-        let send = Cause::Send(discriminant(&TransportError::Closed));
-        let other = Cause::Send(discriminant(&TransportError::Unreachable));
-        for (cause, at) in [
+        let send = Topic::Send(discriminant(&TransportError::Closed));
+        let other = Topic::Send(discriminant(&TransportError::Unreachable));
+        for (topic, at) in [
             (send, 0),
             (send, 1),
             (other, 2),
@@ -213,7 +408,7 @@ mod tests {
             (send, 10_000),
             (send, 20_000),
         ] {
-            repeats.say(&mut report, cause, Millis(at), "perdue");
+            repeats.say(&mut report, topic, Millis(at), "perdue");
         }
         assert_eq!(
             String::from_utf8(report).expect("UTF-8"),

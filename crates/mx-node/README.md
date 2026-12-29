@@ -8,9 +8,8 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
 
 - **mx ne transmet ni alerte, ni évacuation, ni dessin, ni itinéraire. Ne pas compter sur lui pour
   l'urgence.** Seuls passent les objets CoT de position.
-- **Aucune ligne d'état.** `mx-node` ne dit pas encore si le voisin ou le serveur TAK répondent, ni
-  ce qui est refusé : une mauvaise clé, un voisin absent, un serveur injoignable ou une horloge
-  fausse ne se voient pas.
+- **L'état ne dit pas tout.** Ce qu'un voisin refuse d'une écriture d'ici n'est pas connu ici
+  (#607), et à deux nœuds une heure fausse peut ne donner aucune alerte (voir « Heure »).
 - **Heure.** Lancer le nœud seulement une fois l'heure synchronisée. À deux nœuds, une heure fausse
   peut ne donner aucune alerte : comparer `date -u` sur les deux machines. Redémarrer ne suffit que
   pour une heure qui était en retard. Après une avance de plus de 10 minutes, attendre que l'heure
@@ -28,7 +27,9 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
   (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux (ci-dessous).
 - La boucle se réveille toutes les 20 ms : consommation au repos à revoir avant les appareils sur
   batterie.
-- Après l'arrêt d'un nœud, reposer les repères : OpenTAKServer ne les renvoie pas, `taky` si.
+- Après l'arrêt d'un nœud, reposer les repères : un serveur ne renvoie pas forcément à `mx-node`
+  ceux posés pendant l'arrêt. `taky` les renvoie ; OpenTAKServer a rendu un objet après 5 s et 40 s
+  d'arrêt, mais pas avant la première connexion ; un arrêt long n'a pas été essayé.
 
 ## Lancer et arrêter
 
@@ -40,27 +41,34 @@ target/release/mx-node run a/node.toml    # reste au premier plan
 
 Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
 sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec son seul voisin ; une trame que le système refuse d'envoyer et une
-erreur du moteur sont dites au plus une fois par 10 s.
+le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les avis du nœud (« Lire
+l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
-lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Un tube
-déjà plein au démarrage, lui, bloque encore le nœud, et `SIGTERM` reste alors sans effet : lire la
-sortie, ou `kill -9`.
+lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Il sort
+avant les lignes encore en attente (64 au plus), qui sont anciennes et sans date : un « reçu il y a
+3 s » lu alors ne décrit pas l'état présent. Un tube déjà plein au démarrage, lui, bloque encore le
+nœud, et `SIGTERM` reste alors sans effet : lire la sortie, ou `kill -9`. Une ligne que la sortie
+refuse (tube fermé) est perdue sans être comptée.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
-Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
+Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Une sortie
+d'erreur bloquée ajoute jusqu'à 1 s à l'arrêt, le temps d'attendre les dernières lignes. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 
 **Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
 cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
-une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire.
+une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle est tenue pour lue dès
+qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
 invisible (#607).
+
+**Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
+est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
 
 **Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
 `docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
@@ -70,6 +78,72 @@ fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
 
 Le journal et son `.lock` sont créés avec les droits par défaut du système, souvent lisibles par
 d'autres, et le journal porte les objets en clair : le garder dans un dossier en mode 0700.
+
+## Lire l'état
+
+Toutes les 10 s, et quand l'état change (voisin entendu ou silencieux, connexion au serveur), au
+plus une fois par seconde hors arrêt : un état qui dure moins d'une seconde peut ne pas paraître.
+
+```text
+mx-node : voisin 4f1f2233 : reçu il y a 3 s
+mx-node : serveur TAK : connecté ; reçus 12, publiés 4
+```
+
+Le voisin est désigné par les 8 premiers chiffres de sa clé publique. Les compteurs partent de
+zéro à chaque lancement, et ne disent rien de ce que le voisin ou le serveur ont reçu.
+
+Cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans. Un état qui change sans
+cesse, ou la borne d'objets atteinte, en donne davantage, 260 000 au plus (trois par seconde). Si
+la sortie d'erreur va dans un fichier, prévoir sa rotation.
+
+**Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
+« silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
+`external`, tout datagramme venu de `link.remote` compte comme reçu, sans preuve de son auteur.
+Au réveil d'une machine endormie, une ligne « silencieux » peut sortir avant la première trame : la
+veille compte dans le silence.
+Les compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
+différent), ancienne époque, rejouées, sceau faux (clé partagée ou `link.neighbor` différents),
+autre source (datagramme d'une autre adresse que `link.remote`), envois perdus, erreurs de
+réception.
+
+- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux », « clé inconnue »,
+  « ancienne époque » ni « autre source » neufs. Vérifier qu'il tourne, `link.listen`,
+  `link.remote` et le pare-feu.
+- **« autre source » en hausse** : des datagrammes arrivent d'une autre adresse que `link.remote`,
+  et le voisin n'est peut-être pas absent : vérifier `link.remote` ici et `link.listen` chez lui.
+- **« ancienne époque » en hausse** : il arrive des trames d'une époque antérieure à la dernière
+  reçue. Ce sont des trames rejouées, ou le fichier d'époque du voisin a été restauré : dans ce cas,
+  changer la clé partagée sur les deux nœuds, arrêtés, puis les relancer (« Changer la clé
+  partagée »).
+- **Mauvaise clé** : « silencieux » et « sceau faux » (ou « clé inconnue ») en hausse, puis
+  « quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux
+  nœuds ».
+
+**Serveur TAK** (avec une section `[tak]`). État : « connexion », « négociation TLS », « connecté »,
+« attente » entre deux essais. Hors de « connecté », « dernière fin » dit pourquoi l'essai ou la
+connexion précédente a pris fin ; `check` ne le voit pas, puisqu'il ne connecte rien. Un serveur
+calme est coupé au bout de 5 minutes de silence puis repris : ce n'est pas une panne. « refusés »
+compte ce que le nœud n'a pas pris du serveur (« autre UID » y compte aussi des publications du
+nœud ou des relectures du journal), « non publiés » ce qu'il ne lui envoie pas, par
+motif. « illisibles » (événement hors de la forme ou des bornes CoT, une latitude de 999 par
+exemple) laisse la connexion ouverte ; « service TAK » (messages `t-x-…`), « pas plus récents » et
+« venus de ce serveur » sont ordinaires. La ligne « refus d'objets neufs » dit que la borne de
+1 024 objets est atteinte (Limites).
+
+**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s et par
+cause, avec le nombre de fois.
+
+| Ligne | Que faire |
+|---|---|
+| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
+| « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
+| « horloge suspecte » | corriger l'heure (« Heure ») |
+| « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
+| « opération de registre ignorée » | la clé visée est devenue clé d'administration |
+| « trame d'un émetteur non déclaré » | ne sort pas avec `mx-node` : un datagramme d'une autre source est compté « autre source » (« Voisin ») |
+| « trame non envoyée » | vérifier `link.remote` et le réseau |
+| « lien fermé » | relancer `mx-node` |
+| « erreur du moteur » | le nœud continue ; garder la ligne |
 
 ## Commandes
 
@@ -110,8 +184,9 @@ sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, 
 `link.listen` et `link.remote`.
 
 Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
-`chmod 600 identity.key link.key`. La clé d'administration signe les droits : qui la détient peut tout
-ouvrir. Aucun nœud ne la lit ; la ranger ailleurs, hors ligne.
+`chmod 600 identity.key link.key` et `chmod go-w node.toml rights.toml`.
+La clé d'administration signe les droits : qui la détient peut tout ouvrir. Aucun nœud ne la lit ;
+la ranger ailleurs, hors ligne.
 
 ## Les fichiers
 
@@ -119,6 +194,17 @@ Les clés ne doivent être lisibles que par leur propriétaire (mode 0600 ou 040
 clé que le groupe ou les autres peuvent lire ou modifier est refusée. Hors d'Unix, les droits
 d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais affiché ; un chemin
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
+
+Sont aussi refusés : une clé partagée de 32 octets identiques ; une clé partagée au même contenu que
+l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur les deux) ; un
+`link.neighbor` tout à zéro ; un `link.remote` où rien ne peut être envoyé au voisin (égal à
+`link.listen`, adresse nulle, de diffusion ou de groupe, port 0). La boucle locale reste permise,
+pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. N'est pas
+reconnue non plus une adresse de cette machine dans `link.remote`, au port de `link.listen`, quand
+celle-ci écoute sur `0.0.0.0` ou `[::]` (par exemple `0.0.0.0:7400` et `127.0.0.1:7400`) : le nœud
+s'écrit à lui-même et n'entend pas le voisin, avec « sceau faux » en hausse en `aead_psk`, « reçu »
+en `external`. Au démarrage et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier
+ordinaire est refusé.
 
 Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
 modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
@@ -245,15 +331,19 @@ confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
-`check` et `reset-epoch` refusent qu'un de ces fichiers soit un autre d'entre eux ou un autre fichier
-désigné par la configuration (identité, clé partagée, droits, fichiers TAK, ou la configuration
-elle-même), qu'un de ces fichiers soit un lien symbolique sans cible, et que son dossier soit
-introuvable, ou que ce dossier ou le fichier présent ne se résolve pas (chemin réel trop long pour le
-système, par exemple). Les chemins sont comparés
-une fois résolus (`..`, liens symboliques, et liens durs sous Unix seulement). Deux fichiers
-seulement lus peuvent être le même. **Ne sont pas vus** deux noms qui ne diffèrent que par la casse,
-pour un fichier pas encore créé, sur un système de fichiers qui l'ignore. Les autres fichiers de la
-machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
+`check` et `reset-epoch` refusent qu'un de ces fichiers :
+
+- soit un autre d'entre eux, ou un autre fichier désigné par la configuration (identité, clé
+  partagée, droits, fichiers TAK, ou la configuration elle-même) ;
+- soit un lien symbolique sans cible ;
+- soit écrit avec une barre finale, ou dans un dossier introuvable ;
+- ne se résolve pas, lui ou son dossier (chemin réel trop long pour le système, accès refusé).
+
+Les chemins sont comparés une fois résolus (`..`, liens symboliques, et liens durs sous Unix
+seulement). Deux fichiers seulement lus peuvent être le même. **Ne sont pas vus**, pour un fichier
+pas encore créé, deux noms qui ne diffèrent que par la casse sur un système de fichiers qui
+l'ignore, et un même dossier monté à deux endroits ; ni un lien créé après la lecture. Les autres
+fichiers de la machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
 
 Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
 que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
@@ -297,12 +387,13 @@ Autres limites du mode à clé partagée :
 - après un redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
 - les copies de la clé faites par `mx-node` ne sont pas effacées de la mémoire ;
 - l'adresse source d'un datagramme n'est pas authentifiée ; le sceau, lui, l'est ;
-- **une mauvaise clé est silencieuse** : rien n'arrive, et seul le compteur `unauthenticated` du
-  lien monte.
+- **une mauvaise clé ne donne aucune erreur** : rien n'arrive, et seules les lignes d'état le
+  montrent (« sceau faux »).
 
 ## Limites du journal
 
-- Il n'est pas purgé : les objets d'état et les opérations de la cellule `_mx` s'y accumulent, sur
+- Il n'est pas purgé : les objets d'état, les opérations de la cellule `_mx` et les observations
+  dont le nom est toujours neuf (seule la dernière de chaque nom est gardée) s'y accumulent, sur
   disque et en mémoire, sans quota (L-35 de `docs/LIMITES.md`). Un disque plein arrête le nœud ;
   surveiller la place libre et la mémoire.
 - Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au
@@ -321,7 +412,8 @@ n'authentifie rien, et mx ne détecte pas un mauvais réglage.
 `Config::from_toml` lit la même configuration depuis un texte, avec le dossier d'où partent les
 chemins relatifs. À la différence de `Config::from_file`, qu'emploient les commandes, elle ne compare
 aucun fichier au fichier de configuration : un `epoch_file` qui le désigne n'est pas refusé, et
-`reset_epoch` l'écraserait. La configuration désigne toujours les clés et les droits par des
+`reset_epoch` l'écraserait ; un fichier de configuration nommé comme le `.new` du journal ou de
+l'époque est effacé à l'ouverture. La configuration désigne toujours les clés et les droits par des
 fichiers : les secrets restent hors d'elle.
 
 Sources TAK : section « Serveurs » de la documentation de `mx-adapter-cot`.

@@ -83,6 +83,23 @@ fn rights_prints_the_content_in_clear() {
     assert!(!stdout.contains(&hex(&seed(ADMIN))));
 }
 
+#[cfg(unix)]
+#[test]
+fn check_escapes_the_journal_path() {
+    let dir = trial().join("a");
+    set(&dir, "journal", "j\\u001b[31m\\nx");
+    let file = dir.join("node.toml");
+    let (output, stdout, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
+    assert!(output.status.success(), "{stderr}");
+    let journal = dir.join("j\u{1b}[31m\nx");
+    assert!(
+        stdout.contains(&format!("Journal : {journal:?}, non ouvert")),
+        "{stdout}"
+    );
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "{stdout}");
+}
+
 #[test]
 fn check_says_what_it_did_not_do() {
     let file = trial().join("a/node.toml");
@@ -535,6 +552,32 @@ fn a_written_file_whose_folder_cannot_be_resolved_is_refused() {
     std::os::unix::fs::symlink("s/s/s/j", dir.join("journal.redb")).expect("lien");
     let file = dir.join("node.toml");
     refused(&dir, &file, UNRESOLVED, "journal lié");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_written_file_in_a_forbidden_folder_is_refused_with_the_rights_to_fix() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = node_without_journal(true);
+    let closed = dir.join("ferme");
+    std::fs::create_dir(&closed).expect("dossier");
+    let mode = |mode| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode));
+    mode(0o000).expect("mode");
+    // L'administrateur passe outre les droits : rien à voir sous son compte.
+    if std::fs::read_dir(&closed).is_err() {
+        set(&dir, "journal", "ferme/j");
+        let (output, _, stderr) = mx_node(&["check".as_ref(), dir.join("node.toml").as_ref()]);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert_eq!(
+            stderr,
+            format!(
+                "mx-node : {:?} : accès refusé à ce chemin, et le nœud y écrit : donner à ce \
+                 compte les droits sur ce dossier et ceux qui le contiennent\n",
+                closed.join("j")
+            )
+        );
+    }
+    mode(0o700).expect("mode");
 }
 
 /// Un dossier absent, faute la plus courante, est jugé avant la résolution des chemins.

@@ -1,7 +1,8 @@
 //! Du fichier de configuration au nœud qui tourne : lien, journal, avertissement de remise à
 //! zéro, client TAK, boucle.
 
-use std::io::{self, Write};
+use std::cell::RefCell;
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -10,27 +11,12 @@ use matrix::ports::StoreError;
 use mx_adapter_cot::CotClient;
 use mx_store_redb::{RedbOpenError, ResetReport};
 
+use crate::cause::Cause;
 use crate::clock::wall_time;
 use crate::report::Report;
 use crate::run::{run, Host, Paths, RunError};
+use crate::status::{Status, Watched};
 use crate::{AssembleError, Config, ConfigError, LinkError};
-
-/// La cause d'une erreur du système, en français.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cause(pub io::ErrorKind);
-
-impl core::fmt::Display for Cause {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.0 {
-            io::ErrorKind::PermissionDenied => f.write_str("accès refusé"),
-            io::ErrorKind::AddrInUse => f.write_str("adresse déjà employée"),
-            io::ErrorKind::AddrNotAvailable => {
-                f.write_str("adresse indisponible sur cette machine")
-            }
-            kind => write!(f, "erreur système ({kind})"),
-        }
-    }
-}
 
 /// Nœud non lancé, ou arrêté sur une panne.
 #[derive(Debug, thiserror::Error)]
@@ -64,8 +50,8 @@ pub enum StartError {
     },
     #[error(
         "journal {journal:?} refusé : {error} ; mx-node ne démarre pas et n'y a pas touché. \
-         Vérifier que ce dossier est bien celui de ce nœud (identité, théâtre) et les droits du \
-         fichier"
+         Vérifier que ce dossier est bien celui de ce nœud (identité, théâtre), les droits du \
+         fichier, la place libre et le disque"
     )]
     JournalRefused {
         journal: PathBuf,
@@ -86,7 +72,10 @@ pub enum StartError {
     Assemble(#[from] AssembleError),
     #[error("client TAK impossible à lancer : {0}")]
     Client(Cause),
-    #[error("fil de la sortie d'erreur impossible à lancer : {0}")]
+    #[error(
+        "fil de la sortie d'erreur impossible à lancer : {0} ; vérifier le nombre de processus \
+         permis (`ulimit -u`) et la mémoire libre, puis relancer"
+    )]
     Report(Cause),
     #[error(transparent)]
     Run(#[from] RunError),
@@ -130,6 +119,10 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     let key = settings.public_key_text();
     let frame = settings.frame_bytes;
     let has_tak = settings.has_tak();
+    let rights_file = settings.rights_file.clone();
+
+    // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
+    let journal_lost = settings.lacks_its_journal();
 
     let link = settings.open_link(report).map_err(|error| match error {
         LinkError::Socket(kind) => StartError::Listen {
@@ -139,12 +132,22 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
         },
         error => StartError::Link(error),
     })?;
+    if journal_lost {
+        // Une sortie fermée n'arrête pas le nœud.
+        let _ = writeln!(
+            report,
+            "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un \
+             journal neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il \
+             tenait sont oubliés"
+        );
+    }
     let mut store = settings
         .open_journal(&link)
         .map_err(|error| refused_journal(&journal, error))?;
     if let Some(pending) = store.pending_reset().cloned() {
         announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
     }
+    let (link, sight) = Watched::new(link);
     let mut assembled =
         settings.assemble(link, store, neighbor, wall_time as fn() -> UnixMillis)?;
     let client = assembled
@@ -153,6 +156,15 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
         .map(|tak| CotClient::start(tak, assembled.input.clone()))
         .transpose()
         .map_err(|error| StartError::Client(Cause(error.kind())))?;
+    // Lu par les lignes d'état pendant la boucle, puis retiré par l'arrêt.
+    let client = RefCell::new(client);
+    let input = assembled.input.clone();
+    let mut status = Status::new(neighbor, sight, || {
+        client
+            .borrow()
+            .as_ref()
+            .map(|client| (client.status(), input.refusals()))
+    });
 
     // Une sortie fermée n'arrête pas le nœud.
     if !has_tak {
@@ -171,18 +183,19 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     let paths = Paths {
         config,
         journal: &journal,
+        rights: &rights_file,
     };
     let stop_client = || {
-        if let Some(client) = client {
+        if let Some(client) = client.borrow_mut().take() {
             client.stop();
         }
     };
     run(
-        &mut assembled.node,
-        &assembled.output,
+        &mut assembled,
         stop_client,
         &paths,
         host,
+        &mut status,
         report,
     )?;
     Ok(())
@@ -199,6 +212,8 @@ fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use matrix::mx_core::PublicKey;
     use mx_store_redb::RedbStore;
 
@@ -227,6 +242,16 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_thread_refused_by_the_system_says_what_to_check() {
+        let refused = StartError::Report(Cause(io::ErrorKind::WouldBlock));
+        assert_eq!(
+            refused.to_string(),
+            "fil de la sortie d'erreur impossible à lancer : ressource momentanément indisponible ; \
+             vérifier le nombre de processus permis (`ulimit -u`) et la mémoire libre, puis relancer"
+        );
     }
 
     #[test]
@@ -272,20 +297,5 @@ mod tests {
              stockage : plein), mx-node ne démarre pas ; vérifier la place libre et les droits du \
              disque, puis relancer : l'avertissement sera redonné"
         );
-    }
-
-    #[test]
-    fn a_system_cause_is_said_in_french() {
-        for (kind, said) in [
-            (io::ErrorKind::PermissionDenied, "accès refusé"),
-            (io::ErrorKind::AddrInUse, "adresse déjà employée"),
-            (
-                io::ErrorKind::AddrNotAvailable,
-                "adresse indisponible sur cette machine",
-            ),
-            (io::ErrorKind::TimedOut, "erreur système (timed out)"),
-        ] {
-            assert_eq!(Cause(kind).to_string(), said);
-        }
     }
 }
