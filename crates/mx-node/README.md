@@ -60,8 +60,9 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Après une remise à zéro (`reset-journal`, ou un
-autre programme), une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle
-est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
+autre programme), une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle est
+tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
+verra.
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
@@ -107,12 +108,26 @@ commande est la même.
 
 Au démarrage suivant, une ligne `ATTENTION` redit l'avertissement, une fois.
 
-Refus, code 1, sans toucher au journal : journal sain, d'un autre théâtre ou d'un autre nœud, base
-qui n'est pas un journal mx ; journal absent (rien n'est créé) ; nœud en marche (« déjà ouvert »).
+Lancer la commande **sous le compte du nœud**. Sous un autre compte (root), le journal neuf peut ne
+pas être au nœud, qui risque de ne plus démarrer. Sous Unix, la commande compare avec l'ancien et
+affiche le `chown` à taper ; elle ne change aucun propriétaire.
+
+Refus, code 1, sans toucher au journal : journal sain (ci-dessous) ; journal d'un autre théâtre,
+d'un autre nœud ou de version inconnue ; base qui n'est pas un journal mx ; journal absent (rien
+n'est créé) ; nœud en marche (« déjà ouvert ») ; sous Unix, `<journal>.lock` qui n'est pas un
+fichier ordinaire (il est nommé : le mettre de côté).
+
+**Journal sain.** Relancée après une coupure, la commande ne sait pas dire si la remise à zéro a
+abouti : elle dit le journal sain, non touché, et qu'après une remise à zéro interrompue le prochain
+démarrage affichera `ATTENTION`. Elle nomme le `<journal>.damaged-N` du plus grand `N`, s'il y en a,
+qui peut venir d'une remise à zéro plus ancienne. Elle ne confirme pas l'avertissement.
+
 Un disque qui refuse laisse à la place du journal l'ancien ou le neuf, complet : relancer la
 commande. Un support sans liens physiques (FAT, exFAT) ne convient pas. Sur une erreur de lecture
-du support, voir `docs/INTEGRATION.md` §10. Si la sortie standard est fermée, la commande rend le
-code 1 alors que la remise à zéro a pu être faite.
+du support, voir `docs/INTEGRATION.md` §10.
+Si la sortie standard est un tube fermé, la commande rend le code 1 alors que la remise à zéro a pu
+être faite ; fermée par `>&-`, elle rend 0 et le texte est perdu. Sur un journal très abîmé, une
+ligne « panicked » peut s'afficher avant un succès (`docs/INTEGRATION.md` §10).
 
 ## Lire l'état
 

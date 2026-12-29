@@ -94,8 +94,12 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file, confirmation]
             if command == "reset-journal" && confirmation == "--accept-loss" =>
         {
-            let report = Config::from_file(file)?.reset_journal()?;
-            Some(format!("{report}\n{RESET_LOSSES}"))
+            let config = Config::from_file(file)?;
+            let report = config.reset_journal()?;
+            let owner = config
+                .owner_warning(&report)
+                .map_or_else(String::new, |warning| format!("\n{warning}"));
+            Some(format!("{report}\n{RESET_LOSSES}{owner}"))
         }
         _ => None,
     })

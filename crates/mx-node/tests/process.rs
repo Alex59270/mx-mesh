@@ -451,15 +451,28 @@ fn reset_journal(file: &Path) -> Command {
     command
 }
 
+/// Un processus tué et attendu quand la garde tombe, test échoué compris : gelé, il ne finirait
+/// jamais.
+struct Frozen(Child);
+
+impl Drop for Frozen {
+    fn drop(&mut self) {
+        // Sans vérifier : paniquer pendant l'échec d'un test arrêterait le processus.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Lance la remise à zéro et la gèle pendant qu'elle écrit le journal neuf, avant de le mettre
 /// en place.
-fn frozen_reset(file: &Path) -> Child {
+fn frozen_reset(file: &Path) -> Frozen {
     let new = file.with_file_name("journal.redb.new");
     let journal = file.with_file_name("journal.redb");
     // Une remise à zéro finie avant d'être gelée se refait sur un journal abîmé de nouveau.
     for _ in 0..50 {
         std::fs::write(&journal, b"abime").expect("écriture");
-        let mut child = reset_journal(file).spawn().expect("lancement");
+        let mut frozen = Frozen(reset_journal(file).spawn().expect("lancement"));
+        let child = &mut frozen.0;
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut ended = false;
         while !new.exists() && !ended {
@@ -469,12 +482,12 @@ fn frozen_reset(file: &Path) -> Child {
         if ended {
             continue;
         }
-        kill_process(Pid::from_child(&child), Signal::STOP).expect("gel");
+        kill_process(Pid::from_child(child), Signal::STOP).expect("gel");
         thread::sleep(Duration::from_millis(20));
         if new.exists() && std::fs::read(&journal).expect("journal") == b"abime" {
-            return child;
+            return frozen;
         }
-        kill_process(Pid::from_child(&child), Signal::CONT).expect("dégel");
+        kill_process(Pid::from_child(child), Signal::CONT).expect("dégel");
         child.wait().expect("fin");
     }
     panic!("jamais gelée avant la mise en place");
@@ -498,19 +511,51 @@ fn a_node_cannot_start_during_a_reset_and_a_cut_reset_loses_nothing() {
         );
         let before = epoch(&file);
         if cut {
-            reset.kill().expect("coupure");
-            reset.wait().expect("fin");
+            reset.0.kill().expect("coupure");
+            reset.0.wait().expect("fin");
             assert_eq!(std::fs::read(&journal).expect("journal"), b"abime");
             assert!(reset_journal(&file).status().expect("reprise").success());
         } else {
-            kill_process(Pid::from_child(&reset), Signal::CONT).expect("dégel");
-            assert!(reset.wait().expect("fin").success());
+            kill_process(Pid::from_child(&reset.0), Signal::CONT).expect("dégel");
+            assert!(reset.0.wait().expect("fin").success());
         }
         assert_eq!(epoch(&file), before, "coupé {cut}");
         let said = stopped(launched(&file));
         assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
         assert!(epoch(&file) > before);
     }
+}
+
+/// Relancée après la mise en place du neuf, avant ou après le démarrage qui confirme : la même
+/// réponse, le journal à l'octet près, et l'avertissement ni confirmé ni rallumé.
+#[test]
+fn run_again_on_a_new_journal_it_neither_confirms_nor_brings_back_the_warning() {
+    let (_, [file, _]) = essai();
+    stopped(launched(&file));
+    let journal = file.with_file_name("journal.redb");
+    std::fs::write(&journal, b"abime").expect("écriture");
+    drop(RedbStore::reset(&journal, "t1", key(NODE_A)).expect("remise à zéro"));
+    let kept = file.with_file_name("journal.redb.damaged-1");
+    let again = || {
+        let before = std::fs::read(&journal).expect("journal");
+        let output = reset_journal(&file)
+            .stderr(Stdio::piped())
+            .output()
+            .expect("remise à zéro");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(std::fs::read(&journal).expect("journal"), before);
+        let said = String::from_utf8(output.stderr).expect("UTF-8");
+        assert!(said.contains("journal sain"), "{said}");
+        assert!(said.contains(&format!("{kept:?}")), "{said}");
+        said
+    };
+
+    let first = again();
+    let said = stopped(launched(&file));
+    assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
+    assert_eq!(again(), first);
+    let said = stopped(launched(&file));
+    assert!(!said.contains("ATTENTION"), "{said}");
 }
 
 /// La révocation d'une troisième clé, signée par l'administrateur.

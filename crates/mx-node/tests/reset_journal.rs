@@ -287,3 +287,169 @@ fn the_new_and_the_old_journal_are_for_their_owner_only() {
         assert_eq!(mode & 0o077, 0, "{name} : {mode:o}");
     }
 }
+
+/// Ce que la commande dit d'un journal sain, `kept` étant l'ancien fichier qu'elle nomme.
+fn healthy(journal: &Path, kept: Option<&Path>) -> String {
+    let kept = kept.map_or_else(String::new, |kept| {
+        format!(
+            ". Ancien journal conservé le plus récent : {kept:?} ; il peut venir d'une remise à \
+             zéro plus ancienne"
+        )
+    });
+    format!(
+        "mx-node : journal {journal:?} : journal sain : rien à remettre à zéro ; il n'a pas été \
+         touché. Si une remise à zéro vient d'être interrompue, le prochain démarrage affichera \
+         ATTENTION{kept}\n"
+    )
+}
+
+/// La commande confirmée et refusée : code 1, `said` seul, et rien ne change.
+fn refused_with(dir: &Path, file: &Path, said: &str) {
+    let before = contents(dir);
+    let (code, stdout, stderr) = reset_journal(file, &["--accept-loss"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(stderr, said);
+    assert_eq!(contents(dir), before);
+}
+
+/// L'état que laisse une coupure juste après la mise en place du neuf : la commande relancée ne
+/// confirme pas l'avertissement.
+#[test]
+fn run_again_after_a_reset_it_names_the_kept_journal_and_confirms_nothing() {
+    let (dir, file, journal) = node();
+    write(&journal, DAMAGED);
+    let (store, report) = RedbStore::reset(&journal, "t1", key(NODE_A)).expect("remise à zéro");
+    drop(store);
+
+    refused_with(&dir, &file, &healthy(&journal, Some(&report.preserved)));
+
+    let held = RedbStore::open(&journal, "t1", key(NODE_A)).expect("journal neuf");
+    assert_eq!(held.pending_reset(), Some(&report));
+}
+
+#[test]
+fn a_healthy_journal_names_the_kept_file_of_the_greatest_number_if_any() {
+    let (dir, file, journal) = node();
+    start(&file).expect("premier démarrage");
+    refused_with(&dir, &file, &healthy(&journal, None));
+    for name in [
+        "journal.redb.damaged-9",
+        "journal.redb.damaged-10",
+        "journal.redb.damaged-",
+        "journal.redb.damaged-+11",
+        "journal.redb.damaged-12.bak",
+        "autre.redb.damaged-13",
+    ] {
+        write(&dir.join(name), DAMAGED);
+    }
+    let kept = dir.join("journal.redb.damaged-10");
+    refused_with(&dir, &file, &healthy(&journal, Some(&kept)));
+}
+
+/// Sous root, les droits ne retiennent rien : l'essai ne prouverait rien.
+#[cfg(unix)]
+fn rights_are_enforced(path: &Path) -> bool {
+    let enforced = std::fs::File::open(path).is_err();
+    if !enforced {
+        eprintln!("essai sauté : les droits d'accès ne retiennent pas ce compte");
+    }
+    enforced
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("droits");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_out_of_reach_is_never_called_healthy_until_it_is_read() {
+    let (dir, file, journal) = node();
+    start(&file).expect("premier démarrage");
+    set_mode(&journal, 0o000);
+    if !rights_are_enforced(&journal) {
+        return;
+    }
+
+    let (code, _, stderr) = reset_journal(&file, &["--accept-loss"]);
+
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("remise à zéro de "), "{stderr}");
+    assert!(!stderr.contains("journal sain"), "{stderr}");
+    set_mode(&journal, 0o600);
+    refused_with(&dir, &file, &healthy(&journal, None));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_listed_changes_neither_the_answer_nor_the_code() {
+    let (dir, file, journal) = node();
+    start(&file).expect("premier démarrage");
+    write(&dir.join("journal.redb.damaged-1"), DAMAGED);
+    set_mode(&dir, 0o300);
+    let listable = std::fs::read_dir(&dir).is_ok();
+
+    let (code, _, stderr) = reset_journal(&file, &["--accept-loss"]);
+
+    set_mode(&dir, 0o700);
+    if listable {
+        eprintln!("essai sauté : les droits d'accès ne retiennent pas ce compte");
+        return;
+    }
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(stderr, healthy(&journal, None));
+}
+
+/// `/`, au compte root, tient lieu d'ancien journal d'un autre propriétaire.
+#[cfg(unix)]
+#[test]
+fn the_owner_of_the_new_journal_and_lock_is_compared_with_the_old_one() {
+    let (_, file, journal) = node();
+    write(&journal, DAMAGED);
+    let config = Config::from_file(&file).expect("configuration");
+    let mut report = config.reset_journal().expect("remise à zéro");
+    assert_eq!(config.owner_warning(&report), None);
+    report.preserved = PathBuf::from("/");
+    if rights_are_enforced(Path::new("/etc/shadow")) {
+        let said = config.owner_warning(&report).expect("avis");
+        let lock = journal.with_file_name("journal.redb.lock");
+        let wanted = format!("sudo chown 0 '{}' '{}'", journal.display(), lock.display());
+        assert!(said.ends_with(&wanted), "{said}");
+    }
+}
+
+/// La remise à zéro garde l'ancien fichier à côté de la cible du lien.
+#[cfg(unix)]
+#[test]
+fn a_journal_behind_a_link_has_its_kept_file_beside_the_target() {
+    let (dir, file, journal) = node();
+    let target = dir.join("support").join("reel.redb");
+    std::fs::create_dir(dir.join("support")).expect("dossier");
+    write(&target, DAMAGED);
+    std::os::unix::fs::symlink("support/reel.redb", &journal).expect("lien");
+    let (code, stdout, stderr) = reset_journal(&file, &["--accept-loss"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let kept = dir.join("support").join("reel.redb.damaged-1");
+    assert!(stdout.contains(&kept.display().to_string()), "{stdout}");
+
+    refused_with(&dir, &file, &healthy(&journal, Some(&kept)));
+}
+
+/// Hors d'Unix, ce verrou rend une erreur d'accès.
+#[cfg(unix)]
+#[test]
+fn a_lock_that_is_not_a_file_is_named_and_the_journal_is_not_touched() {
+    let (dir, file, journal) = node();
+    write(&journal, DAMAGED);
+    let lock = dir.join("journal.redb.lock");
+    std::fs::create_dir(&lock).expect("dossier");
+
+    let said = format!(
+        "mx-node : verrou {lock:?} : ce n'est pas un fichier ordinaire, et le journal \
+         {journal:?} n'a pas été touché. Arrêter le nœud, mettre cet objet de côté, puis \
+         relancer la commande\n"
+    );
+    refused_with(&dir, &file, &said);
+}
