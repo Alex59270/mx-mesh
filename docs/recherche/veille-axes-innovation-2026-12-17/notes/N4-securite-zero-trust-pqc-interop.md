@@ -1,4 +1,4 @@
-# Note N4 — Sécurité Zero Trust, Réalité PQC, Interopérabilité & Positionnement Valeur (`2.1` + `2.2` + `2.3` + `6.1` + `6.2`)
+# Note N4 — Sécurité Zero Trust, Réalité PQC & Interopérabilité (`2.1` + `2.2` + `2.3` + `6.1` + `6.2`)
 
 > **Date** : 2026-12-17 · **Commit audité** : `3c51011` (`main`, post-cadrage T4 `D-137` à `D-148`)  
 > **Objet** : Audit chiffré et stratégique des axes `2.1` (Post-Quantique), `2.2` (Zero Trust hors ligne), `2.3` (Révocation), `6.1` (Maillage multi-radio) et `6.2` (Interopérabilité) face au code réel (`mx-registry`, `mx-crypto`, `mx-core`), à `docs/FORMAT.md`, `docs/SECURITE.md`.  
@@ -88,25 +88,10 @@ Référence : `obs` 64 o en Forme 3 = **161 o** (dont 66 o de signature Ed25519 
 
 ---
 
-## 4. Scorecard Proposition de Valeur & Positionnement Open-Core (`mx` vs 4 substituts)
-
-> **Transparence `D-146`** : la colonne `mx` note la **cible MVP Palier 1 (`T9a`)**. Fin T3, seuls ~10/30 sont livrés et prouvés (format, crypto, registre, DAG/sim minimal) ; les notes CRDT et Révocation dépendent de la livraison effective de `T4–T8`.
-
-| Axe (`/5`) | `mx` *(cible T9a)* | `Ditto` | `Zenoh seul` | `Meshtastic + TAKPacket` | `Reticulum` | Justification factuelle |
-|---|---:|---:|---:|---:|---:|---|
-| **1. Convergence CRDT** | **4** | **5** | **1** | **1** | **1** | `mx` : hybride DAG + OR-Map/OR-Set + RBSR + `redb` (−1 : pas de tx multi-entités, Conflict Inbox différé). Ditto : CRDT DQL très mûr (sans `D-028`). Autres : stateless / pub-sub. |
-| **2. Révocation hors ligne** | **5** | **3** | **2** | **1** | **2** | `mx` : registre CRDT, horizon rétroactif `D-028`, seuil `#90`, équivoque `#89`, `AccessPolicy` T5, coupure `Noise` T8. Ditto : boîte noire sans recalcul rétroactif. Meshtastic : PSK vulnérable au vol. |
-| **3. Budget ≤ 200 o** | **4** | **1** | **3** | **4** | **4** | `mx` : **161/163 o** Forme 3 mesurés (−1 : Forme 0 > 200 o, XChaCha 204 o, SF12 51 o exclu). Meshtastic : ≤ 225 o. Reticulum : ≤ 500 o. Ditto : conçu Wi-Fi/LAN en MiB. |
-| **4. Auditabilité / Déterminisme** | **5** | **1** | **3** | **2** | **3** | `mx` : `no_std`, `forbid(unsafe_code)`, 0 panique, `proptest`, fuzzing, `cargo mutants`, `mx-sim` déterministe + console `#144`. Ditto : binaire fermé. |
-| **5. Découverte Mobile** | **1** | **5** | **2** | **4** | **2** | **Angle mort assumé de `mx` en T9a** (IP/LAN uniquement, pas de BLE/Wi-Fi Direct). Ditto : zéro-config complet. Meshtastic : BLE compagnon ATAK mûr. |
-| **6. Licence / Souveraineté** | **5** | **1** | **5** | **3** | **2** | `mx` : **Apache 2.0**, Rust pur souverain, voie FIPS/ANSSI (`D-087`). Zenoh : EPL/Apache-2.0. Meshtastic : GPL-3.0. Reticulum : non-OSI à restrictions. Ditto : propriétaire US. |
-| **Total (/30)** | **24 / 30** | **16 / 30** | **16 / 30** | **15 / 30** | **14 / 30** | Avantage massif hors découverte mobile, à concrétiser par la livraison `T4–T9a`. |
-
-### Conséquences pour *Why mx* (`D-146`), le modèle Open-Core et les entretiens (`D-143`)
+## 4. Conséquences pour *Why mx* (`D-146`) et les entretiens (`D-143`)
 
 1. **Discours *Why mx* (`D-144`, `D-146`)** : positionner `mx` comme **la brique Apache 2.0 de confiance hors ligne et de convergence CRDT au-dessus des radios/middlewares existants** — jamais comme un remplaçant radio. Ne publier que le livré/mesuré et assumer le `1/5` mobile.
-2. **Modèle Open-Core** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction d'adoption) ; monétisation hors cœur sur (a) **console de supervision/rejeu de flotte** (`#144` pro), (b) **plan de contrôle PKI/HSM/gouvernance `AccessPolicy`**, (c) **SDK OEM / UniFFI mobile + proximité BLE/Wi-Fi Direct** (si validé), (d) **qualification FIPS/ANSSI & SLA**.
-3. **4 questions décisives pour les entretiens opérateurs (`D-143`)** :
+2. **4 questions décisives pour les entretiens opérateurs (`D-143`)** :
    - Besoin réel d'appairage direct smartphone-à-smartphone BLE/Wi-Fi Direct (déclenche ou écarte l'adaptateur proximité post-T9a) ;
    - Fréquence de perte/vol de terminaux et coût actuel de re-keying PSK (valide `D-028` et `expires_at`) ;
    - Incidents documentés de perte de situation CoT *stateless* après coupure (justifie `mx` face à Meshtastic gratuit) ;

@@ -18,7 +18,7 @@
 | [`notes/N1-levier-benchmark-ddil-revocation.md`](notes/N1-levier-benchmark-ddil-revocation.md) | **N1** — Audit `mx-sim`/`mx-engine`/`xtask`, spécification `mx-bench-ddil` (coût révocation `D-028`, `t_converge`, 4 TOML), matrice concurrentielle et Go/No-Go `turmoil` T8 |
 | [`notes/N2-levier-energie-ordonnancement.md`](notes/N2-levier-energie-ordonnancement.md) | **N2** — Audit `mx-ports`/`mx-sched`/`mx-custody`, physique LoRa EU868 1 % (SF7 vs SF10), CPU Classe 0, proxy énergie `mx-sim`, `DutyCycleBucket` et `PowerClass` anti-`R-14` |
 | [`notes/N3-levier-conflict-inbox-purge.md`](notes/N3-levier-conflict-inbox-purge.md) | **N3** — Audit `mx-dag`/`mx-store-mem`/`mx-crdt`, spécification **Conflict Inbox / MVR** (`< 2 Ko` RAM, `0 o` fil), triptyque Purge T7a (`purged_ops`, `SnapshotTainted`), bloc `INTEGRATION.md` et double compteur HLC (`2099`/`1970`) |
-| [`notes/N4-securite-zero-trust-pqc-interop.md`](notes/N4-securite-zero-trust-pqc-interop.md) | **N4** — Audit `mx-registry` (`expires_at` = `+10 o` CBOR → 172–178 o Forme 3), table PQC vs Paliers 1/2/3, gap découverte BLE/Wi-Fi Direct, scorecard concurrentiel `/30` et modèle Open-Core |
+| [`notes/N4-securite-zero-trust-pqc-interop.md`](notes/N4-securite-zero-trust-pqc-interop.md) | **N4** — Audit `mx-registry` (`expires_at` = `+10 o` CBOR → 172–178 o Forme 3), table PQC vs Paliers 1/2/3, gap découverte BLE/Wi-Fi Direct |
 
 ---
 
@@ -113,8 +113,6 @@ flowchart LR
 | **Découverte Mobile** | **1** *(angle mort assumé)* | **5** | 2 | **4** | 2 |
 | **Licence / Souveraineté** | **5** *(Apache 2.0)* | 1 | **5** | 3 *(GPL-3.0)* | 2 *(non-OSI)* |
 | **Total (/30)** | **24 / 30** | **16 / 30** | **16 / 30** | **15 / 30** | **14 / 30** |
-
-**Implication Open-Core (`N4`)** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction, souveraineté) ; monétisation hors cœur sur (1) console pro de supervision/rejeu (`#144`), (2) plan de contrôle PKI/HSM & gouvernance `AccessPolicy`, (3) SDK OEM / UniFFI mobile + adaptateur proximité BLE/Wi-Fi Direct (si déclenché par `D-143`), (4) qualification FIPS/ANSSI & SLA.
 
 ---
 
