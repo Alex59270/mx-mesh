@@ -73,6 +73,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-38 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
 | L-39 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
 | L-40 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
+| L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 | L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
@@ -992,9 +993,28 @@ Le retrait au démarrage n'a pas de limite (le nœud ne traite rien d'autre pend
 **acceptée** pour le MVP (utilisateur, 2026-12-29).
 
 Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
-traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
-l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
+traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Depuis les
+écritures groupées (#544), les retraits tiennent dans une seule validation, faite avec celle des
+`obs` (à 30 s ou à l'arrêt ; refaits au démarrage suivant si le nœud meurt avant). Mesuré sur
+l'hôte avec un journal `redb` sur SSD, machine chargée, pour 1 000 `obs` à enlever : premier pas
+1,8 ms, puis validation 6,5 ms ; de l'ordre de 5,5 s quand chaque retrait validait seul
 (`docs/RESULTATS.md`).
+
+---
+
+## L-41 : une `obs` perdue à la coupure fait reculer l'horloge locale (#544, D-225)
+
+**Constat.** Une `obs` peut être envoyée avant d'être durable. Au démarrage, l'horloge locale
+reprend au plus grand HLC des opérations du nœud **au journal** : une `obs` envoyée puis perdue n'y
+est plus. Si l'horloge murale de l'hôte est juste, sans effet. Si elle retarde, les valeurs que le
+nœud écrit ensuite sur la même entité sont plus anciennes que celle que ses voisins ont gardée, et
+ils les ignorent. La réconciliation rend au nœud l'`obs` perdue, qui remplace alors la valeur écrite
+depuis, et son horloge repasse devant. Une `obs` `Flash`, au journal dès la fin de son tour (D-259),
+n'est concernée que si la coupure tombe entre son envoi et la validation de ce tour. **Portée.**
+L'`obs` perdue a au plus 30 s ; le retard subi, au plus celui de l'horloge de l'hôte. **Essayé**
+(test `a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost` : deux
+nœuds, horloge en retard de 10 s) ; sans voisin qui ait gardé l'`obs`, non essayé. Le moteur est
+inchangé. **Statut : ouverte.**
 
 ---
 

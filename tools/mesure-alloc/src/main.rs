@@ -29,6 +29,7 @@ mod scenario;
 mod scenario_5b;
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/stats.rs"]
 mod stats;
+mod tour;
 
 use scenario::{Generator, Order, Workload};
 
@@ -299,6 +300,16 @@ fn report_5b(config: &EngineConfig, workload: scenario_5b::Workload, seeds: u64)
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("retard") => {
+            let numbers: Vec<u64> = args[1..].iter().filter_map(|a| a.parse().ok()).collect();
+            return tour::delays(&numbers);
+        }
+        Some("gardes") => return tour::held(),
+        Some("retrait") => return tour::removal(),
+        _ => {}
+    }
     if std::env::args().nth(1).as_deref() == Some("purge") {
         purge::report();
         return;

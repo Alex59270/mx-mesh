@@ -114,6 +114,10 @@ impl Journal {
 }
 
 impl Store for Journal {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.store.borrow_mut().commit()
+    }
+
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         self.store.borrow_mut().remove_obs(entity)
     }
