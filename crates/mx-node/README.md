@@ -331,8 +331,13 @@ qui est un lien symbolique sans cible est refusé à la lecture ; posé après, 
 
 **Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
 dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
-et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
-confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
+et la même clé (autre configuration, autre programme, même vers un autre voisin) répète les nonces,
+et la confidentialité est perdue.
+
+**Une seule clé pour tous les liens.** Les liens d'un nœud emploient la même clé partagée et le même
+`epoch_file`, chacun avec ses propres époques : aucun réglage ne donne une clé par lien. Tout nœud
+qui détient la clé peut lire les trames des autres liens, et en fabriquer au nom d'un autre nœud.
+Les opérations, elles, restent signées.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
