@@ -69,6 +69,7 @@ fn image(path: &Path, killed: bool, count: u64) -> (Vec<u8>, Vec<VerifiedOp>) {
     let mut store = open(path);
     for op in &ops {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
     if killed {
         kill(store);
@@ -361,6 +362,7 @@ fn an_identity_that_cannot_be_read_on_a_damaged_journal_can_be_reset() {
     let mut store = open(&path);
     for op in &ops {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
     drop(store);
     let image = std::fs::read(&path).expect("lecture");
@@ -443,6 +445,7 @@ fn registry_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usi
     let mut store = open(path);
     for op in &ops {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
     drop(store);
     let image = std::fs::read(path).expect("lecture");

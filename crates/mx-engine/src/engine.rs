@@ -1227,7 +1227,23 @@ impl<
         self.metrics.snapshot(levels)
     }
 
+    /// Rend durable ce que les événements traités ont changé au journal ([`Store::commit`]).
+    ///
+    /// `Ok` ne dit pas que quoi que ce soit survit au processus avec un journal en mémoire.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue : jetez les actions rendues depuis la dernière
+    /// validation réussie et arrêtez le nœud.
+    pub fn commit(&mut self) -> Result<(), StoreError> {
+        self.store.commit()
+    }
+
     /// Traite un événement.
+    ///
+    /// Un hôte qui emploie le moteur sans la façade `matrix` appelle [`Engine::commit`] après
+    /// chaque `handle`, erreur comprise, avant d'envoyer, de publier ou de tenir pour durable quoi
+    /// que ce soit : `handle` ne valide jamais le journal.
     ///
     /// La première sortie réussie commence, après les défauts d'horloge, par un
     /// [`Action::Publish`] pour chaque entité qui a une valeur dans le journal avant

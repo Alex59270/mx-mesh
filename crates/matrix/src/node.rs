@@ -242,6 +242,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// seule. Rien ne signale une trame jetée. Les éléments d'une composite entamée, 7 au plus par
     /// voisin, sont hors de ces plafonds.
     ///
+    /// Le journal est validé après chaque ouverture de lien, chaque écriture, chaque trame et chaque
+    /// échéance, avant que ce qui en découle soit émis ou publié.
+    ///
     /// Les écritures et les échéances ne sont pas retenues. Ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
     /// tête, par le premier `step` réussi, par [`shutdown`](Self::shutdown) s'il est appelé avant
@@ -262,11 +265,11 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// stockage échoue : le nœud s'arrête à cet échec, sans autre écriture, trame ni échéance, et
     /// tout appel suivant rend la même cause. Ce qui n'a pas été retiré de l'adaptateur ou du
     /// transport y reste ; les trames déjà lues et pas encore traitées ne le seront pas. Rien de
-    /// ce qui a échoué n'est émis ni publié, mais le journal peut en avoir enregistré une partie ;
-    /// ce qui a été émis ou publié plus tôt dans le même `step` l'était. [`NodeError::Engine`] si
-    /// le moteur échoue autrement sur une ouverture de lien, une trame ou l'échéance : le nœud
-    /// continue, et les notifications déjà recueillies sont rendues par le prochain `step` ou
-    /// `shutdown` réussi.
+    /// ce qui a échoué n'est émis ni publié, mais le journal peut l'avoir enregistré, en tout ou
+    /// partie ; ce qui a été émis ou publié plus tôt dans le même `step` l'était.
+    /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien, une trame ou
+    /// l'échéance : le nœud continue, et les notifications déjà recueillies sont rendues par le
+    /// prochain `step` ou `shutdown` réussi.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         self.last = Some(now.unix);
@@ -480,8 +483,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         };
         let (from, peer) = (neighbor.link, neighbor.id);
         let output = self
-            .engine
-            .handle(Event::FrameReceived {
+            .committed(Event::FrameReceived {
                 from,
                 peer,
                 frame,
@@ -531,7 +533,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     fn local_write(&mut self, write: LocalWrite, now: HostTime) -> Result<(), NodeError> {
-        match self.engine.handle(Event::LocalWrite {
+        match self.committed(Event::LocalWrite {
             write: write.clone(),
             now,
         }) {
@@ -547,8 +549,16 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Ok(())
     }
 
+    /// Traite l'événement puis valide le journal, erreur comprise : rien de ce que l'événement
+    /// rend ne sort avant.
+    fn committed(&mut self, event: Event) -> Result<Output, EngineError> {
+        let output = self.engine.handle(event);
+        self.engine.commit()?;
+        output
+    }
+
     fn handle(&mut self, event: Event) -> Result<(), EngineError> {
-        let output = self.engine.handle(event)?;
+        let output = self.committed(event)?;
         self.apply(output);
         Ok(())
     }

@@ -53,6 +53,12 @@ Sans aucune fonctionnalité, `matrix` ne tire ni `tokio`, ni Zenoh, ni base de d
 Dans les deux cas, le cœur reste le même : une machine à états synchrone, sans
 entrées-sorties, qui ne lit jamais l'horloge elle-même.
 
+Si vous employez `Engine` sans la façade `matrix` : le journal `redb` n'est écrit qu'à
+`Engine::commit` (ou `Store::commit`). Appelez-le après chaque `handle`, erreur comprise, avant
+d'envoyer, de publier ou de tenir pour durable quoi que ce soit ; s'il échoue, jetez les actions et
+arrêtez. Sans cet appel, rien de ce que le moteur a rangé n'est gardé au redémarrage. La façade le
+fait.
+
 ## 4. Configuration TOML
 
 `NodeConfig::from_file` lit et **valide** le fichier (`NodeConfig::from_toml` fait de même depuis un

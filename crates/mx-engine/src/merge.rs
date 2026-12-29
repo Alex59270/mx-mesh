@@ -1094,6 +1094,10 @@ mod tests {
     }
 
     impl Store for CountingStore {
+        fn commit(&mut self) -> Result<(), StoreError> {
+            self.inner.commit()
+        }
+
         fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
             self.inner.remove_obs(entity)
         }

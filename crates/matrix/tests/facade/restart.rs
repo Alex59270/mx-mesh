@@ -77,6 +77,41 @@ fn refuses_its_own_writes(node: &mut Node<Host, Wire, RedbStore>, host: &Host, n
     )
 }
 
+/// Au retour de `step`, ce qui y a été écrit ou reçu est dans le fichier : le nœud détruit sans
+/// `shutdown` ne perd rien.
+#[test]
+fn what_a_step_wrote_or_received_is_on_disk_when_it_returns() {
+    let (local, remote) = ("/t1/c42/obs/track/a", "/t1/c42/obs/track/b");
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    {
+        let mut node = builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud");
+        let now = run(&mut node, &mut peer, 0, 5);
+        host.push(write(local, Priority::Flash, b"ici"));
+        host_peer.push(write(remote, Priority::Flash, b"recue"));
+        peer.step(at(now)).expect("voisin");
+        node.step(at(now)).expect("pas");
+    }
+
+    let journal = scratch.journal();
+    for (entity, payload) in [(local, b"ici".as_slice()), (remote, b"recue")] {
+        let held = journal
+            .latest_obs(&entity.parse().expect("nom"))
+            .expect("lecture")
+            .expect("obs");
+        assert_eq!(held.op().payload(), payload);
+    }
+}
+
 /// Le nœud de graine 1 écrit un `state`, reçoit sa propre révocation, puis s'arrête : elle n'est
 /// plus que dans son journal.
 fn revoked_then_stopped(scratch: &Scratch) {
@@ -263,7 +298,17 @@ fn a_node_cut_before_the_removal_stores_the_older_observation_and_keeps_it_on_di
             Hlc::from_raw(2_000),
         ))
         .expect("révocation rangée");
+    journal.commit().expect("validation");
     drop(journal);
+    let name = entity.parse().expect("nom");
+    assert!(
+        scratch
+            .journal()
+            .latest_obs(&name)
+            .expect("lecture")
+            .is_some(),
+        "l'`obs` à retirer est dans le fichier"
+    );
 
     let (wire_peer, wire) = Wire::pair(3, 1);
     let (host_peer, host) = (Host::default(), Host::default());

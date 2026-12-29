@@ -76,6 +76,10 @@ pub(crate) struct Failing {
 }
 
 impl Store for Failing {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.inner.commit()
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         match self.left.get() {
             Some(0) => return Err(StoreError::Backend("disque plein".to_owned())),

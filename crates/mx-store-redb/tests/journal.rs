@@ -1,10 +1,12 @@
 //! Ce que le fichier porte, ce qu'une réouverture retrouve et ce qu'elle refuse.
 
 mod common;
+mod killed;
 
 use std::path::Path;
 
 use common::{open, try_open, Scratch, NODE};
+use killed::kill;
 use mx_core::{
     Attestation, CodecError, Envelope, Hlc, Operation, Priority, PublicKey, Signature, UnixMillis,
     VerifiedOp,
@@ -49,6 +51,7 @@ fn written(path: &Path, ops: &[&VerifiedOp]) {
     let mut store = open(path);
     for op in ops {
         assert_eq!(store.insert((*op).clone()), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
 }
 
@@ -186,6 +189,7 @@ fn an_operation_already_held_or_already_superseded_writes_nothing() {
     for op in [&new, &state, &old] {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::AlreadyPresent));
     }
+    store.commit().expect("validation");
     drop(store);
     assert_eq!(
         rows(&path),
@@ -605,6 +609,7 @@ fn exhausted_arrival_numbers_are_an_error_not_an_overwrite() {
         Err(StoreError::Backend(_))
     ));
     assert_eq!(store.get(&op.id()), Ok(None));
+    store.commit().expect("rien en attente");
     drop(store);
     assert_eq!(rows(&last), [(u64::MAX - 1, framed(u64::MAX - 1, &held))]);
 }
@@ -653,6 +658,7 @@ fn the_row_of_the_retained_observation_is_the_one_a_newer_one_removes() {
 
     let mut store = open(&path);
     assert_eq!(store.insert(newest.clone()), Ok(Inserted::New));
+    store.commit().expect("validation");
     drop(store);
 
     assert_eq!(
@@ -662,4 +668,81 @@ fn the_row_of_the_retained_observation_is_the_one_a_newer_one_removes() {
             (2, framed(2, &newest.to_envelope().encode()))
         ]
     );
+}
+
+/// Arrêt brutal ou fermeture : sans `commit`, rien de ce qui a suivi la dernière validation n'est
+/// dans le fichier, qui s'ouvre.
+#[test]
+fn what_was_not_committed_is_not_in_the_file() {
+    let scratch = Scratch::new();
+    let [kept, lost_obs, lost_state] = [verified(OBS, 10), verified(OBS, 20), verified(STATE, 21)];
+    for killed in [true, false] {
+        let path = scratch.path();
+        let mut store = open(&path);
+        store.insert(kept.clone()).expect("gardée");
+        store.commit().expect("validation");
+        store.insert(lost_obs.clone()).expect("obs");
+        store.insert(lost_state.clone()).expect("state");
+        assert_eq!(store.get(&lost_state.id()), Ok(Some(lost_state.clone())));
+        if killed {
+            kill(store);
+        } else {
+            drop(store);
+        }
+
+        assert_eq!(rows(&path), [(0, framed(0, &kept.to_envelope().encode()))]);
+        assert_eq!(
+            open(&path).latest_obs(kept.op().id()),
+            Ok(Some(kept.clone()))
+        );
+    }
+}
+
+#[test]
+fn what_was_committed_survives_a_killed_process() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let [obs, state] = [verified(OBS, 10), verified(STATE, 11)];
+    let mut store = open(&path);
+    store.insert(obs.clone()).expect("obs");
+    store.insert(state.clone()).expect("state");
+    store.commit().expect("validation");
+    kill(store);
+
+    let store = open(&path);
+    assert_eq!(store.get(&obs.id()), Ok(Some(obs)));
+    assert_eq!(store.get(&state.id()), Ok(Some(state)));
+}
+
+/// Le retrait et le remplacement d'une ligne déjà écrite attendent eux aussi la validation : tué
+/// avant, le fichier garde les anciennes ; tué après, il n'a que les nouvelles.
+#[test]
+fn a_removal_or_a_replacement_waits_for_the_commit() {
+    let scratch = Scratch::new();
+    let gone = verified(OBS, 10);
+    let old = verified("/t1/c1/obs/pos/b", 11);
+    let new = verified("/t1/c1/obs/pos/b", 12);
+    for committed in [false, true] {
+        let path = scratch.path();
+        written(&path, &[&gone, &old]);
+        let mut store = open(&path);
+        store.remove_obs(gone.op().id()).expect("retrait");
+        store.insert(new.clone()).expect("nouvelle");
+        assert_eq!(store.latest_obs(gone.op().id()), Ok(None));
+        assert_eq!(store.latest_obs(new.op().id()), Ok(Some(new.clone())));
+        if committed {
+            store.commit().expect("validation");
+        }
+        kill(store);
+
+        let expected = if committed {
+            vec![(2, framed(2, &new.to_envelope().encode()))]
+        } else {
+            vec![
+                (0, framed(0, &gone.to_envelope().encode())),
+                (1, framed(1, &old.to_envelope().encode())),
+            ]
+        };
+        assert_eq!(rows(&path), expected, "validé : {committed}");
+    }
 }

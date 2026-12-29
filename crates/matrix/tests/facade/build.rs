@@ -112,6 +112,10 @@ fn a_builder_shows_its_configuration_when_debugged() {
 struct Broken;
 
 impl Store for Broken {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Err(StoreError::Corrupted)
+    }
+
     fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
         Err(StoreError::Corrupted)
     }

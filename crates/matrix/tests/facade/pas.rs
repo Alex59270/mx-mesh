@@ -182,6 +182,8 @@ pub(crate) enum Fault {
     All,
     /// Les seules écritures, après en avoir encore réussi `after`.
     Inserts { after: usize },
+    /// Les seules validations.
+    Commits,
     /// Les seules lectures propres à la réconciliation.
     Reconciliation,
     /// Tout, dès que la prochaine insertion a réussi.
@@ -204,9 +206,11 @@ impl Failing {
     fn read(&self) -> Result<(), StoreError> {
         match *self.faults.borrow() {
             Fault::All => Err(disk_full()),
-            Fault::None | Fault::Inserts { .. } | Fault::Reconciliation | Fault::AfterInsert => {
-                Ok(())
-            }
+            Fault::None
+            | Fault::Inserts { .. }
+            | Fault::Commits
+            | Fault::Reconciliation
+            | Fault::AfterInsert => Ok(()),
         }
     }
 
@@ -219,6 +223,13 @@ impl Failing {
 }
 
 impl Store for Failing {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        if matches!(*self.faults.borrow(), Fault::All | Fault::Commits) {
+            return Err(disk_full());
+        }
+        self.inner.borrow_mut().commit()
+    }
+
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         self.read()?;
         self.inner.borrow_mut().remove_obs(entity)
@@ -230,7 +241,7 @@ impl Store for Failing {
             Fault::All | Fault::Inserts { after: 0 } => return Err(disk_full()),
             Fault::Inserts { after } => *fault = Fault::Inserts { after: after - 1 },
             Fault::AfterInsert => *fault = Fault::All,
-            Fault::None | Fault::Reconciliation => {}
+            Fault::None | Fault::Commits | Fault::Reconciliation => {}
         }
         drop(fault);
         self.inner.borrow_mut().insert(op)
@@ -335,6 +346,77 @@ fn a_write_the_journal_cannot_record_stops_the_node() {
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+/// La validation qui suit une écriture de l'hôte échoue : rien n'en sort.
+#[test]
+fn a_local_write_the_journal_cannot_commit_is_neither_sent_nor_published() {
+    let mut net = linked();
+    let lost = write(OBS, Priority::Flash, b"perdue");
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Commits;
+    net.host_a.push(lost.clone());
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: vec![Notice::WriteRejected {
+                write: lost,
+                error: EngineError::Store(disk_full()),
+            }],
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
+    assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+#[test]
+fn a_received_operation_the_journal_cannot_commit_is_neither_sent_nor_published() {
+    let mut net = linked();
+    net.host_b.push(write(OBS, Priority::Flash, b"de b"));
+    net.b.step(at(net.now)).expect("b");
+    let sent = net.wire_a.sent.borrow().len();
+    *net.faults.borrow_mut() = Fault::Commits;
+    assert_eq!(
+        net.a.step(at(net.now)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        })
+    );
+    assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
+    assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+/// L'échéance, sans écriture ni trame, et l'ouverture des liens valident aussi.
+#[test]
+fn a_tick_or_a_link_opening_is_committed_before_anything_is_sent() {
+    let mut net = linked();
+    net.wire_a.inbox.borrow_mut().clear();
+    *net.faults.borrow_mut() = Fault::Commits;
+    let sent = net.wire_a.sent.borrow().len();
+    let stopped = Err(NodeError::Storage {
+        error: disk_full(),
+        notices: Vec::new(),
+    });
+    assert_eq!(net.a.step(at(net.now + 3_600_000)), stopped, "échéance");
+    assert_eq!(net.wire_a.sent.borrow().len(), sent);
+
+    let faults = Faults::default();
+    *faults.borrow_mut() = Fault::Commits;
+    let (host, wire) = (Host::default(), Wire::alone(1));
+    let mut node = builder(1, &host, &wire)
+        .neighbor(neighbor(2))
+        .store(Failing {
+            inner: Rc::default(),
+            faults,
+        })
+        .build()
+        .expect("nœud");
+    host.push(write(OBS, Priority::Routine, b"v"));
+    assert_eq!(node.step(at(0)), stopped, "ouverture");
+    assert!(wire.sent.borrow().is_empty());
+    assert_eq!(host.pending(), 1);
 }
 
 #[test]

@@ -49,6 +49,9 @@ pub struct Arrival(pub u64);
 
 /// Journal sur disque, index en mémoire : chaque lecture vient d'un [`MemStore`] rempli à
 /// l'ouverture.
+///
+/// [`Store::insert`] et [`Store::remove_obs`] ne changent que la mémoire : seul
+/// [`Store::commit`] écrit le fichier, en une transaction. Détruire le journal ne valide rien.
 #[derive(Debug)]
 pub struct RedbStore {
     database: Database,
@@ -56,6 +59,10 @@ pub struct RedbStore {
     next: Arrival,
     /// Ligne de l'`obs` retenue pour chaque entité, à retirer quand une autre la supplante.
     observations: BTreeMap<EntityName, Arrival>,
+    /// Lignes à écrire (`Some`) ou à enlever (`None`) à la prochaine validation.
+    pending_rows: BTreeMap<u64, Option<Vec<u8>>>,
+    /// Une validation a échoué : le fichier n'est plus connu, aucune autre ne réussit.
+    failed: bool,
     /// Remise à zéro que l'hôte n'a pas confirmée.
     pending: Option<ResetReport>,
     /// Déclaré après `database` : relâché une fois la base fermée.
@@ -244,6 +251,8 @@ impl RedbStore {
             memory: MemStore::new(),
             next: Arrival(0),
             observations: BTreeMap::new(),
+            pending_rows: BTreeMap::new(),
+            failed: false,
             pending: None,
             lock: None,
         };
@@ -269,21 +278,36 @@ impl RedbStore {
         Ok(())
     }
 
-    /// Écrit la ligne et retire `superseded` dans la même validation, durable au retour.
-    fn commit(
-        &self,
-        arrival: Arrival,
-        bytes: &[u8],
-        superseded: Option<Arrival>,
-    ) -> Result<(), redb::Error> {
-        self.durably(|write| {
+    /// Note la ligne `arrival` à enlever. Une ligne pas encore écrite est seulement oubliée.
+    fn drop_row(&mut self, arrival: Arrival) {
+        if self.pending_rows.remove(&arrival.0).is_none() {
+            self.pending_rows.insert(arrival.0, None);
+        }
+    }
+
+    /// Écrit en une transaction les lignes en attente.
+    fn flush(&mut self) -> Result<(), redb::Error> {
+        if self.failed {
+            return Err(redb::Error::PreviousIo);
+        }
+        if self.pending_rows.is_empty() {
+            return Ok(());
+        }
+        let written = self.durably(|write| {
             let mut table = write.open_table(OPERATIONS)?;
-            table.insert(arrival.0, checksum::seal(arrival, bytes).as_slice())?;
-            if let Some(old) = superseded {
-                table.remove(old.0)?;
+            for (&arrival, row) in &self.pending_rows {
+                match row {
+                    Some(row) => table.insert(arrival, row.as_slice())?,
+                    None => table.remove(arrival)?,
+                };
             }
             Ok(())
-        })
+        });
+        match written {
+            Ok(()) => self.pending_rows.clear(),
+            Err(_) => self.failed = true,
+        }
+        written
     }
 
     /// Valide ce que `change` écrit, durable au retour.
@@ -473,8 +497,14 @@ fn backend(error: impl std::fmt::Display) -> StoreError {
 // Une méthode à défaut oubliée ici répondrait juste, mais par le parcours générique du port.
 #[deny(clippy::missing_trait_methods)]
 impl Store for RedbStore {
-    /// Une opération rendue [`Inserted::New`] est durable. Sur une erreur, la mémoire est
-    /// inchangée, mais rien ne dit que le disque le soit : la réouverture tranche.
+    /// Une transaction, puis une seconde, vide. Après une erreur, toute validation de ce journal
+    /// échoue : seule la réouverture dit ce que le fichier porte, tout le lot ou rien.
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.flush().map_err(backend)
+    }
+
+    /// Une opération rendue [`Inserted::New`] n'est dans le fichier qu'après
+    /// [`commit`](Store::commit).
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         if self.memory.get(&op.id())?.is_some() {
             return Ok(Inserted::AlreadyPresent);
@@ -499,13 +529,17 @@ impl Store for RedbStore {
             .get(&entity)
             .copied()
             .filter(|_| observation);
-        self.commit(arrival, &op.to_envelope().encode(), superseded)
-            .map_err(backend)?;
+        let row = checksum::seal(arrival, &op.to_envelope().encode());
+        let inserted = self.memory.insert(op)?;
+        if let Some(old) = superseded {
+            self.drop_row(old);
+        }
+        self.pending_rows.insert(arrival.0, Some(row));
         self.next = Arrival(next);
         if observation {
             self.observations.insert(entity, arrival);
         }
-        self.memory.insert(op)
+        Ok(inserted)
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
@@ -520,19 +554,15 @@ impl Store for RedbStore {
         self.memory.latest_obs(entity)
     }
 
-    /// Au retour, le retrait est durable. Sur une erreur, la mémoire est inchangée, mais rien ne
-    /// dit que le disque le soit : la réouverture tranche.
+    /// La ligne ne quitte le fichier qu'à [`commit`](Store::commit).
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         let Some(&arrival) = self.observations.get(entity) else {
             return Ok(());
         };
-        self.durably(|write| {
-            write.open_table(OPERATIONS)?.remove(arrival.0)?;
-            Ok(())
-        })
-        .map_err(backend)?;
+        self.memory.remove_obs(entity)?;
         self.observations.remove(entity);
-        self.memory.remove_obs(entity)
+        self.drop_row(arrival);
+        Ok(())
     }
 
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
@@ -670,73 +700,126 @@ mod tests {
         }
     }
 
-    /// La première synchronisation est celle de l'écriture, la seconde celle qui la fait porter
-    /// aux deux validations : sur l'échec de l'une comme de l'autre, rien n'est rendu `New`.
-    #[test]
-    fn a_failed_disk_write_leaves_the_memory_unchanged() {
-        for allowed in [0, 1] {
-            let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
-            let backend = Failing {
-                inner: Arc::default(),
+    /// Journal en mémoire sur un support qui obéit à `syncs_left`, et ce support.
+    fn failing() -> (RedbStore, Arc<InMemoryBackend>, Arc<AtomicUsize>) {
+        let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
+        let disk = Arc::new(InMemoryBackend::new());
+        let database = Database::builder()
+            .create_with_backend(Failing {
+                inner: disk.clone(),
                 syncs_left: syncs_left.clone(),
-            };
-            let database = Database::builder()
-                .create_with_backend(backend)
-                .expect("redb");
-            let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+            })
+            .expect("redb");
+        let store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+        (store, disk, syncs_left)
+    }
+
+    /// `obs` que porte le fichier relu après une coupure, pour l'entité de `op`.
+    fn reopened(disk: &InMemoryBackend, name: &str, op: &VerifiedOp) -> Option<VerifiedOp> {
+        let path = std::env::temp_dir().join(format!("mx-{name}-{}", std::process::id()));
+        fs::write(&path, bytes(disk)).expect("image");
+        let store = RedbStore::open(&path, "t1", PublicKey([7; 32])).expect("journal");
+        let held = store.latest_obs(op.op().id()).expect("lecture");
+        drop(store);
+        fs::remove_file(files::beside(&path, ".lock")).expect("retrait");
+        fs::remove_file(path).expect("retrait");
+        held
+    }
+
+    /// La première synchronisation est celle du lot, la seconde celle qui le fait porter aux deux
+    /// validations : sur l'échec de l'une comme de l'autre, `commit` échoue, les fois suivantes
+    /// aussi, et le fichier relu porte l'ancienne ligne ou la nouvelle.
+    #[test]
+    fn a_failed_commit_stays_failed_and_leaves_a_journal_that_opens() {
+        for allowed in [0, 1] {
+            let (mut store, disk, syncs_left) = failing();
             let (old, new) = (observation(10), observation(20));
             assert_eq!(store.insert(old.clone()), Ok(Inserted::New));
+            assert_eq!(store.commit(), Ok(()));
 
             syncs_left.store(allowed, Ordering::Relaxed);
-            let refused = store.insert(new.clone());
+            assert_eq!(store.insert(new.clone()), Ok(Inserted::New));
+            for _ in 0..2 {
+                let refused = store.commit();
+                assert!(
+                    matches!(refused, Err(StoreError::Backend(_))),
+                    "{allowed} : {refused:?}"
+                );
+                syncs_left.store(usize::MAX, Ordering::Relaxed);
+            }
+            assert_eq!(store.latest_obs(old.op().id()), Ok(Some(new.clone())));
+            let held = reopened(&disk, &format!("commit-{allowed}"), &old);
             assert!(
-                matches!(refused, Err(StoreError::Backend(_))),
-                "{allowed} : {refused:?}"
+                held == Some(old) || held == Some(new),
+                "{allowed} : {held:?}"
             );
-            assert_eq!(store.get(&new.id()), Ok(None));
-            assert_eq!(store.latest_obs(old.op().id()), Ok(Some(old)));
         }
     }
 
+    /// Un retrait dont la validation échoue, à l'une ou l'autre synchronisation : l'`obs` reste
+    /// absente des lectures, et le fichier relu la porte encore ou ne la porte plus.
     #[test]
-    fn a_failed_disk_removal_leaves_the_memory_unchanged() {
+    fn a_failed_commit_of_a_removal_leaves_a_journal_that_opens() {
         for allowed in [0, 1] {
-            let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
-            let backend = Failing {
-                inner: Arc::default(),
-                syncs_left: syncs_left.clone(),
-            };
-            let database = Database::builder()
-                .create_with_backend(backend)
-                .expect("redb");
-            let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+            let (mut store, disk, syncs_left) = failing();
             let kept = observation(10);
             assert_eq!(store.insert(kept.clone()), Ok(Inserted::New));
+            assert_eq!(store.commit(), Ok(()));
 
             syncs_left.store(allowed, Ordering::Relaxed);
-            let refused = store.remove_obs(kept.op().id());
+            assert_eq!(store.remove_obs(kept.op().id()), Ok(()));
+            let refused = store.commit();
             assert!(
                 matches!(refused, Err(StoreError::Backend(_))),
                 "{allowed} : {refused:?}"
             );
-            assert_eq!(store.latest_obs(kept.op().id()), Ok(Some(kept)));
+            assert_eq!(store.latest_obs(kept.op().id()), Ok(None));
+            let held = reopened(&disk, &format!("removal-{allowed}"), &kept);
+            assert!(held.is_none() || held == Some(kept), "{allowed} : {held:?}");
         }
     }
 
-    /// Sans `obs` retenue, rien n'est écrit : un support qui refuse tout ne le voit pas.
+    /// Même quand les changements qui suivent ne laissent plus rien à écrire : un `Ok` ferait
+    /// croire le lot perdu rattrapé.
     #[test]
-    fn removing_nothing_does_not_write() {
-        let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
-        let backend = Failing {
-            inner: Arc::default(),
-            syncs_left: syncs_left.clone(),
-        };
-        let database = Database::builder()
-            .create_with_backend(backend)
-            .expect("redb");
-        let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+    fn a_commit_after_a_failure_fails_even_with_nothing_left_to_write() {
+        let (mut store, _, syncs_left) = failing();
+        let op = observation(10);
+        assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
         syncs_left.store(0, Ordering::Relaxed);
-        assert_eq!(store.remove_obs(observation(10).op().id()), Ok(()));
+        assert!(store.commit().is_err());
+        syncs_left.store(usize::MAX, Ordering::Relaxed);
+        assert_eq!(store.remove_obs(op.op().id()), Ok(()));
+        let refused = store.commit();
+        assert!(
+            matches!(refused, Err(StoreError::Backend(_))),
+            "{refused:?}"
+        );
+    }
+
+    /// Sans rien en attente, rien n'est écrit : un support qui refuse tout ne le voit pas. Une
+    /// `obs` retirée avant d'avoir été écrite ne laisse rien en attente.
+    #[test]
+    fn a_commit_with_nothing_to_write_does_not_touch_the_support() {
+        let (mut store, _, syncs_left) = failing();
+        let op = observation(10);
+        syncs_left.store(0, Ordering::Relaxed);
+        assert_eq!(store.commit(), Ok(()), "journal neuf");
+        assert_eq!(store.remove_obs(op.op().id()), Ok(()));
+        assert_eq!(store.commit(), Ok(()), "rien à enlever");
+        assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+        assert_eq!(store.remove_obs(op.op().id()), Ok(()));
+        assert_eq!(store.commit(), Ok(()), "jamais écrite");
+    }
+
+    /// Après une validation réussie, plus rien n'attend.
+    #[test]
+    fn a_committed_batch_is_not_written_again() {
+        let (mut store, _, syncs_left) = failing();
+        assert_eq!(store.insert(observation(10)), Ok(Inserted::New));
+        assert_eq!(store.commit(), Ok(()));
+        syncs_left.store(0, Ordering::Relaxed);
+        assert_eq!(store.commit(), Ok(()));
     }
 
     /// Le fichier mis en place par renommage garde les droits de sa création.
