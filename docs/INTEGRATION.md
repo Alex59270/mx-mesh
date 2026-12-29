@@ -567,7 +567,9 @@ serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas d
 **Observation retirée par une révocation** (D-235) : le nœud l'enlève de son journal, et range une
 `obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
 `remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
-événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue. Après un
+événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue ; de même au
+démarrage tant que le journal ne se lit pas. Avec `Engine`, un `LinkDown` ainsi rejeté est à
+renvoyer. `matrix::Node` reste arrêté même si le support guérit : assemblez-en un neuf. Après un
 arrêt entre la révocation et le retrait, l'`obs` reste au journal jusqu'à une écriture sur la même
 entité : rien ne l'enlève au démarrage. Aucun effacement des octets sur le support n'est promis.
 

@@ -106,6 +106,8 @@ struct RecalcCursor {
     unstored: BTreeSet<EntityName>,
     remaining: usize,
     bound: usize,
+    /// `remaining` peut être trop bas : le parcours attend tant qu'il n'est pas fini.
+    undercounted: bool,
 }
 
 /// Recalcul calculé mais pas encore appliqué : une erreur du journal laisse l'état, le cache et
@@ -208,9 +210,15 @@ impl Merged {
         self.unstored.insert(op.op().id().clone(), op);
     }
 
-    /// Oublie l'`obs` non stockée retenue pour `entity` quand une `obs` plus récente est stockée.
-    pub(crate) fn clear_unstored(&mut self, entity: &EntityName) {
-        self.unstored.remove(entity);
+    /// Oublie l'`obs` non stockée retenue pour l'entité de `stored`, sauf si elle est plus récente
+    /// dans l'ordre du journal : après un retrait, celui-ci accepte une `obs` plus ancienne.
+    pub(crate) fn clear_unstored(&mut self, stored: &VerifiedOp) {
+        let rank = |op: &VerifiedOp| (op.op().hlc(), op.op().author(), op.id());
+        let entity = stored.op().id();
+        let kept = self.unstored.get(entity);
+        if kept.is_some_and(|kept| rank(kept) <= rank(stored)) {
+            self.unstored.remove(entity);
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -219,7 +227,8 @@ impl Merged {
 
     pub(crate) fn awaiting_len(&self) -> usize {
         self.awaiting.values().fold(0usize, |total, cursor| {
-            total.saturating_add(cursor.remaining)
+            let floor = usize::from(cursor.undercounted);
+            total.saturating_add(cursor.remaining.max(floor))
         })
     }
 
@@ -286,17 +295,21 @@ impl Merged {
         Ok(None)
     }
 
-    /// Retire `entity` des attentes du parcours de `author`. `removed` : son `obs` n'est plus au
-    /// journal, donc le parcours ne l'énumérera plus et n'a pas à la sauter.
+    /// Retire `entity` des attentes du parcours de `author`. Une entité lue au journal est notée à
+    /// sauter. `removed` : son `obs` n'est plus au journal, elle quitte le compte même liste
+    /// pleine ; son auteur pouvant la regarnir d'avant l'horizon, le parcours la recompterait.
     fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName, removed: bool) {
         if let Some(cursor) = self.awaiting.get_mut(author) {
-            if cursor.unstored.remove(entity) || removed {
+            if cursor.unstored.remove(entity) {
                 cursor.remaining = cursor.remaining.saturating_sub(1);
                 return;
             }
             if cursor.done.len() < cursor.bound {
                 cursor.done.insert(entity.clone());
                 cursor.remaining = cursor.remaining.saturating_sub(1);
+            } else if removed {
+                cursor.remaining = cursor.remaining.saturating_sub(1);
+                cursor.undercounted = true;
             }
         }
     }
@@ -414,6 +427,7 @@ impl Merged {
                 unstored,
                 remaining: 0,
                 bound: budget,
+                undercounted: false,
             },
         );
         let mut remaining = unstored_count;

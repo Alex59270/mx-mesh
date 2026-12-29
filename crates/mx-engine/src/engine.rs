@@ -1169,7 +1169,8 @@ impl<
     }
 
     /// Entités dont l'état attend d'être recalculé après une révocation ou un retrait ACL, voir
-    /// [`EngineConfig::max_recalc_per_tick`].
+    /// [`EngineConfig::max_recalc_per_tick`]. Le compte peut s'écarter du nombre réel quand
+    /// plus d'entités que ce budget sont recalculées hors parcours, sans tomber à 0 avant sa fin.
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
         self.merged.awaiting_len()
@@ -1800,8 +1801,8 @@ impl<
             self.end_registry_spacing();
         }
         self.apply_registry(registry, &mut actions)?;
-        if write.entity.class() == DataClass::Obs {
-            self.merged.clear_unstored(&write.entity);
+        for op in &inserted {
+            self.merged.clear_unstored(op);
         }
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
@@ -3131,7 +3132,7 @@ impl<
                     *count = count.saturating_add(1);
                 }
                 if class == DataClass::Obs {
-                    self.merged.clear_unstored(&entity);
+                    self.merged.clear_unstored(&copy);
                 }
                 if merging {
                     let update =

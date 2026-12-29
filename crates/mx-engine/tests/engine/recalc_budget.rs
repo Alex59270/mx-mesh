@@ -1047,3 +1047,30 @@ fn an_enrolment_of_a_key_without_operations_leaves_no_recalculation_to_look_for(
 
     assert_eq!(reads.entity_ops.get(), 0);
 }
+
+/// Regarnie par son auteur d'avant l'horizon, une entité enlevée est décomptée une fois (une
+/// chargée) ; liste à sauter pleine (17), le compte est bas, jamais 0 avant la fin du parcours.
+#[test]
+fn a_withdrawn_entity_written_again_is_counted_once_and_the_recalculation_completes() {
+    for (entities, loaded, left, after) in [(9, 1, 8, 0), (18, 17, 1, 1)] {
+        let mut engine = budgeted(Some(8));
+        for index in 0..entities {
+            let late = obs_at(REFERENCE_SEED, &track_obs(index), BASE + 500, vec![1]);
+            receive(&mut engine, &late, REFERENCE_SEED);
+        }
+        revoke(&mut engine, BASE + 200);
+        for index in 0..loaded {
+            let early = obs_at(REFERENCE_SEED, &track_obs(index), BASE + 100, vec![2]);
+            receive(&mut engine, &early, REFERENCE_SEED);
+        }
+        assert_eq!(engine.awaiting_recalc(), left, "{loaded} chargées");
+        tick(&mut engine);
+        assert_eq!(engine.awaiting_recalc(), after, "{loaded} chargées");
+        tick(&mut engine);
+        tick(&mut engine);
+        assert_eq!(engine.awaiting_recalc(), 0);
+        assert_eq!(engine.next_deadline(), None);
+        let last = name(&track_obs(entities - 1));
+        assert!(engine.store().latest_obs(&last).expect("journal").is_none());
+    }
+}
