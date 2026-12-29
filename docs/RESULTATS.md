@@ -851,6 +851,11 @@ comparaison moteur / ouverture seule.
   script ne le vérifie pas, et la perturbation de la séance 1 n'est pas expliquée.
 - Ancienne mesure (celle que cette section remplace) : commit `a90e22d` (banc d'insertion, #159),
   section visible dans l'historique de `docs/RESULTATS.md`.
+- Note du 2026-12-29 (#664) : **les chiffres `state` d'insertion de la tranche 3, rejeux compris,
+  ne se comparent pas directement à ceux du banc actuel.** Ils portaient sur un contenu brut de
+  64 o, que le moteur refuse aujourd'hui (`NonCanonical`) ; le banc met désormais dans chaque
+  `state` une mutation registre canonique de ces 64 o, soit 68 o. Les `obs` restent à 64 o. Aucune
+  nouvelle campagne n'a été faite.
 - Données : contenu de 64 o ; `obs` sur `/t1/c42/obs/track/7f3a`, `state` en chaîne (chaque `state`
   a pour parent le précédent) sur `/t1/c42/state/track/7f3a` ; HLC de 2026-01-01 et `now` égal à cet
   instant ; N opérations d'un même auteur enrôlé. Forme 0 : N trames unitaires, N appels de
@@ -2975,9 +2980,10 @@ complets de 32 o (+ 2 o d'en-tête CBOR chacun = 2 × 34 o), car un préfixe de 
 de clés : 62,4–62,7 / 71,3–71,5 / 82,2–83,0 ns en médiane pour 10 / 100 / 1 000 clés. Les écarts
 10→100 (8,8 à 9,1 ns) et 100→1 000 (10,7 à 11,5 ns) dépassent les écarts inter-séances des
 mêmes lignes (0,24 à 0,74 ns) dans les 3 séances ; le p99 suit (68,6–69,5 / 80,6–81,4 /
-88,0–88,6 ns). Le cas d'une clé révoquée reste à 118,3–121,5 ns : son évolution avec N est
-**non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts inter-séances de
-2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il coûte 37 à 58 ns
+88,0–88,6 ns). Au commit mesuré, le cas d'une clé révoquée restait à 118,3–121,5 ns : son
+évolution avec N est **non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts
+inter-séances de 2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il
+coûtait 37 à 58 ns
 de plus que le cas autorisé, au-delà de l'écart inter-séances (≤2,50 ns). `can_write` croît
 avec le nombre de règles ACL portées par l'auteur : 1 083,9–1 092,2 / 8 059,0–8 097,0 /
 75 810–76 105 ns en médiane pour 10 / 100 / 1 000 règles (×7,4 puis ×9,4). Les écarts
@@ -2986,7 +2992,14 @@ inter-séances (8,3 à 38 ns puis 295 ns) dans les 3 séances ; l'appel autoris�
 518 ns de plus que le refus à 10 et 100 règles et 1 695 à 1 930 ns de plus à 1 000 (écarts
 inter-séances ≤295 ns), et entre ×30 et ×37 la ligne de base `AllowAll` à 10 règles
 (29,6–29,9 ns, p99 32,6–34,3 ns), ×253 à ×273 à 100 règles et ×2 478 à ×2 570 à 1 000 règles.
-Le `can_write` balaye donc toutes les règles de l'auteur, refus compris.
+Au commit mesuré, `can_write` balayait donc toutes les règles de l'auteur, refus compris.
+
+> Note du 2026-12-29 (#664) : ce balayage a été retiré par la PR #363 (fusion `6ebaea9b`). Les
+> valeurs `can_write` et celles de `is_authorized` sur une clé révoquée ci-dessus sont périmées.
+> Une clé révoquée coûte désormais 55,1 à 56,7 ns en médiane pour 10 / 100 / 1 000 clés, donc moins
+> que le cas autorisé (64,1 à 83,9 ns dans la même séance, commit `63e6ea5d`). Les valeurs
+> courantes et leurs sources sont sous le tableau « Série 2 : latence de `is_authorized` et
+> `can_write` ».
 
 **Série 2 — recalcul de classe 0.** En `EngineConfig::class_0()`, `M_recalc` **reste borné
 indépendamment du nombre d'entités**, comme après #298 (D-168) : pour 64, 256 et 1 000
@@ -3104,6 +3117,10 @@ d'un `Tick` de recalcul, ms), `N_attente` (`Tick` d'étalement), `M_pic`, `M_sta
   et `memoire.txt`.
 
 ### Séances
+
+Note du 2026-12-29 (#664) : les lignes `can_write` à registre et `is_authorized` « révoquée » de
+ce tableau datent d'avant la PR #363 ; voir les valeurs courantes sous le tableau « Série 2 » plus
+bas.
 
 | mesure | méd S1 | méd S2 | méd S3 | écart méd | p99 S1 | p99 S2 | p99 S3 | écart p99 |
 |---|---|---|---|---|---|---|---|---|
@@ -3237,6 +3254,38 @@ Preuve d'équivoque (`EquivocationProof::encode`, CBOR canonique, hors fil 200 o
 | `can_write` 1 000 clés, autorisée | 75810.00 / 76105.00 / 75945.00 | 78005.00 / 78030.00 / 78135.00 | 295.00 / 130.00 |
 | `can_write` 1 000 clés, refusée | 74115.00 / 74175.00 / 74170.00 | 76810.00 / 77450.00 / 76275.00 | 60.00 / 1175.00 |
 
+**Valeurs courantes de `can_write` (note du 2026-12-29, #664).** Le tableau ci-dessus reste la
+mesure de `ea27663`, antérieure à la PR #363 (fusion `6ebaea9b`), qui remplace le balayage des
+règles par des recherches par préfixe. Valeurs en ns, médiane / p99 :
+
+| mesure | PR #363, « après » | contrôle du 2026-12-29 |
+|---|---|---|
+| `can_write` 10 clés, autorisée | non donnée | 350.20 / 362.10 |
+| `can_write` 10 clés, refusée | non donnée | 338.30 / 408.30 |
+| `can_write` 100 clés, autorisée | 419.50 / 586.50 | 425.00 / 453.00 |
+| `can_write` 100 clés, refusée | 435.00 / 537.00 | 437.50 / 472.00 |
+| `can_write` 1 000 clés, autorisée | 470.00 / 585.00 | 475.00 / 520.00 |
+| `can_write` 1 000 clés, refusée | 525.00 / 570.00 | 525.00 / 545.00 |
+
+Sources : description de la PR #363 (`mesures_5b`, 10 graines × 20 échantillons) ; contrôle par
+`MX_PART=temps MX_SEEDS=10 cargo run --release -p mx-sim --example mesures_5b`, commit `a3232945`
+(`main` `930f2bb8` plus le banc d'insertion et `scripts/ci.sh`), Intel Core i7-14700HX, windows
+x86_64, `rustc 1.101.0`, graines 1 à 10. Le contrôle est une seule séance, sans épinglage, sur une
+machine partagée : il confirme l'ordre de grandeur, pas l'écart entre les deux colonnes.
+
+**Valeurs courantes de `is_authorized` sur une clé révoquée (note du 2026-12-29, #664).** La PR
+#363 les a aussi changées. Valeurs en ns, médiane / p99 :
+
+| mesure | PR #363, « après » | contrôle du 2026-12-29 |
+|---|---|---|
+| `is_authorized` 10 clés, révoquée | non donnée | 55.18 / 67.96 |
+| `is_authorized` 100 clés, révoquée | 58.58 / 86.86 | 55.12 / 99.44 |
+| `is_authorized` 1 000 clés, révoquée | 56.38 / 72.26 | 56.68 / 67.02 |
+
+Sources : description de la PR #363 ; contrôle par la même commande que ci-dessus, commit
+`63e6ea5d` (branche de #664 après fusion de `main` `8c782971`), même machine, même `rustc`, mêmes
+graines, une seule séance sans épinglage.
+
 ### Série 2 : recalcul de classe 0, retrait ACL et révocation d'administrateur
 
 | déclencheur | entités | `N_attente` | `T_recalc` médiane S1 / S2 / S3 (ms) | p99 S1 / S2 / S3 (ms) | écart méd / p99 (ms) |
@@ -3295,8 +3344,9 @@ et 16e valeurs ; p99 = rang 30 (maximum).
   enveloppe de trame (hors fil 200 o, D-177) ; seules les attestations unitaires (forme 0) et
   des contenus de 32 o sont mesurées.
 - Série 2, registre : mesure mono-thread, registre en mémoire, 10 graines d'un administrateur ;
-  la latence de `can_write` dépend du nombre de règles portées par l'auteur (balayage linéaire
-  de ses préfixes), pas seulement du nombre de clés. Les lots chronométrés lissent le p99 par
+  au commit mesuré, la latence de `can_write` dépendait du nombre de règles portées par l'auteur
+  (balayage linéaire de ses préfixes, retiré depuis par la PR #363), pas seulement du nombre de
+  clés. Les lots chronométrés lissent le p99 par
   appel ; aucun coût de concurrence ni de persistance n'est mesuré.
 - Série 2, recalcul : un seul auteur révoqué, entités de 20 opérations, contenu `Set` de 16 o,
   journal `MemStore` (parcours paginé natif). Le pic constant vaut pour un store qui implémente

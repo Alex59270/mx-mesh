@@ -35,6 +35,10 @@ if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
 } else {
     Invoke-Step @('test', '--workspace', '--exclude', 'mx-transport-zenoh', '--all-features')
 }
+# Le banc d'insertion va au bout : une mesure par cas, temps non jugés.
+$env:MX_RUNS = '1'; $env:MX_MEASURES = '1'; $env:MX_FORM3_MEASURES = '1'
+Invoke-Step @('test', '-p', 'mx-sim', '--all-features', '--bench', 'insertion')
+Remove-Item Env:MX_RUNS, Env:MX_MEASURES, Env:MX_FORM3_MEASURES
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-deps')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-core-lints')
 Invoke-Step @('run', '-p', 'xtask', '--', 'check-hygiene')
