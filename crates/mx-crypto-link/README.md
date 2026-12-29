@@ -65,7 +65,7 @@ let released = link.release(now);
 `AeadPskLink` pour un nœud qui conserve ses époques d'un démarrage à l'autre, `XChaChaPskLink` pour
 un nœud sans stockage fiable ; les deux ne se lisent pas. Rotation et limites : la rustdoc de ces
 types, [`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) §9, D-227 et D-247 dans
-[`docs/DECISIONS.md`](../../docs/DECISIONS.md), L-39 dans
+[`docs/DECISIONS.md`](../../docs/DECISIONS.md), L-40 dans
 [`docs/LIMITES.md`](../../docs/LIMITES.md).
 
 ## À garantir par l'hôte

@@ -11,6 +11,8 @@ use matrix::ports::Signer;
 pub(crate) const ADMIN: u8 = 0xa0;
 pub(crate) const NODE_A: u8 = 0xb0;
 pub(crate) const NODE_B: u8 = 0xc0;
+/// Graine de la clé partagée du lien.
+pub(crate) const PSK: u8 = 0xd0;
 
 /// Dossier neuf et vide.
 pub(crate) fn empty_dir() -> PathBuf {
@@ -35,9 +37,9 @@ pub(crate) fn seed(first: u8) -> [u8; 32] {
     })
 }
 
-/// Aléa qui rend la graine d'administration, puis celles des nœuds `a` et `b`.
+/// Aléa qui rend la graine d'administration, celles des nœuds `a` et `b`, puis la clé partagée.
 pub(crate) fn entropy() -> impl FnMut() -> io::Result<[u8; 32]> {
-    let mut seeds = [ADMIN, NODE_A, NODE_B].into_iter();
+    let mut seeds = [ADMIN, NODE_A, NODE_B, PSK].into_iter();
     move || {
         seeds
             .next()
@@ -100,8 +102,16 @@ pub(crate) fn rights_text(anchor: &[PublicKey], operations: &[String]) -> String
     )
 }
 
+/// Un fichier neuf n'est modifiable que par son propriétaire, quel que soit l'`umask`.
 pub(crate) fn write(path: &Path, content: impl AsRef<[u8]>) {
+    #[cfg(unix)]
+    let new = !path.exists();
     std::fs::write(path, content).expect("écriture");
+    #[cfg(unix)]
+    if new {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    }
 }
 
 /// Un bloc PEM de libellé `label` : l'option `pem` de `rcgen` n'est pas activée.

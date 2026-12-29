@@ -24,15 +24,17 @@ const IP_TCP: usize = 52;
 type Sizes = Arc<Mutex<Vec<(relay::Way, usize)>>>;
 
 fn through_udp(protocol: Protocol) -> (ZenohTransport, ZenohTransport, Sizes) {
-    let address = free_address_for(protocol);
-    let sizes = Sizes::default();
-    let record = Arc::clone(&sizes);
-    let front = relay::udp(address, move |way, datagram| {
-        record.lock().expect("journal").push((way, datagram.len()));
-        true
+    let (_, listener, (dialing, sizes)) = listen(protocol, |address| {
+        let sizes = Sizes::default();
+        let record = Arc::clone(&sizes);
+        let front = relay::udp(address, move |way, datagram| {
+            record.lock().expect("journal").push((way, datagram.len()));
+            true
+        });
+        let [listening, dialing] = ends(protocol, address, front);
+        (listening, (dialing, sizes))
     });
-    let [listening, dialing] = ends(protocol, address, front);
-    (open(listening), open(dialing), sizes)
+    (listener, open(dialing), sizes)
 }
 
 fn receive(listener: &mut ZenohTransport, frame: &[u8]) {
@@ -55,10 +57,12 @@ fn summary(mut added: Vec<usize>) -> (usize, usize, usize, usize) {
 
 /// Réserve du budget : ce que `open` retire d'un MTU de 1 500 o.
 fn reserve(protocol: Protocol) -> usize {
-    let address = free_address_for(protocol);
-    let [mut listening, _] = ends(protocol, address, address);
-    listening.mtu = Some(Mtu(1_500));
-    1_500 - open(listening).budget().0
+    let (_, listener, ()) = listen(protocol, |address| {
+        let [mut listening, _] = ends(protocol, address, address);
+        listening.mtu = Some(Mtu(1_500));
+        (listening, ())
+    });
+    1_500 - listener.budget().0
 }
 
 /// Datagrammes de la taille d'un message : ni accusé ou entretien seul, ni sonde de MTU.
@@ -141,10 +145,11 @@ fn quic_adds_a_median_within_the_budget_reserve() {
 /// compris quand il tombe dans le même intervalle.
 #[test]
 fn tcp_adds_a_median_within_the_budget_reserve() {
-    let address = free_address_for(Protocol::Tcp);
-    let (front, flow) = relay::tcp(address);
-    let [listening, dialing] = ends(Protocol::Tcp, address, front);
-    let mut listener = open(listening);
+    let (_, mut listener, (dialing, flow)) = listen(Protocol::Tcp, |address| {
+        let (front, flow) = relay::tcp(address);
+        let [listening, dialing] = ends(Protocol::Tcp, address, front);
+        (listening, (dialing, flow))
+    });
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     thread::sleep(Duration::from_millis(500));
@@ -172,10 +177,11 @@ fn tcp_adds_a_median_within_the_budget_reserve() {
 /// Zenoh ne fragmente pas une trame au budget : elle coûte sur le flux au plus un lot.
 #[test]
 fn a_tcp_frame_at_the_budget_is_not_fragmented_by_zenoh() {
-    let address = free_address_for(Protocol::Tcp);
-    let (front, flow) = relay::tcp(address);
-    let [listening, dialing] = ends(Protocol::Tcp, address, front);
-    let mut listener = open(listening);
+    let (_, mut listener, (dialing, flow)) = listen(Protocol::Tcp, |address| {
+        let (front, flow) = relay::tcp(address);
+        let [listening, dialing] = ends(Protocol::Tcp, address, front);
+        (listening, (dialing, flow))
+    });
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     thread::sleep(Duration::from_millis(500));

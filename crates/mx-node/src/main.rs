@@ -1,5 +1,5 @@
 //! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
-//! configuration.
+//! configuration, reprend une époque perdue, lance un nœud.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -9,11 +9,19 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mx_node::{create, system_entropy, Config, Rights};
+#[cfg(target_os = "linux")]
+use mx_node::{start, Report, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
   mx-node rights <fichier des droits>            affiche les droits en clair
-  mx-node check <configuration>                  juge la configuration, sans rien connecter";
+  mx-node check <configuration>                  juge la configuration, sans rien connecter
+  mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
+
+/// Ce que la reprise de l'époque demande, et que rien ne contrôle.
+const NEW_KEY: &str = "la clé partagée doit être neuve sur les deux nœuds : sous une clé déjà \
+     employée, la confidentialité est perdue. mx-node ne peut pas le vérifier.";
 
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
 fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
@@ -31,32 +39,85 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 &name(cell)?,
                 system_entropy,
             )?;
+            let key = |node| {
+                let file = Path::new(directory).join(node).join("node.toml");
+                Config::from_file(file).map(|config| config.public_key_text())
+            };
             Some(format!(
                 "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
-                 hors des deux.",
-                Path::new(directory).display()
+                 hors des deux.\nClés publiques :\na : {}\nb : {}",
+                Path::new(directory).display(),
+                key("a")?,
+                key("b")?
             ))
         }
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
         [command, file] if command == "check" => {
             let config = Config::from_file(file)?;
             Some(format!(
-                "Configuration acceptée. Journal : {}, non ouvert. Serveur TAK : {}. Le lien \
-                 entre nœuds n'est pas encore pris en charge.",
-                config.journal().display(),
+                "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur \
+                 TAK : {}. Lien : {}, non ouvert.",
+                config.public_key_text(),
+                config.journal(),
                 if config.has_tak() {
                     "configuré"
                 } else {
                     "aucun"
-                }
+                },
+                config.encryption(),
             ))
+        }
+        [command, file] if command == "reset-epoch" => {
+            return Err(format!(
+                "rien n'est fait sans `--new-key` : {NEW_KEY} Après avoir changé de clé, \
+                 relancer `mx-node reset-epoch {} --new-key`.",
+                Path::new(file).display()
+            )
+            .into());
+        }
+        [command, file, confirmation]
+            if command == "reset-epoch" && confirmation == "--new-key" =>
+        {
+            Config::from_file(file)?.reset_epoch()?;
+            Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
         }
         _ => None,
     })
 }
 
+/// Les refus et le déroulement vont sur la sortie d'erreur.
+#[cfg(target_os = "linux")]
+fn launch(config: &Path) -> ExitCode {
+    let mut report = Report::new(std::io::stderr());
+    let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
+    let code = match started {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // Par `report` : après le lancement, le fil peut tenir la sortie d'erreur.
+            let _ = writeln!(report, "mx-node : {error}");
+            ExitCode::FAILURE
+        }
+    };
+    report.finish();
+    code
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launch(_config: &Path) -> ExitCode {
+    let _ = writeln!(
+        std::io::stderr(),
+        "mx-node : `run` ne fonctionne que sous Linux"
+    );
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let [command, config] = arguments.as_slice() {
+        if command == "run" {
+            return launch(Path::new(config));
+        }
+    }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
     match run(&arguments) {
         Ok(Some(text)) => match writeln!(std::io::stdout(), "{}", text.trim_end()) {

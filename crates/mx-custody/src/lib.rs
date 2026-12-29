@@ -279,14 +279,53 @@ impl Retransmit {
         self.schedule(config, now);
     }
 
+    /// L'attente repart du minimum ; l'échéance ne peut que se rapprocher.
     fn rearm(&mut self, config: RetransmitConfig, now: Millis) {
+        let previous = self.due;
         self.delay = config.after;
         self.stream = self.initial_stream;
         self.schedule(config, now);
+        self.due = self.due.min(previous);
+    }
+}
+
+/// Échéancier des opérations locales actives : chacune est soit datée, soit arrêtée.
+#[derive(Debug, Clone, Default)]
+struct Deadlines {
+    due: BTreeSet<(Millis, OpId)>,
+    stopped: BTreeSet<OpId>,
+}
+
+impl Deadlines {
+    fn set(&mut self, entry: (Millis, OpId), reachable: bool) {
+        if reachable {
+            self.stopped.remove(&entry.1);
+            self.due.insert(entry);
+        } else {
+            self.due.remove(&entry);
+            self.stopped.insert(entry.1);
+        }
+    }
+
+    fn remove(&mut self, entry: (Millis, OpId)) {
+        self.due.remove(&entry);
+        self.stopped.remove(&entry.1);
+    }
+
+    fn ids(&self) -> Vec<OpId> {
+        let dated = self.due.iter().map(|&(_, id)| id);
+        dated.chain(self.stopped.iter().copied()).collect()
     }
 }
 
 /// Politique statique : gardiens déclarés par configuration, facteur `k` fixe.
+///
+/// Une opération active n'a d'échéance de réémission que tant que ses accusés comptés, plus les
+/// gardiens valides qui ne l'ont pas accusée, atteignent `k`. Sinon elle est arrêtée : seul le
+/// `LinkUp` d'un gardien valide qui ne l'a pas accusée rapproche son attente, et son échéance
+/// revient, peut-être déjà passée, dès que la règle redevient vraie.
+/// [`CustodyPolicy::pending_guardians`] ne tient pas compte de cet arrêt, que dit
+/// [`CustodyPolicy::is_retransmit_stopped`].
 #[derive(Debug, Clone)]
 pub struct StaticPolicy {
     local: PublicKey,
@@ -297,7 +336,7 @@ pub struct StaticPolicy {
     factor: GuardFactor,
     retransmit: RetransmitConfig,
     ops: BTreeMap<OpId, OpState>,
-    deadlines: BTreeSet<(Millis, OpId)>,
+    deadlines: Deadlines,
 }
 
 impl StaticPolicy {
@@ -313,7 +352,7 @@ impl StaticPolicy {
             factor: GuardFactor::NONE,
             retransmit: RetransmitConfig::default(),
             ops: BTreeMap::new(),
-            deadlines: BTreeSet::new(),
+            deadlines: Deadlines::default(),
         }
     }
 
@@ -381,8 +420,55 @@ impl StaticPolicy {
             factor,
             retransmit,
             ops: BTreeMap::new(),
-            deadlines: BTreeSet::new(),
+            deadlines: Deadlines::default(),
         })
+    }
+
+    fn required(&self) -> usize {
+        usize::try_from(self.factor.get()).unwrap_or(usize::MAX)
+    }
+
+    fn is_valid(&self, guardian: &PublicKey) -> bool {
+        !self.revoked.contains_key(guardian) && !self.expired.contains(guardian)
+    }
+
+    fn can_reach_k(&self, acked: &Acks) -> bool {
+        let pending = self
+            .guardians
+            .iter()
+            .filter(|guardian| self.is_valid(guardian) && !acked.contains(guardian))
+            .count();
+        acked.len().saturating_add(pending) >= self.required()
+    }
+
+    /// Date ou arrête `state` dans `deadlines`, selon que `k` reste à sa portée.
+    fn index(&self, deadlines: &mut Deadlines, id: OpId, state: &OpState) {
+        let OpState::Active {
+            acked,
+            retransmit: Some(retransmit),
+            ..
+        } = state
+        else {
+            return;
+        };
+        deadlines.set((retransmit.due, id), self.can_reach_k(acked));
+    }
+
+    fn reindex(&mut self, id: OpId) {
+        let mut deadlines = core::mem::take(&mut self.deadlines);
+        if let Some(state) = self.ops.get(&id) {
+            self.index(&mut deadlines, id, state);
+        }
+        self.deadlines = deadlines;
+    }
+
+    /// Parcourt toutes les opérations : réservé à un changement de gardien.
+    fn reindex_all(&mut self) {
+        let mut deadlines = core::mem::take(&mut self.deadlines);
+        for (&id, state) in &self.ops {
+            self.index(&mut deadlines, id, state);
+        }
+        self.deadlines = deadlines;
     }
 }
 
@@ -395,9 +481,6 @@ impl CustodyPolicy for StaticPolicy {
         if !self.ops.contains_key(&op.id) {
             let retransmit =
                 (op.author == self.local).then(|| Retransmit::armed(&op.id, config, now));
-            if let Some(ref retransmit) = retransmit {
-                self.deadlines.insert((retransmit.due, op.id));
-            }
             self.ops.insert(
                 op.id,
                 OpState::Active {
@@ -406,6 +489,7 @@ impl CustodyPolicy for StaticPolicy {
                     retransmit,
                 },
             );
+            self.reindex(op.id);
         }
         op.author == self.local || self.local_is_guardian
     }
@@ -428,7 +512,7 @@ impl CustodyPolicy for StaticPolicy {
         {
             return;
         }
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
+        let required = self.required();
         let Some(state) = self.ops.get_mut(op) else {
             return;
         };
@@ -444,12 +528,14 @@ impl CustodyPolicy for StaticPolicy {
                 acked.record(guardian, hlc);
                 if acked.len() >= required {
                     if let Some(retransmit) = retransmit.take() {
-                        self.deadlines.remove(&(retransmit.due, *op));
+                        self.deadlines.remove((retransmit.due, *op));
                     }
                     *state = OpState::Secured {
                         author: *author,
                         acked: core::mem::take(acked),
                     };
+                } else {
+                    self.reindex(*op);
                 }
             }
             OpState::Secured { author, acked } => {
@@ -473,7 +559,7 @@ impl CustodyPolicy for StaticPolicy {
                 min
             }
         };
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
+        let required = self.required();
         let config = self.retransmit;
         let local = self.local;
         let mut unsecured = Vec::new();
@@ -486,11 +572,7 @@ impl CustodyPolicy for StaticPolicy {
                     if !acked.revoke(&key, effective) || acked.len() >= required {
                         continue;
                     }
-                    let retransmit = (*author == local).then(|| {
-                        let retransmit = Retransmit::due_now(&id, config);
-                        self.deadlines.insert((retransmit.due, id));
-                        retransmit
-                    });
+                    let retransmit = (*author == local).then(|| Retransmit::due_now(&id, config));
                     *state = OpState::Active {
                         author: *author,
                         acked: core::mem::take(acked),
@@ -500,6 +582,7 @@ impl CustodyPolicy for StaticPolicy {
                 }
             }
         }
+        self.reindex_all();
         unsecured
     }
 
@@ -507,11 +590,11 @@ impl CustodyPolicy for StaticPolicy {
         let config = self.retransmit;
         let mut due = Vec::new();
         let mut rescheduled = Vec::new();
-        while let Some(&(deadline, id)) = self.deadlines.first() {
+        while let Some(&(deadline, id)) = self.deadlines.due.first() {
             if deadline > now {
                 break;
             }
-            self.deadlines.pop_first();
+            self.deadlines.due.pop_first();
             if let Some(OpState::Active {
                 retransmit: Some(retransmit),
                 ..
@@ -523,14 +606,14 @@ impl CustodyPolicy for StaticPolicy {
             }
         }
         for entry in rescheduled {
-            self.deadlines.insert(entry);
+            self.deadlines.due.insert(entry);
         }
         due.sort();
         due
     }
 
     fn next_retransmit_deadline(&self) -> Option<Millis> {
-        self.deadlines.first().map(|&(due, _)| due)
+        self.deadlines.due.first().map(|&(due, _)| due)
     }
 
     fn pending_guardians(&self, op: &OpId) -> Vec<NodeId> {
@@ -560,8 +643,7 @@ impl CustodyPolicy for StaticPolicy {
         }
         let config = self.retransmit;
         let local = self.local;
-        let active: Vec<(Millis, OpId)> = self.deadlines.iter().copied().collect();
-        for (old_due, id) in active {
+        for id in self.deadlines.ids() {
             let Some(OpState::Active {
                 author,
                 acked,
@@ -573,22 +655,25 @@ impl CustodyPolicy for StaticPolicy {
             if *author != local || acked.contains(&key) {
                 continue;
             }
-            self.deadlines.remove(&(old_due, id));
+            let dated = self.deadlines.due.remove(&(retransmit.due, id));
             retransmit.rearm(config, now);
-            self.deadlines.insert((retransmit.due, id));
+            if dated {
+                self.deadlines.due.insert((retransmit.due, id));
+            }
         }
     }
 
+    fn is_retransmit_stopped(&self, op: &OpId) -> bool {
+        self.deadlines.stopped.contains(op)
+    }
+
     fn is_k_unreachable(&self) -> bool {
-        let required = usize::try_from(self.factor.get()).unwrap_or(usize::MAX);
         let valid = self
             .guardians
             .iter()
-            .filter(|guardian| {
-                !self.revoked.contains_key(*guardian) && !self.expired.contains(*guardian)
-            })
+            .filter(|guardian| self.is_valid(guardian))
             .count();
-        valid < required
+        valid < self.required()
     }
 
     fn set_guardian_expired(&mut self, guardian: &NodeId, expired: bool) {
@@ -596,10 +681,13 @@ impl CustodyPolicy for StaticPolicy {
         if !self.guardians.contains(&key) {
             return;
         }
-        if expired {
-            self.expired.insert(key);
+        let changed = if expired {
+            self.expired.insert(key)
         } else {
-            self.expired.remove(&key);
+            self.expired.remove(&key)
+        };
+        if changed {
+            self.reindex_all();
         }
     }
 }

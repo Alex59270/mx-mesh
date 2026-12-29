@@ -96,10 +96,23 @@ fn a_neighbor_is_declared_once() {
     );
 }
 
+#[test]
+fn a_builder_shows_its_configuration_when_debugged() {
+    let shown = format!("{:?}", base());
+    assert!(
+        shown.starts_with("NodeBuilder { config: NodeConfig"),
+        "{shown}"
+    );
+}
+
 /// Journal dont toute lecture échoue.
 struct Broken;
 
 impl Store for Broken {
+    fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
+        Err(StoreError::Corrupted)
+    }
+
     fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
         Err(StoreError::Corrupted)
     }

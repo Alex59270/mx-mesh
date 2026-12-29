@@ -17,7 +17,7 @@ pub(crate) struct HeldItem {
 /// Ce qu'un `Tick` fait de l'amorçage d'un lien qui attend encore l'empreinte du voisin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetryStep {
-    /// Rien à émettre : relance armée ou pas encore échue.
+    /// Rien à émettre : la relance n'est pas échue.
     Wait,
     /// Renvoyer l'empreinte du registre.
     Resend,
@@ -29,16 +29,17 @@ pub(crate) enum RetryStep {
 #[derive(Debug)]
 pub(crate) struct LinkBootstrap {
     held: Vec<HeldItem>,
-    retry_due: Option<UnixMillis>,
+    retry_due: UnixMillis,
     retries_left: u32,
     delay_ms: u64,
 }
 
 impl LinkBootstrap {
-    pub(crate) fn new(limit: RetryLimit, delay: Millis) -> Self {
+    /// Amorçage d'un lien ouvert à `now` : la première relance échoit `delay` plus tard.
+    pub(crate) fn new(limit: RetryLimit, delay: Millis, now: UnixMillis) -> Self {
         Self {
             held: Vec::new(),
-            retry_due: None,
+            retry_due: UnixMillis(now.0.saturating_add(delay.0)),
             retries_left: limit.0,
             delay_ms: delay.0,
         }
@@ -59,29 +60,24 @@ impl LinkBootstrap {
         })
     }
 
-    /// Échéance du prochain `Tick` utile : un `Tick` arme la première échéance, puis c'est
-    /// l'instant de la relance.
-    pub(crate) fn next_deadline(&self) -> Option<UnixMillis> {
-        Some(self.retry_due.unwrap_or(UnixMillis(0)))
+    /// L'instant de la prochaine relance.
+    pub(crate) fn next_deadline(&self) -> UnixMillis {
+        self.retry_due
     }
 
     pub(crate) fn shift(&mut self, shift: i128) {
-        self.retry_due = self.retry_due.map(|due| shifted(due, shift));
+        self.retry_due = shifted(self.retry_due, shift);
     }
 
     pub(crate) fn retry_step(&mut self, now: UnixMillis) -> RetryStep {
-        let Some(due) = self.retry_due else {
-            self.retry_due = Some(UnixMillis(now.0.saturating_add(self.delay_ms)));
-            return RetryStep::Wait;
-        };
-        if now.0 < due.0 {
+        if now.0 < self.retry_due.0 {
             return RetryStep::Wait;
         }
         if self.retries_left == 0 {
             return RetryStep::Release;
         }
         self.retries_left = self.retries_left.saturating_sub(1);
-        self.retry_due = Some(UnixMillis(now.0.saturating_add(self.delay_ms)));
+        self.retry_due = UnixMillis(now.0.saturating_add(self.delay_ms));
         RetryStep::Resend
     }
 }

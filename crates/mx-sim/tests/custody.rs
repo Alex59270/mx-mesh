@@ -388,6 +388,73 @@ fn degraded_link_s2_with_active_custody_k2_converges_and_secures_state() {
 }
 
 #[test]
+fn the_ack_delay_of_the_engine_section_is_applied() {
+    const S2_CUSTODY: &str = include_str!("../scenarios/S2-garde-k2-9k6-burst.toml");
+    let ack_frames = |delay_ms: u64| {
+        let text = S2_CUSTODY.replace(
+            "[engine]\n",
+            &format!("[engine]\ncustody_ack_delay_ms = {delay_ms}\n"),
+        );
+        let scenario = mx_sim::scenario::Scenario::parse(&text)
+            .expect("délai d'accusé accepté, nul compris")
+            .with_tail(Millis(10_000));
+        let run = scenario.run(1).expect("exécution");
+        (0..scenario.node_count())
+            .filter_map(|index| run.simulation.metrics(index))
+            .map(|snap| snap.node().items(mx_metrics::Category::CustodyAck))
+            .sum::<u64>()
+    };
+    assert!(
+        ack_frames(0) > ack_frames(1_000),
+        "sans attente, les accusés ne se regroupent pas"
+    );
+}
+
+/// Délais d'attente des accusés que la mesure compare, en millisecondes.
+const ACK_DELAYS: [u64; 4] = [0, 100, 500, 1_000];
+/// Écritures `state` du scénario S2 : 20 + 20 avant la coupure, 1 + 1 urgentes, 10 + 10 pendant.
+const S2_STATE_WRITES: usize = 62;
+
+/// Attente entre l'écriture d'une opération et son premier `Secured` chez l'auteur, triée.
+fn secured_delays(trace: &[TraceEntry]) -> Vec<u64> {
+    let mut written: BTreeMap<OpId, (usize, UnixMillis)> = BTreeMap::new();
+    let mut delays: BTreeMap<OpId, u64> = BTreeMap::new();
+    for entry in trace {
+        match entry {
+            // La première insertion d'une opération est son écriture, chez son auteur.
+            TraceEntry::Ingested {
+                at,
+                node,
+                ingestion: Ingestion::Inserted(id),
+            } => {
+                written.entry(*id).or_insert((*node, *at));
+            }
+            TraceEntry::Secured { at, node, op } => {
+                if let Some((author, since)) = written.get(op) {
+                    if author == node {
+                        delays.entry(*op).or_insert(at.0.saturating_sub(since.0));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut delays: Vec<u64> = delays.into_values().collect();
+    delays.sort_unstable();
+    delays
+}
+
+/// Médiane et pire d'une suite de valeurs ; la médiane d'un effectif pair est la moyenne des
+/// deux valeurs centrales.
+fn median_and_worst(mut values: Vec<u64>) -> (u64, u64) {
+    values.sort_unstable();
+    let len = values.len();
+    assert!(len > 0, "aucune valeur");
+    let median = values[(len - 1) / 2].midpoint(values[len / 2]);
+    (median, values[len - 1])
+}
+
+#[test]
 #[ignore = "mesure de référence pour docs/RESULTATS.md"]
 fn measure_degraded_link_s2_custody_k2_vs_k0() {
     const S2_CUSTODY: &str = include_str!("../scenarios/S2-garde-k2-9k6-burst.toml");
@@ -395,21 +462,35 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
         "[custody]\nguardians = [\"relais\", \"a\", \"c\"]\nk = 2\nretransmit_after_ms = 5_000\nretransmit_max_ms = 60_000\n",
         "",
     );
-    let with_k2 = mx_sim::scenario::Scenario::parse(S2_CUSTODY)
-        .expect("scénario k=2")
-        .with_tail(Millis(10_000));
-    let with_k0 = mx_sim::scenario::Scenario::parse(&s2_no_custody)
-        .expect("scénario k=0")
-        .with_tail(Millis(10_000));
+    // `MX_SEEDS=<n>` remplace les graines du scénario par 1 à n.
+    let seeds = std::env::var("MX_SEEDS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok());
+    let parse = |text: &str, delay_ms: u64| {
+        let text = match seeds {
+            Some(last) => {
+                let list: Vec<String> = (1..=last).map(|seed| seed.to_string()).collect();
+                text.replace(
+                    "seeds = [1, 2, 3, 4, 5]",
+                    &format!("seeds = [{}]", list.join(", ")),
+                )
+            }
+            None => text.to_string(),
+        };
+        let text = text.replace(
+            "[engine]\n",
+            &format!("[engine]\ncustody_ack_delay_ms = {delay_ms}\n"),
+        );
+        mx_sim::scenario::Scenario::parse(&text).expect("scénario")
+    };
 
-    let measure = |scenario: &mx_sim::scenario::Scenario, label: &str| {
+    let measure = |scenario: &mx_sim::scenario::Scenario, label: &str, secured: Option<usize>| {
+        let mut columns: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         for &seed in scenario.seeds() {
             let run = scenario.run(seed).expect("exécution");
             assert!(run.outcome.converged(), "{label} graine {seed}");
-            let t_conv = run.outcome.t_converge.map_or(0, |m| m.0);
-            let duplicates = run
-                .simulation
-                .trace()
+            let trace = run.simulation.trace();
+            let duplicates = trace
                 .iter()
                 .filter(|entry| {
                     matches!(
@@ -421,33 +502,77 @@ fn measure_degraded_link_s2_custody_k2_vs_k0() {
                     )
                 })
                 .count();
-            let secured = run
-                .simulation
-                .trace()
-                .iter()
-                .filter(|entry| matches!(entry, TraceEntry::Secured { .. }))
-                .count();
-            let mut tx_bytes = 0_u64;
-            let mut ack_bytes = 0_u64;
-            let mut retransmits = 0_u64;
+            let delays = secured_delays(trace);
+            if let Some(expected) = secured {
+                assert_eq!(delays.len(), expected, "{label} graine {seed}");
+            }
+            let mut sums = [0_u64; 5];
             for index in 0..scenario.node_count() {
                 if let Some(snap) = run.simulation.metrics(index) {
-                    tx_bytes = tx_bytes.saturating_add(snap.energy().bytes_tx);
-                    ack_bytes = ack_bytes
-                        .saturating_add(snap.node().bytes(mx_metrics::Category::CustodyAck));
-                    retransmits = retransmits.saturating_add(snap.custody_retransmits());
+                    let added = [
+                        snap.energy().bytes_tx,
+                        snap.node().bytes(mx_metrics::Category::CustodyAck),
+                        // Un accusé émis porte une signature.
+                        snap.node().items(mx_metrics::Category::CustodyAck),
+                        snap.energy().ed25519_signs,
+                        snap.custody_retransmits(),
+                    ];
+                    for (sum, value) in sums.iter_mut().zip(added) {
+                        *sum = sum.saturating_add(value);
+                    }
                 }
             }
-            let ack_pct = if tx_bytes > 0 {
-                (ack_bytes as f64) * 100.0 / (tx_bytes as f64)
-            } else {
-                0.0
-            };
-            println!(
-                "{label} seed={seed} t_converge_ms={t_conv} duplicates={duplicates} tx_bytes={tx_bytes} ack_bytes={ack_bytes} ack_pct={ack_pct:.2} retransmits={retransmits} secured={secured}"
-            );
+            let [tx_bytes, ack_bytes, ack_signs, signs, retransmits] = sums;
+            let count = |n: usize| u64::try_from(n).expect("petit");
+            let mut values = vec![
+                ("t_converge_ms", run.outcome.t_converge.map_or(0, |m| m.0)),
+                ("duplicates", count(duplicates)),
+                ("tx_bytes", tx_bytes),
+                ("ack_bytes", ack_bytes),
+                ("ack_signs", ack_signs),
+                ("signs", signs),
+                ("retransmits", retransmits),
+                ("secured", count(delays.len())),
+            ];
+            if !delays.is_empty() {
+                let (median, worst) = median_and_worst(delays);
+                values.push(("secured_median_ms", median));
+                values.push(("secured_worst_ms", worst));
+            }
+            print!("{label} seed={seed}");
+            for (name, value) in values {
+                print!(" {name}={value}");
+                columns.entry(name).or_default().push(value);
+            }
+            println!();
+        }
+        for (name, values) in columns {
+            let lowest = values.iter().copied().min().expect("une graine");
+            let (median, highest) = median_and_worst(values);
+            println!("{label} bilan {name} mediane={median} min={lowest} max={highest}");
         }
     };
-    measure(&with_k0, "k0");
-    measure(&with_k2, "k2");
+    // Deux fenêtres : jusqu'à 10 s après la convergence, puis jusqu'à l'horizon du scénario, où
+    // les opérations sécurisées tard comptent aussi.
+    for (window, tail) in [("converge", Some(Millis(10_000))), ("horizon", None)] {
+        let cut = |scenario: mx_sim::scenario::Scenario| match tail {
+            Some(tail) => scenario.with_tail(tail),
+            None => scenario,
+        };
+        measure(
+            &cut(parse(&s2_no_custody, 1_000)),
+            &format!("{window} k0"),
+            None,
+        );
+        // Jusqu'à l'horizon, toutes les écritures `state` finissent sécurisées.
+        let expected = tail.is_none().then_some(S2_STATE_WRITES);
+        for delay_ms in ACK_DELAYS {
+            measure(
+                &cut(parse(S2_CUSTODY, delay_ms)),
+                &format!("{window} k2 delai_ms={delay_ms}"),
+                expected,
+            );
+        }
+    }
+    println!("ecritures_state={S2_STATE_WRITES}");
 }

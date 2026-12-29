@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use common::{key, rights_text, seed, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
 use matrix::mx_core::{EntityPrefix, Hlc};
 use matrix::mx_registry;
-use mx_node::{Config, ConfigError, FileError, OperationFault, RightsError};
+use mx_node::{Config, ConfigError, FileError, LinkSettingError, OperationFault, RightsError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
@@ -16,11 +16,14 @@ fn node_a() -> (PathBuf, String) {
     (dir, text)
 }
 
-/// Le refus de `text`, le même depuis la mémoire et depuis un fichier.
+/// Le refus de `text`, le même depuis la mémoire et depuis un fichier, au nom de ce fichier près.
 fn refusal(dir: &Path, text: &str) -> ConfigError {
     let from_memory = Config::from_toml(text, dir).expect_err("refus");
     write(&dir.join("essayee.toml"), text);
-    let from_file = Config::from_file(dir.join("essayee.toml")).expect_err("refus");
+    let mut from_file = Config::from_file(dir.join("essayee.toml")).expect_err("refus");
+    if let ConfigError::Tak { config, .. } = &mut from_file {
+        assert_eq!(config.take(), Some(dir.join("essayee.toml")));
+    }
     assert_eq!(from_memory, from_file);
     from_memory
 }
@@ -77,12 +80,21 @@ fn the_line_of_a_syntax_fault_is_given() {
 }
 
 #[test]
-fn a_link_setting_is_refused_by_name_and_never_ignored() {
+fn a_link_setting_is_read_and_never_ignored() {
     let (dir, text) = node_a();
-    for link in ["[link]\n", "[link]\nlisten = \"0.0.0.0:7400\"\n"] {
-        let refused = refusal(&dir, &format!("{text}\n{link}"));
-        assert_eq!(refused, ConfigError::LinkNotSupported);
-        assert!(refused.to_string().contains("[link]"));
+    let listen = changed(&text, "127.0.0.1:7400", "0.0.0.0:7400");
+    let config = Config::from_toml(&listen, &dir).expect("accepté");
+    assert_eq!(config.neighbor().0, key(NODE_B).0);
+    for (from, to) in [
+        ("[link]", "[link]\nsurplus = 1"),
+        (
+            "[transport.encryption]",
+            "[transport]\nsurplus = 1\n\n[transport.encryption]",
+        ),
+        ("key_id = 0", "key_id = 0\nsurplus = 1"),
+    ] {
+        let refused = refusal(&dir, &changed(&text, from, to));
+        assert!(refused.to_string().contains("surplus"), "{refused}");
     }
     let refused = refusal(&dir, &format!("{text}\n[matrix.link]\n"));
     assert!(refused.to_string().contains("link"), "{refused}");
@@ -110,9 +122,13 @@ fn a_missing_or_wrong_identity_is_refused_from_memory_as_from_a_file() {
 
     let elsewhere = changed(&text, "identity.key", "absente.key");
     let refused = refusal(&dir, &elsewhere);
-    assert!(
-        matches!(refused, ConfigError::File(FileError::Read { .. })),
-        "{refused:?}"
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "lecture de {:?} impossible : fichier ou dossier introuvable ; vérifier le chemin \
+             écrit dans la configuration et les droits du fichier",
+            dir.join("absente.key")
+        )
     );
 
     for length in [31, 33] {
@@ -237,10 +253,9 @@ fn a_node_that_the_rights_do_not_enrol_is_refused() {
             .expect("enrôlement");
     for contents in [vec![grant("c1/obs")], vec![expired, grant("c1/obs")]] {
         rights_of(&dir, contents, ADMIN);
-        assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NotEnrolled { key: key(NODE_A) }
-        );
+        let refused = refusal(&dir, &text);
+        assert_eq!(refused, ConfigError::NotEnrolled { key: key(NODE_A) });
+        assert!(refused.to_string().contains(&common::hex(&key(NODE_A).0)));
     }
 }
 
@@ -253,10 +268,18 @@ fn a_node_that_cannot_write_its_cot_space_is_refused() {
         vec![enrolment(), grant("c2/obs")],
     ] {
         rights_of(&dir, contents, ADMIN);
+        let refused = refusal(&dir, &text);
+        let prefix: EntityPrefix = "c1/obs/cot".parse().expect("préfixe");
         assert_eq!(
-            refusal(&dir, &text),
-            ConfigError::NoWriteRight { key: key(NODE_A) }
+            refused,
+            ConfigError::NoWriteRight {
+                key: key(NODE_A),
+                prefix
+            }
         );
+        let shown = refused.to_string();
+        assert!(shown.contains(&common::hex(&key(NODE_A).0)), "{shown}");
+        assert!(shown.contains("c1/obs/cot"), "{shown}");
     }
 }
 
@@ -326,31 +349,79 @@ fn each_wrong_tak_setting_is_refused() {
     let (dir, text) = node_a();
     certificates(&dir);
     write(&dir.join("tak/vide.pem"), "");
+    write(
+        &dir.join("tak/chiffree.key"),
+        common::pem("ENCRYPTED PRIVATE KEY", &[0]),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Le certificat donné pour clé doit d'abord passer le contrôle d'accès.
+        for file in ["tak/client.pem", "tak/chiffree.key"] {
+            let mode = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(dir.join(file), mode).expect("mode");
+        }
+    }
     let text = format!("{text}{TAK}");
-    for (from, to, expected) in [
-        ("127.0.0.1:8089", "127.0.0.1", Cot::Address),
-        ("\"tak.test\"", "\"tak test\"", Cot::ServerName),
-        ("tak/ca.pem", "tak/vide.pem", Cot::NoAuthority),
-        ("tak/client.key", "tak/client.pem", Cot::ClientKey),
-        ("\"mx-a\"", "\"  \"", Cot::PresentationName),
+    let file = |name: &str| format!("{:?}", dir.join(name));
+    let setting = |name: &str| format!("`tak.{name}`");
+    for (from, to, expected, fix) in [
+        (
+            "127.0.0.1:8089",
+            "127.0.0.1",
+            Cot::Address,
+            setting("address"),
+        ),
+        (
+            "\"tak.test\"",
+            "\"tak test\"",
+            Cot::ServerName,
+            setting("server_name"),
+        ),
+        (
+            "tak/ca.pem",
+            "tak/vide.pem",
+            Cot::NoAuthority,
+            file("tak/vide.pem"),
+        ),
+        (
+            "tak/client.pem",
+            "tak/vide.pem",
+            Cot::ClientCertificate,
+            file("tak/vide.pem"),
+        ),
+        (
+            "tak/client.key",
+            "tak/chiffree.key",
+            Cot::EncryptedKey,
+            file("tak/chiffree.key"),
+        ),
+        (
+            "tak/client.key",
+            "tak/client.pem",
+            Cot::ClientKey,
+            file("tak/client.pem"),
+        ),
+        (
+            "\"mx-a\"",
+            "\"  \"",
+            Cot::PresentationName,
+            setting("presentation"),
+        ),
         (
             "presentation = \"mx-a\"",
             "",
             Cot::PublicationWithoutPresentation,
+            setting("publish"),
         ),
     ] {
-        // Le certificat donné pour clé doit d'abord passer le contrôle d'accès.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                dir.join("tak/client.pem"),
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .unwrap();
-        }
         let refused = refusal(&dir, &changed(&text, from, to));
-        assert_eq!(refused, ConfigError::Tak(expected), "{to}");
+        let said = refused.to_string();
+        assert!(
+            matches!(&refused, ConfigError::Tak { error, .. } if *error == expected),
+            "{to} : {refused:?}"
+        );
+        assert_eq!(said, format!("section [tak] : {expected} ; corriger {fix}"));
     }
     for half in [
         "certificate = \"tak/client.pem\"",
@@ -425,8 +496,10 @@ fn an_empty_directory_means_the_current_one() {
     let absolute = |name: &str| format!("{:?}", dir.join(name));
     let text = changed(&text, "\"identity.key\"", &absolute("identity.key"));
     let text = changed(&text, "\"rights.toml\"", &absolute("rights.toml"));
+    let text = changed(&text, "\"link.key\"", &absolute("link.key"));
     let config = Config::from_toml(&text, "").expect("configuration");
-    assert_eq!(config.journal(), Path::new("./journal.redb"));
+    let current = std::env::current_dir().expect("dossier courant");
+    assert_eq!(config.journal(), current.join("journal.redb"));
 }
 
 const PLANTED: &str = "SECRET-DEADBEEF";
@@ -499,4 +572,54 @@ fn a_string_for_the_version_of_the_rights_is_not_copied() {
         format!("version = \"{PLANTED}\"\n"),
     );
     hides_the_value(&refusal(&dir, &text), "version");
+}
+
+#[test]
+fn a_node_given_the_identity_of_its_neighbor_is_refused() {
+    let essai = trial();
+    std::fs::copy(essai.join("b/identity.key"), essai.join("a/identity.key")).expect("copie");
+    let refused = Config::from_file(essai.join("a/node.toml")).expect_err("refus");
+    assert_eq!(refused, ConfigError::Link(LinkSettingError::SelfNeighbor));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_configuration_or_rights_file_that_others_can_modify_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _) = node_a();
+    let file = dir.join("node.toml");
+    for name in ["node.toml", "rights.toml"] {
+        let path = dir.join(name);
+        let chmod = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("mode");
+        };
+        // Le groupe seul, les autres seuls, les deux.
+        for mode in [0o664, 0o646, 0o666] {
+            chmod(mode);
+            let refused = Config::from_file(&file).expect_err("refus").to_string();
+            assert!(
+                refused.contains("chmod go-w") && refused.contains(name),
+                "{refused}"
+            );
+        }
+        chmod(0o644);
+        Config::from_file(&file).expect("lisible par d'autres");
+    }
+}
+
+/// Lue d'un fichier, la configuration est nommée par ce fichier.
+#[test]
+fn a_tak_refusal_names_the_configuration_file() {
+    let (dir, text) = node_a();
+    certificates(&dir);
+    let file = dir.join("node.toml");
+    write(
+        &file,
+        format!("{text}{}", TAK.replace("127.0.0.1:8089", "127.0.0.1")),
+    );
+    let said = Config::from_file(&file).expect_err("refus").to_string();
+    assert!(
+        said.starts_with(&format!("section [tak] de {file:?} : ")),
+        "{said}"
+    );
 }

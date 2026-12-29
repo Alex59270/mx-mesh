@@ -145,9 +145,16 @@ que mx fait, ce qui est reporté.
   `mx-ports::Store` (clôt L-15) ; **#289** : demandes et réponses `ParentsRequest` par
   `mx-sched`, file de réponses bornée par lien (capacité configurable, excédent écarté et
   compté) et budget de trame par lien et par `Tick` (L-13) ; **#487** : seau de vérifications en
-  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert.
-- **Reporté.** Néant pour L-13 : file bornée et budget livrés par #289.
-- **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289.
+  temps monotone par classe matérielle (D-131, D-202), à part égale par lien ouvert ; **#488** :
+  travail de réconciliation d'un lien borné par unité de temps (messages, demandes de parents,
+  octets des opérations que la réconciliation envoie, identifiants ; D-202, D-241), et pas de
+  doublon dans la file d'envoi (D-241).
+- **Reporté.** La file d'envoi d'un lien n'a pas de capacité : sur un lien sans crédit, les
+  demandes de parents et les réponses de réconciliation différentes les unes des autres s'y
+  accumulent sans borne, de quoi épuiser la mémoire d'un nœud de classe 0 (L-27). Accepté pour le
+  MVP (utilisateur, 2026-12-28) ; une vraie limite de taille est prévue après.
+- **Statut.** L-15 corrigée en pré-T4 ; L-13 traitée par #289 ; mémoire de la file d'envoi :
+  bornée en partie seulement (L-27).
 
 ## M-9 : blocage de la cellule d'administration `_mx` et révocation hors budget (L-14 ; D-129)
 
@@ -272,8 +279,8 @@ que mx fait, ce qui est reporté.
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.
 - **Effet sur les données.** Sur un lien lent, les réponses aux demandes peuvent retarder le
-  trafic, `Flash` compris (`docs/LIMITES.md` L-38). Une coupure ou un remplacement de session
+  trafic, `Flash` compris (`docs/LIMITES.md` L-39). Une coupure ou un remplacement de session
   interrompt les données ; la synchronisation rattrape ce qui manque, sauf sans réconciliation ni
-  garde (L-37).
+  garde (L-38).
 - **Statut.** Poignée de main et trames de données livrées (`#472`), essayées en simulation et sur
   des sockets UDP locales, ni sur radio ni sur petite carte.

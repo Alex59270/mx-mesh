@@ -61,11 +61,11 @@ pub fn system_entropy() -> io::Result<[u8; SEED_BYTES]> {
 }
 
 /// Crée sous `directory` les fichiers d'un essai à deux nœuds : `admin/anchor.key`, puis pour
-/// `a` et `b` la configuration, l'identité et le même fichier des droits. Chaque nœud y est
-/// enrôlé et peut écrire sous `<cell>/obs`. La clé d'administration n'est écrite que dans
-/// `admin`.
+/// `a` et `b` la configuration, l'identité, la même clé partagée et le même fichier des droits.
+/// Chaque nœud y est enrôlé, peut écrire sous `<cell>/obs` et a l'autre pour voisin. La clé
+/// d'administration n'est écrite que dans `admin`. Ni journal ni fichier d'époque n'est créé.
 ///
-/// `entropy` rend trois graines : administration, nœud `a`, nœud `b`. En donner une autre que
+/// `entropy` rend quatre graines : administration, nœud `a`, nœud `b`, clé partagée. En donner une autre que
 /// [`system_entropy`] ne convient qu'à un test.
 ///
 /// Sous Unix, les dossiers sont en mode 0700 et les clés en 0600 ; ailleurs, aucun droit d'accès
@@ -90,9 +90,14 @@ pub fn create(
         })
     };
     let admin_seed = seed()?;
-    let seeds = [("a", seed()?), ("b", seed()?)];
-    let rights = rights(theatre, cell, admin_seed, seeds.map(|(_, seed)| seed))?;
-    let config = configuration(cell);
+    let [a, b] = [seed()?, seed()?];
+    let psk = seed()?;
+    let rights = rights(theatre, cell, admin_seed, [a, b])?;
+    let public_key = |seed| hex::encode(&Ed25519Signer::from_seed(seed).public_key().0);
+    let nodes = [
+        ("a", a, configuration(cell, &public_key(b), 7400, 7401)),
+        ("b", b, configuration(cell, &public_key(a), 7401, 7400)),
+    ];
 
     let directory_of = |name: &str| {
         let path = directory.join(name);
@@ -107,11 +112,12 @@ pub fn create(
         files::write_new(&path, content.as_bytes()).map_err(|error| unwritten(&path, &error))
     };
     secret(directory_of("admin")?.join("anchor.key"), &admin_seed)?;
-    for (name, seed) in &seeds {
+    for (name, seed, config) in &nodes {
         let node = directory_of(name)?;
         secret(node.join("identity.key"), seed)?;
+        secret(node.join("link.key"), &psk)?;
         public(node.join("rights.toml"), &rights)?;
-        public(node.join("node.toml"), &config)?;
+        public(node.join("node.toml"), config)?;
     }
     Ok(())
 }
@@ -178,8 +184,9 @@ fn signed(
     Ok(hex::encode(&seal(&op, admin)?.encode()))
 }
 
-/// Configuration d'un nœud de l'essai. `cell` est déjà validée : aucun caractère à échapper.
-fn configuration(cell: &str) -> String {
+/// Configuration d'un nœud de l'essai. `cell` est déjà validée et `neighbor` est en hexadécimal :
+/// aucun caractère à échapper.
+fn configuration(cell: &str, neighbor: &str, listen: u16, remote: u16) -> String {
     format!(
         r#"# Les chemins relatifs partent du dossier de ce fichier.
 journal = "journal.redb"
@@ -193,6 +200,19 @@ frame_bytes = 1200
 
 [cot]
 cell = "{cell}"
+
+# Même clé partagée et même `key_id` sur les deux nœuds. L'époque ne se copie ni ne se restaure.
+[transport.encryption]
+mode = "aead_psk"
+key_file = "link.key"
+key_id = 0
+epoch_file = "link.epoch"
+
+# Adresses d'exemple en boucle locale, à remplacer pour deux machines.
+[link]
+neighbor = "{neighbor}"
+listen = "127.0.0.1:{listen}"
+remote = "127.0.0.1:{remote}"
 
 # Serveur TAK : remplir puis décommenter (voir le mode d'emploi de mx-node).
 # [tak]

@@ -43,23 +43,24 @@ impl History {
             .collect()
     }
 
+    fn entry<'a>(&'a self, index: usize, parents: &'a [OpId]) -> Entry<'a> {
+        let node = &self.nodes[index];
+        Entry {
+            id: node.id,
+            parents,
+            hlc: mx_core::Hlc::from_raw(node.hlc),
+            author: author(node.by),
+            payload: &node.payload,
+        }
+    }
+
     fn state_of(&self, order: &[usize]) -> EntityState {
         let dag = self.dag();
         let mut state = EntityState::new(&self.entity).expect("classe");
         for &index in order {
-            let node = &self.nodes[index];
-            let parents = self.parent_ids(node);
+            let parents = self.parent_ids(&self.nodes[index]);
             state
-                .apply(
-                    &Entry {
-                        id: node.id,
-                        parents: &parents,
-                        hlc: mx_core::Hlc::from_raw(node.hlc),
-                        author: author(node.by),
-                        payload: &node.payload,
-                    },
-                    &dag,
-                )
+                .apply(&self.entry(index, &parents), &dag)
                 .expect("mutation valide");
         }
         state
@@ -71,16 +72,10 @@ impl History {
             .iter()
             .map(|&i| self.parent_ids(&self.nodes[i]))
             .collect();
-        let entries = members.iter().zip(&parents).map(|(&i, parents)| {
-            let node = &self.nodes[i];
-            Entry {
-                id: node.id,
-                parents,
-                hlc: mx_core::Hlc::from_raw(node.hlc),
-                author: author(node.by),
-                payload: &node.payload,
-            }
-        });
+        let entries = members
+            .iter()
+            .zip(&parents)
+            .map(|(&i, parents)| self.entry(i, parents));
         EntityState::rebuild(&self.entity, entries, &dag).expect("mutations valides")
     }
 
@@ -575,5 +570,67 @@ proptest! {
         prop_assert_eq!(merged.retained_bytes(), expected);
         prop_assert_eq!(&applied, &rebuilt);
         prop_assert_eq!(&applied, &merged);
+    }
+}
+
+/// Un parent que le journal ne détient pas.
+const ABSENT: OpId = OpId([0xEE; 32]);
+
+impl History {
+    /// Intègre les opérations de `order` après avoir reconstruit l'état des `built` premières ;
+    /// les nœuds de `orphans` citent en plus un parent absent du journal.
+    fn rebuilt_then_applied(
+        &self,
+        order: &[usize],
+        built: usize,
+        orphans: &BTreeSet<usize>,
+    ) -> (EntityState, EntityState) {
+        let mut dag = MemDag::new();
+        let parents: Vec<Vec<OpId>> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| {
+                let mut parents = self.parent_ids(node);
+                if orphans.contains(&i) {
+                    parents.push(ABSENT);
+                }
+                dag.record(node.id, &parents);
+                parents
+            })
+            .collect();
+        let entry = |i: usize| self.entry(i, &parents[i]);
+        let rebuild = |members: &[usize]| {
+            EntityState::rebuild(&self.entity, members.iter().map(|&i| entry(i)), &dag)
+                .expect("mutations valides")
+        };
+        let (prefix, rest) = order.split_at(built.min(order.len()));
+        let mut state = rebuild(prefix);
+        for &i in rest {
+            state.apply(&entry(i), &dag).expect("mutation valide");
+        }
+        (state, rebuild(order))
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    // `rebuild` purge par les ancêtres de chaque opération tenue, sans le parcours borné
+    // d'`apply` : c'est la référence.
+    #[test]
+    fn applying_on_a_rebuilt_state_matches_the_rebuild_of_every_operation(
+        history in state_kinds(),
+        keys in keys(),
+        revoked in subset(),
+        orphans in subset(),
+        built in 0..=MAX_OPS,
+    ) {
+        let mut order = history.causal_order(&everything(&history), &keys);
+        order.retain(|i| !revoked.contains(i));
+
+        let (applied, rebuilt) = history.rebuilt_then_applied(&order, built, &orphans);
+
+        prop_assert_eq!(applied, rebuilt);
     }
 }

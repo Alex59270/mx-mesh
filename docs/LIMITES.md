@@ -48,7 +48,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **traitée** en pré-T4 (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **traitée** en pré-T4 (`D-129`, `#213`) | pré-T4 |
-| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, après MVP |
+| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156), amendée par D-235 | 4, après MVP |
 | L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) ; relecture précisée par D-217 | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
 | L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
@@ -59,7 +59,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-24 | Le renvoi d'une session ne couvre ni la première requête ni les opérations envoyées après la fin d'une session | faible | nouvelle (#400) ; **acceptée** (D-190) | 6a |
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; note de coût, puis décision avant `format-v1.0` (D-201) | 6b, 9a |
-| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol posé (D-193, 0 drop sur les liens lents), plafond de travail par unité de temps **décidé** (D-202), à livrer | 6b |
+| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol (D-193, 0 drop sur les liens lents) et seaux de travail par unité de temps (#487, #488, D-202, D-241) livrés ; file d'envoi d'un lien sans crédit toujours sans capacité | 6b |
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, après MVP |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
@@ -67,9 +67,12 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
-| L-37 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
-| L-38 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
-| L-39 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
+| L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
+| L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
+| L-37 | Après le retrait d'une `obs` révoquée, un voisin non informé est sollicité à chaque échange | faible | nouvelle (#592) ; **acceptée** (D-235) | 6 |
+| L-38 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
+| L-39 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
+| L-40 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -493,6 +496,11 @@ voisin (réglable par classe, sans multi-sauts) ; la file des réponses est born
 réponses émises sont plafonnées à un budget de trame par `Tick` (les réponses en excès
 attendent le `Tick` suivant) ; les autres liens restent servis.
 
+**Depuis `#488` (D-241).** Les demandes de parents d'un lien sont traitées au débit d'un seau. La
+part d'un budget de trame par `Tick` vaut pour un lien qui a du crédit ; sur un lien sans crédit,
+les réponses urgentes entrent toutes dans la file d'envoi sans l'attendre. Sans débit déclaré, les
+réponses ne paient pas le seau d'octets (L-27).
+
 ---
 
 ## L-14 : une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale
@@ -525,20 +533,22 @@ livré en T5 via `mx-sched`, `#289`).
 
 ## L-16 : la révocation à horizon ne garde pas l'historique des `obs`
 
-**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007), et `Store` ne sait
-pas supprimer. **Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
+**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007). Il enlève celle qu'une
+révocation écarte (D-235), jamais celle qu'une règle d'accès écarte, qui peut être annulée.
+**Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
 que pour les entités `state` : une `obs` honnête supplantée avant la révocation est perdue
 (D-138), et la propriété de révocation ne porte pas sur `obs`. (2) Une `obs` admise sous une
-`obs` révoquée est appliquée à l'état et publiée, mais absente du journal
-(`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
-redémarrage. (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
+`obs` écartée par une règle d'accès (retrait ACL) est appliquée à l'état et publiée, mais absente du
+journal (`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
+redémarrage. Sous une `obs` écartée par une révocation, elle est rangée, relayée et réconciliée
+(D-235). (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
 révoqué~~ : résolu par #239, `recompute` ne charge plus d'entité absente du cache, qui reste
 borné. (4) ~~L'éviction d'une `obs` perd les `obs` appliquées mais non stockées~~ : résolu par #239,
 le moteur retient, hors de la borne du cache, la dernière `obs` appliquée sans être stockée de
-chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après une révocation ; la
-purge, après le MVP (D-221), les supprimera. **Statut
-(D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` viendra avec
-la purge.
+chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après un retrait par règle
+d'accès ; la purge, après le MVP (D-221), les supprimera. **Statut
+(D-156, 2026-12-17 ; D-235, 2026-12-28) : acceptée** ; le point (2) ne vaut plus que pour les
+règles d'accès.
 
 ---
 
@@ -577,7 +587,14 @@ entités par `Tick` (8 par défaut). **Conséquence.** Une entité de l'auteur r
 encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peut contenir une écriture
 révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
 révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
-d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
+d'abord. Si l'auteur révoqué écrit d'avant son horizon pendant le parcours, un nœud à budget de
+recalcul (classe 0) peut ne plus annoncer d'échéance alors qu'une `obs` révoquée reste à
+recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). #592
+y ajoute une voie, limite acceptée (choix de l'utilisateur, 2026-12-29), suivie par #668 avec la
+première : quand l'`obs` qu'un autre auteur avait sur une entité est enlevée
+du journal, l'auteur révoqué peut y ranger une écriture plus ancienne, que son parcours ne compte
+pas (essai à budget 8, hors dépôt ; `b742a18c` recalcule tout au premier `Tick`). Le
+récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
 D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
 256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). Le pic de tas
 du recalcul reste d'environ 120 o par entité de l'auteur révoqué (121 Ko pour 1 000) jusqu'à
@@ -728,21 +745,39 @@ opérations à la réconciliation entre deux nœuds ; le coût exact n'a pas ét
 (2026-12-26, D-201) : une note chiffre
 le coût de l'attaque ; décision avant le gel `format-v1.0`.**
 
-## L-27 : les plafonds bornent un `Tick`, pas un débit (D-190, D-191)
+## L-27 : les plafonds bornaient un `Tick`, pas un débit (D-190, D-191, D-202, D-241)
 
-**Constat.** `sync_messages_per_tick`, `sync_frames_per_tick` et `sync_requests_per_tick` sont remis
-à zéro à chaque `Tick`. Dès qu'un message attend, `next_deadline` demande un `Tick` immédiat : un
-hôte qui le suit rouvre aussitôt la fenêtre. Les plafonds bornent donc la mémoire et le travail d'un
-`Tick`, pas les octets par seconde. **Risque.** Une requête de quelques octets d'un pair capturé
-fait lire le journal et renvoyer des opérations, dans la limite de 64 trames par fenêtre et par lien
-(D-191) ; répétée, elle occupe le processeur et le lien de ce pair (une revue externe compte, à 10
-000 opérations, environ 150 lectures d'empreinte et 6 opérations renvoyées à 200 o, 64 à 1 200 o,
-par requête ; chiffres non rejoués). Les autres liens gardent leurs propres fenêtres, mais partagent
-le processeur et, en radio, le canal. **Statut (2026-12-25) : la contre-pression par crédit
-d'octets en vol (`Event::LinkReady`, D-193) borne désormais les octets poussés vers la file du
-transport (0 drop sur S1, S2 et les 5 scénarios `revue-externe`, dont `break-5`). Les
-vérifications de signature sont bornées par un seau en temps monotone avec une part par lien
-(#487) ; le travail de réconciliation par unité de temps reste à livrer (#488, D-202).**
+**Constat (avant `#487` et `#488`).** Les plafonds de réconciliation étaient remis à zéro à chaque
+`Tick`, et un travail en attente demandait un `Tick` immédiat : ils bornaient la mémoire et le
+travail d'un `Tick`, pas un débit, et un voisin qui répétait ses requêtes occupait le processeur et
+le lien.
+
+**Traité.** Le crédit d'octets en vol borne ce qui est poussé vers le transport (D-193), un seau
+borne les vérifications de signature (`#487`), et des seaux par lien bornent par unité de temps les
+messages de réconciliation, les demandes de parents, les octets des opérations que la
+réconciliation envoie (avec dette) et les identifiants demandés (`#488`, D-202, D-241). Le moteur
+n'annonce plus d'échéance immédiate pour ce que le crédit l'empêche d'émettre.
+
+**Ce qui est borné dans la file d'envoi d'un lien sans crédit.** Une opération n'y est qu'une fois.
+Une réponse ou une demande de mêmes octets aussi. Les réponses de parents `Routine` n'y entrent
+pas : elles attendent dans leur file bornée (`parents_answer_capacity`).
+
+**Ce qui ne l'est pas, accepté pour le MVP** (choix de l'utilisateur, 2026-12-28). La file d'envoi
+n'a pas de capacité. Un voisin fautif ou hostile qui annonce chaque fois des identifiants
+différents, pendant que notre lien ne peut plus émettre, la fait grossir ; des réponses de
+réconciliation différentes les unes des autres s'y accumulent aussi. **Simulé** : 677 Ko de
+demandes de parents en 1 min et 3,4 Mo en 5 min ; en classe 0, 179 Ko puis 894 Ko, pour 128 à
+512 Ko de RAM en tout (D-131) : la mémoire est pleine en moins de 5 min sur la cible mesurée
+(256 Ko). **Suite prévue** : une vraie limite de taille de la file, après le MVP.
+
+**Ce que le seau d'octets ne borne pas** (accepté, D-241). Sur un lien sans débit déclaré (crédit
+désactivé), les réponses aux demandes de parents ne paient pas ce seau : un voisin fautif ou
+hostile qui redemande sans cesse d'anciennes écritures peut faire envoyer plus que le quota
+d'octets, dans les seules limites du nombre de travaux par `sync_refill` (débit arrondi au-dessus,
+voir `docs/INTEGRATION.md`), des 8 références par demande et de la place de leur file.
+
+**Aussi.** Les seaux et la dette d'un lien sont oubliés à sa fermeture : un lien rouvert repart
+avec des seaux pleins, et le débit n'est alors plus borné.
 
 ## L-28 : dérive Flash et pile du monolithe classe 0 (#427)
 
@@ -787,11 +822,16 @@ nombre de liens. `peers` reste une `BTreeMap`, ni purgée ni bornée.
 #453).
 
 **Cible en vigueur (D-194, 2026-12-26).** Avec la vraie signature, la taille du moteur est de
-413 984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat
-(`scripts/mesure-taille-classe0.sh`, D-207 ; `docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
+413 984 o à `1bf405d` (chaîne #454), soit 36 016 o sous les 450 000 o du contrat,
+seuil d'alerte et non plus plafond bloquant (D-250) (`scripts/mesure-taille-classe0.sh`, D-207 ;
+`docs/RESULTATS.md`, chaîne moteur). Pics de pile sous
 les 24 Ko (émulateur) : 20 532 o sur la passe de classe 0, sans trame hostile ; 19 716 o au pire
 des trames hostiles, sur un moteur presque vide. Aucun banc livré ne réunit moteur chargé,
 signature réelle et trame hostile (les chiffres de #503 faits ainsi ne sont pas rejouables).
+
+**Réconciliation bornée par lien (#488, 2026-12-28).** **+3 592 o** de Flash avec la vraie
+signature (418 056 → 421 648 o, marge 28 352 o) ; pic de pile 21 428 o sur la passe de classe 0 et
+20 308 o au pire des trames hostiles (émulateur ; `docs/RESULTATS.md`, #488).
 
 ## L-29 : l'HLC n'est pas un ordre causal (D-137, #428)
 
@@ -846,11 +886,16 @@ différente reçue fait partir `_mx` en entier, dès que la file du lien est vid
 parent n'est plus redonné ni admis (D-028, D-138). **Conséquence.** Pour un opérateur : après une
 révocation, ce nœud peut garder une ancienne valeur alors que les autres en affichent une plus
 récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des références. Simulé
-(S3, `docs/RESULTATS.md`, `#486`) : 13 graines sur 30 convergent ; 17 écritures honnêtes sur 330
-manquent sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
-Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
-finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
-(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.**
+(S3, `docs/RESULTATS.md`, `#486`) : 11 graines sur 30 convergent depuis `#488` (13 avant ; sur 300
+graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 écritures honnêtes sur
+330 manquaient sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
+Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en
+désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines
+convergent, et aucun nœud ne la publie là où plus aucun ne l'a. Aucune écriture d'après l'horizon
+ne reste visible à la fin. **Statut
+(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.** `#521`
+bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors partition simultanée »
+(D-246).
 
 ---
 
@@ -876,7 +921,79 @@ ou accepter de nouveau une clé révoquée que l'application a mise dans son `re
 (`docs/INTEGRATION.md` §10). Un journal **supprimé** repart encore de zéro sans erreur ni
 avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que `open`
 remplit ; un journal de 0 octet est refusé comme abîmé.
+Une `obs` enlevée par une révocation (D-235) ne revient, après la réautorisation de la clé, que
+d'un nœud qui l'a encore, retrait d'un administrateur compris. Une remise à zéro ne reprend aucune
+`obs`, et l'ancien fichier conservé peut contenir celle qui avait été enlevée : aucun effacement des
+octets n'est promis.
 **Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
+
+---
+
+## L-35 : MVP sans purge du journal (D-221)
+
+**Constat.** Les `state` et `_mx` s'accumulent sur disque et en mémoire, sans quota. Des `obs`,
+seule la dernière de chaque entité est gardée (D-007), même une fois son `stale` passé : celles
+d'entités déjà connues ne font pas grandir le journal, celles de noms toujours neufs s'accumulent
+aussi (`#583`). D-221, qui dit que les `obs` ne s'accumulent pas, ne vaut que pour les premières.
+**Mesuré** (essai jetable sur `main` à `f52237d`, `#583`) : 6 tours de 1 000 UID TAK à `stale` court
+laissent 6 000 opérations dans le journal des deux nœuds, sans refus. Un serveur TAK autorisé peut
+donc remplir le journal sans clé mx.
+
+**Chiffres** par opération, mesurés sur PC avec une sonde jetable, pas avec `mx-store-redb`
+(`docs/recherche/cadrage-t7a/README.md`, `#546`) : 357 o par opération sur disque, 854 à 1 019 o
+en mémoire. Calculé à partir de là, pour tout le réseau :
+
+| `state` et `_mx` par seconde | opérations par heure | disque par heure | mémoire par heure |
+|---|---:|---:|---:|
+| 1 | 3 600 | 1,3 Mo | 3,1 à 3,7 Mo |
+| 10 | 36 000 | 12,9 Mo | 31 à 37 Mo |
+
+Pour les `obs`, **calculé, pas mesuré** (`#583`) : 100 noms neufs par seconde donneraient environ
+130 Mo de disque et 310 à 370 Mo de mémoire par heure. **Supposé** : une `obs` occupe autant que les
+opérations de la sonde ci-dessus.
+
+**Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
+croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée** pour les `state` et `_mx` jusqu'à la
+purge, après le MVP (L-5). La part des `obs` de noms neufs est **ouverte, suivie par `#583`** :
+remèdes à comparer (limite de noms neufs par unité de temps, purge des `obs` CoT expirées).
+
+---
+
+## L-36 : un journal ancien ou amputé n'est pas détecté au démarrage (D-217)
+
+**Constat.** Au démarrage, seules les signatures `_mx` sont revérifiées ; toutes les opérations ont
+une somme de contrôle. Une opération supprimée, ou le fichier remplacé par une ancienne copie, ne
+sont pas détectés (déjà dit en L-17). **Conséquence.** Un nœud restauré depuis une vieille
+sauvegarde, ou capturé puis remis en service, peut repartir d'un état antérieur sans le signaler :
+révocation oubliée, horodatages réutilisés (`docs/INTEGRATION.md` §9). La réconciliation lui rend
+ce que ses voisins détiennent encore. **Parade** : l'hôte protège le support (D-157, D-179).
+**Statut (2026-12-28, validée par l'utilisateur) : acceptée.**
+
+---
+
+## L-37 : après le retrait, un voisin non informé est sollicité à chaque échange (D-235)
+
+**Constat.** Le nœud informé n'a plus l'`obs` retirée dans son journal. Il la redemande à un voisin
+qui ignore la révocation, la refuse, et recommence à la réconciliation suivante.
+**Conséquence.** Du débit perdu, sans alerte, jusqu'à ce que le voisin apprenne la révocation ; si
+les registres diffèrent durablement, sans fin. **Simulé** (test
+`an_uninformed_neighbour_is_asked_for_the_removed_obs_until_it_learns_the_revocation` : deux
+moteurs en mémoire, sans perte, une entité, `Tick` toutes les 30 s pendant une heure) : 128 envois
+refusés et 34 023 octets en tout pour un nœud informé au profil par défaut, 126 et 30 587 pour un
+nœud informé de classe 0. La période ne s'allonge pas. Les demandes cessent quand le voisin apprend
+la révocation. Aucun filtre des refus n'est posé. **Statut (2026-12-28, choix de l'utilisateur) :
+acceptée.**
+
+Une `obs` que plus aucun nœud n'a reste perdue (D-235).
+
+Le retrait au démarrage n'a pas de limite (le nœud ne traite rien d'autre pendant ce temps) :
+**acceptée** pour le MVP (utilisateur, 2026-12-29).
+
+Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
+traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
+l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
+(`docs/RESULTATS.md`).
 
 ---
 
@@ -895,9 +1012,9 @@ L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit p
 serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
 
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
-le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
+ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever (D-235), et l'hôte ne reçoit
+aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** (#588) : acceptée pour le MVP (utilisateur, 2026-12-28).
 Publié sous un nom que son UID ne donne pas, un tel contenu est ignoré et la dernière valeur valide
@@ -926,7 +1043,7 @@ valider par l'utilisateur.**
 
 ---
 
-## L-37 : sans réconciliation, un remplacement de session de lien perd la file d'envoi (#472)
+## L-38 : sans réconciliation, un remplacement de session de lien perd la file d'envoi (#472)
 
 **Constat.** En mode `noise`, l'hôte relaie tout remplacement de session de lien à son moteur en
 `LinkDown` puis `LinkUp` (`docs/INTEGRATION.md`). `LinkDown` jette la file d'envoi du lien, comme à
@@ -938,7 +1055,7 @@ l'utilisateur).
 
 ---
 
-## L-38 : sur un lien lent, les réponses de poignée de main peuvent retarder le trafic (#472)
+## L-39 : sur un lien lent, les réponses de poignée de main peuvent retarder le trafic (#472)
 
 **Constat.** En mode `noise`, sur un lien établi, chaque demande de poignée de main acceptée reçoit
 une réponse de 193 o. Leur nombre n'est pas borné, elles ne comptent pas dans le crédit du moteur et
@@ -957,7 +1074,7 @@ surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture norm
 marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le MVP** (choix de l'utilisateur) ;
 borne à étudier après le MVP (`#623`).
 
-## L-39 : la mémoire anti-rejeu XChaCha20 est bornée à 68 ouvertures par clé (D-227, #471)
+## L-40 : la mémoire anti-rejeu XChaCha20 est bornée à 68 ouvertures par clé (D-227, #471)
 
 - **Constat** : par clé, le récepteur garde la fenêtre de 4 ouvertures du voisin et le plus haut
   compteur de 64 autres. Les préfixes, tirés au hasard, n'ont pas d'ordre entre eux : il ne peut

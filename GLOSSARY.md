@@ -13,8 +13,8 @@ terme = un sens.
 Unité du plan de travail (docs/PLAN.md) : un incrément vertical qui traverse toutes les
 couches concernées et se teste de bout en bout. Ce que l'utilisateur appelle « étape » est
 une tranche (D-034). Les numéros ne disent pas l'ordre d'exécution : Palier 1 MVP
-`1 → … → 6 → (7a ∥ 8) → 9a`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le numéro 12 est
-inutilisé (D-052, D-133).
+`1 → … → 6a → (6b ∥ 7a ∥ 8 ∥ 9a)`, puis Palier 2 `11 → [10] → 13 → [9b / 14] → 15` ; le
+numéro 12 est inutilisé (D-052, D-133, D-243).
 _À éviter_ : étape, phase, sprint
 
 **Revue d'architecture** :
@@ -726,9 +726,11 @@ transport sans `LinkReady` (D-193).
 _À éviter_ : fenêtre TCP, quota de lien
 
 **Seau de travail** :
-Réserve qui se remplit avec le temps et que le moteur dépense pour vérifier une signature ou
-répondre à une réconciliation ; vide, le travail attend. Borne un débit de calcul, là où le crédit
-d'octets en vol borne une émission (D-202). Chaque lien ouvert garde une part égale du seau des
+Réserve qui se remplit avec le temps et que le moteur dépense : pour vérifier une signature, et,
+lien par lien, pour traiter un message de réconciliation ou une demande de parents, envoyer les
+octets des opérations d'une réconciliation (avec dette) et demander des identifiants. Vide, le
+travail attend. Borne un débit de travail, là où le crédit d'octets en vol borne ce qui est en
+cours d'émission (D-202, D-241). Chaque lien ouvert garde une part égale du seau des
 vérifications.
 _À éviter_ : quota par `Tick`, limiteur
 
@@ -990,14 +992,14 @@ Binaire construit sur la façade et un transport réel, qui joue un nœud dans l
 
 **Console d'observation** :
 Outil de développement local hors cœur (`tools/mx-console/`, workspace Cargo séparé, écoute
-`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée :
-piloter interactivement `mx-sim` (Phase 1, T6) puis le banc Docker (Phase 2, T9a) et exporter les
-sessions en scénarios TOML rejouables.
+`127.0.0.1`) qui visualise les traces d'observation. Cible de `#144` (D-136), pas encore livrée et
+reportée après le MVP (D-242) : piloter interactivement `mx-sim` (Phase 1) puis le banc Docker
+(Phase 2) et exporter les sessions en scénarios TOML rejouables.
 _À éviter_ : dashboard, interface de contrôle
 
 **Trace d'observation** :
-Journal NDJSON versionné produit par `mx-sim --trace` ou par le banc Docker, en mode `détaillé`
-ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
+Journal NDJSON versionné produit par `mx-sim --trace` (et par le banc Docker après le MVP, D-242),
+en mode `détaillé` ou `métriques seules`, lu par la console d'observation (`#144`, D-136).
 _À éviter_ : log, dump
 
 **Frontière de Pareto** (par profil) :

@@ -177,7 +177,9 @@ rustflags = [
 | `sync_messages_per_tick` | 16 | 4 |
 | `sync_frames_per_tick` | 64 | 16 |
 | `sync_requests_per_tick` | 64 | 16 |
+| `sync_refill` | 100 ms | 100 ms |
 | `routine_flush_delay` | 100 ms | 100 ms |
+| `custody_ack_delay` | 0 | 0 |
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
 - **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
@@ -288,15 +290,26 @@ rustflags = [
   octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
   (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
   à 3 graines, non publiés.
-  `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
-  deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
-  `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
+  Le travail qu'un voisin demande est borné par unité de temps, lien par lien, par trois seaux
+  qui se remplissent chacun en entier en `sync_refill` au plus (100 ms par défaut, temps monotone).
+  Chaque seau reçoit un nombre entier de jetons par seconde, arrondi au-dessus, donc au moins un :
+  il se remplit plus vite que réglé quand l'arrondi joue, ce qui n'arrive pas à 100 ms. **Évitez
+  une valeur au-delà d'une seconde avec une petite rafale** : avec une rafale de 4 et 60 s, 63
+  messages sont traités en une minute au lieu de 8 (essai de relecture, non publié).
+  `sync_messages_per_tick` est la rafale des travaux, messages de réconciliation et demandes de
+  parents : sans jeton, un travail attend dans une file du même nombre de places par lien, et
+  `next_deadline` annonce l'instant où il pourra être fait (file pleine, il est écarté). Des
+  demandes de parents en attente sont regroupées, jusqu'à 8 références par demande.
+  Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
-  `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
-  `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
-  que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
-  réconciliation suivante, dont la période revient à `sync_period` (D-191, D-192). Un message qui
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale du
+  seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
+  réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame tient de
+  nouveau. Une demande de parents arrivée après lui passe après lui, sauf si elle rejoint une
+  demande plus ancienne ; elle n'attend pas la dette elle-même. `sync_requests_per_tick` est la
+  rafale des identifiants demandés ; le reste attend la réconciliation suivante, dont la période
+  revient à `sync_period` (D-191, D-192, D-202, D-241). Un message qui
   rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
   suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
   étape : la réponse d'une étape franchie est ignorée (D-192).
@@ -354,9 +367,15 @@ et revient au premier quand tous les autres ont échoué ; sans autre voisin ouv
 sur le premier. Les demandes de parents et leurs réponses passent par l'ordonnanceur du lien.
 La file des réponses est bornée par lien (`parents_answer_capacity`) : quand elle est pleine,
 l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même lien, les réponses
-émises sont plafonnées à un budget de trame par `Tick` ; les réponses en excès attendent le
-`Tick` suivant, que `next_deadline` annonce comme immédiat, et les autres liens restent servis
-(L-13).
+émises sont plafonnées à un budget de trame par `Tick` (un `LinkReady` qui rend du crédit rouvre
+cette part) ; les réponses en excès attendent le `Tick` suivant, que `next_deadline` annonce comme
+immédiat, et les autres liens restent servis (L-13). Sur un lien sans crédit, les réponses
+`Routine` restent dans cette file bornée. Les urgentes passent aussitôt à l'ordonnanceur du lien,
+toutes, sans attendre la part d'un `Tick`, et partent quand le crédit revient ; `next_deadline`
+n'annonce rien pour ces réponses. La file d'envoi d'un
+lien n'a pas de capacité : une opération, une réponse ou une demande de mêmes octets n'y entre
+qu'une fois, mais des demandes ou des réponses de réconciliation différentes les unes des autres
+s'y accumulent tant que le crédit ne revient pas (L-27).
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
@@ -429,7 +448,13 @@ compte pas dans cette vérification et n'est retenu ni pour les accusés ni pour
 (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
-et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une
+et horodaté (`docs/FORMAT.md` §11). Les préfixes d'un lien s'accumulent jusqu'à
+`custody_ack_delay` après le premier, échéance que `Engine::next_deadline` annonce ; par défaut
+l'attente est nulle et le lot part au `Tick` suivant. Une attente non nulle regroupe davantage et
+retarde « sécurisé » (`docs/RESULTATS.md`, #490). Un lot plein (5 préfixes) ou un accusé `Flash`
+part sans attendre, donc aussi celui d'une opération `_mx`. Un lot en attente est perdu si son
+lien se ferme ou se rouvre : l'auteur réémet et le gardien accuse de nouveau. Quand `k` gardiens
+distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
 répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
 `is_secured` n'est pas conservé après un redémarrage de l'hôte.
@@ -439,7 +464,11 @@ ne comptent plus (les accusés antérieurs ou égaux à l'horizon restent valide
 totale à l'horizon 0). Toute opération qui repasse sous `k` redevient non sécurisée : le moteur
 rend `Action::Unsecured(OpId)` et l'auteur réémet vers les gardiens restants. S'il reste moins
 de `k` gardiens valides, `Engine::is_k_unreachable()` passe à `true` et le nœud continue sans
-s'arrêter. Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
+s'arrêter. Les relances cessent alors opération par opération, pas toutes ensemble : une opération
+reste relancée tant que ses accusés comptés, plus les gardiens valides qui ne l'ont pas accusée,
+atteignent `k`. Sinon elle n'a plus d'échéance, et la reprend dès que la règle redevient vraie
+(enrôlement renouvelé, accusé tardif).
+Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
 révoqué n'est pas détectée avant `mx-link` (tranche 11) ; ses accusés comptent encore tant que
 l'opérateur n'a pas révoqué la clé du gardien perdu.
 
@@ -535,10 +564,20 @@ for notice in node.step(clock())? {
 Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de même. Ce que le
 serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
 
+**Observation retirée par une révocation** (D-235) : le nœud l'enlève de son journal, et range une
+`obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
+`remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
+événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue ; de même au
+démarrage tant que le journal ne se lit pas ou que le retrait à achever échoue. Avec `Engine`, un
+`LinkDown` ainsi rejeté est à renvoyer. `matrix::Node` reste arrêté même si le support guérit :
+assemblez-en un neuf. Après un arrêt entre la révocation et le retrait, le premier événement
+l'achève, après avoir parcouru toutes les entités des clés révoquées. Aucun effacement des octets
+sur le support n'est promis.
+
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
-le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
+ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever, et l'hôte ne reçoit aucun
+`Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
 et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,
@@ -897,7 +936,8 @@ M-1).
   partagée (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
-  vérifiée, et la raison n'est ni journalisée ni comptée.
+  vérifiée, et la bibliothèque ne journalise ni ne compte la raison ; le programme `mx-node`
+  l'écrit sur la sortie d'erreur à chaque ouverture du lien.
 - **Livré** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o exactement par trame de
   données et s'emploie selon la règle ci-dessous ; l'hôte le branche lui-même. Il est essayé en
   simulation et sur des sockets UDP locales, **ni sur radio ni sur petite carte** : il n'est donc
@@ -910,7 +950,8 @@ M-1).
     être acceptée une seconde fois ;
   - en AES-256-GCM, l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se
     répéter sous la même clé, sinon la confidentialité est perdue. Après la restauration d'une
-    sauvegarde, changer de clé avant de rouvrir un lien ;
+    sauvegarde, changer de clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un
+    fichier (mode d'emploi dans `crates/mx-node/README.md`) ;
   - en XChaCha20-Poly1305, l'hôte fournit un aléa (`Entropy`) qui ne se répète jamais, redémarrage
     compris, sinon la confidentialité est perdue. Au-delà de 68 ouvertures du voisin sous une même
     clé, des trames enregistrées peuvent être acceptées de nouveau : changer de clé avant.
@@ -978,7 +1019,7 @@ link.poll(now)?;
   ferme.
 - **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
   lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
-  garder de la marge (`docs/LIMITES.md` L-38).
+  garder de la marge (`docs/LIMITES.md` L-39).
 - **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
   délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 285 s et maximum 510 s
   (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
@@ -988,7 +1029,7 @@ link.poll(now)?;
   appel.
 - **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
 - **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
-  chaque remplacement (`docs/LIMITES.md` L-37).
+  chaque remplacement (`docs/LIMITES.md` L-38).
 
 ### Stockage au repos (D-157)
 
@@ -1116,6 +1157,12 @@ restent `enabled: false` par défaut).
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
   journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
   aucune table est remplie par `open` de la même façon.
+- **Droits des fichiers du journal**, sous Unix : un journal neuf et `path.lock` sont créés en 0600
+  (moins si l'`umask` en retire au propriétaire). Un journal existant garde ses droits : s'il est
+  plus ouvert, faites `chmod 600` sur lui et sur les `path.damaged-N`. Un `path.lock` existant est
+  ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
+  ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
+  fichier ordinaire rend `RedbOpenError::LockNotAFile`.
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.

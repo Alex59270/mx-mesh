@@ -70,6 +70,10 @@ fn answer_id(item: &Outgoing) -> Option<&OpId> {
     }
 }
 
+fn is_urgent(item: &Outgoing) -> bool {
+    item.priority() != Priority::Routine
+}
+
 impl AnswerQueue {
     pub(crate) fn new(capacity: NonZeroUsize) -> Self {
         Self {
@@ -81,6 +85,25 @@ impl AnswerQueue {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.queue.is_empty()
+    }
+
+    /// Vrai si une réponse d'une priorité au-dessus de `Routine` attend.
+    pub(crate) fn has_urgent(&self) -> bool {
+        self.queue.iter().any(is_urgent)
+    }
+
+    /// Écarte les réponses qu'aucune trame de `budget_bytes` ne porte plus, et en rend le nombre.
+    pub(crate) fn drop_oversized(&mut self, budget_bytes: usize) -> usize {
+        let before = self.queue.len();
+        let queued = &mut self.queued;
+        self.queue.retain(|item| {
+            let fits = frame_wire_len(1, item.encoded_len()).is_some_and(|len| len <= budget_bytes);
+            if let (false, Some(id)) = (fits, answer_id(item)) {
+                queued.remove(id);
+            }
+            fits
+        });
+        before.saturating_sub(self.queue.len())
     }
 
     pub(crate) fn push(&mut self, item: Outgoing) -> PushOutcome {
@@ -99,14 +122,26 @@ impl AnswerQueue {
         PushOutcome::Added
     }
 
-    /// Retire de la tête les réponses qui tiennent ensemble dans `budget_bytes` une fois
-    /// rangées dans une trame simple ou composite d'au plus [`mx_sched::MAX_COMPOSITE_ITEMS`]
-    /// éléments, et rend les réponses retenues avec leur taille sur le fil.
-    pub(crate) fn admit(&mut self, budget_bytes: usize) -> (Vec<Outgoing>, usize) {
+    /// Retire, dans l'ordre de la file, les réponses qui tiennent ensemble dans `budget_bytes`
+    /// une fois rangées dans une trame simple ou composite d'au plus
+    /// [`mx_sched::MAX_COMPOSITE_ITEMS`] éléments, et rend les réponses retenues avec leur taille
+    /// sur le fil. Avec `urgent_only`, les réponses `Routine` restent à leur place.
+    pub(crate) fn admit(
+        &mut self,
+        budget_bytes: usize,
+        urgent_only: bool,
+    ) -> (Vec<Outgoing>, usize) {
         let mut admitted = Vec::new();
         let mut body_bytes = 0_usize;
         let mut wire_bytes = 0_usize;
-        while let Some(front) = self.queue.front() {
+        while let Some(at) = self
+            .queue
+            .iter()
+            .position(|item| !urgent_only || is_urgent(item))
+        {
+            let Some(front) = self.queue.get(at) else {
+                break;
+            };
             let body_len = front.encoded_len();
             let count = admitted.len().saturating_add(1);
             let new_body = body_bytes.saturating_add(body_len);
@@ -116,7 +151,7 @@ impl AnswerQueue {
             if size > budget_bytes {
                 break;
             }
-            let Some(item) = self.queue.pop_front() else {
+            let Some(item) = self.queue.remove(at) else {
                 break;
             };
             if let Some(id) = answer_id(&item) {
@@ -200,11 +235,11 @@ mod tests {
         queue.push(operation(1, 8));
         queue.push(operation(1, 8));
         assert!(!queue.is_empty());
-        let (admitted, _) = queue.admit(200);
+        let (admitted, _) = queue.admit(200, false);
         assert_eq!(admitted.len(), 1);
         assert!(queue.is_empty());
         queue.push(operation(1, 8));
-        let (admitted, _) = queue.admit(200);
+        let (admitted, _) = queue.admit(200, false);
         assert_eq!(admitted.len(), 1);
     }
 
@@ -212,39 +247,72 @@ mod tests {
     fn admit_accounts_for_the_simple_or_composite_frame_wire_size() {
         let mut queue = fresh_queue();
         queue.push(operation(1, 8));
-        let (admitted, wire) = queue.admit(8);
+        let (admitted, wire) = queue.admit(8, false);
         assert!(admitted.is_empty());
         assert_eq!(wire, 0);
-        let (admitted, wire) = queue.admit(9);
+        let (admitted, wire) = queue.admit(9, false);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
 
         let mut two_items = fresh_queue();
         two_items.push(operation(2, 8));
         two_items.push(operation(3, 8));
-        let (admitted, wire) = two_items.admit(22);
+        let (admitted, wire) = two_items.admit(22, false);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
-        let (admitted, _) = two_items.admit(8);
+        let (admitted, _) = two_items.admit(8, false);
         assert!(admitted.is_empty());
-        let (admitted, wire) = two_items.admit(9);
+        let (admitted, wire) = two_items.admit(9, false);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
 
         let mut packed = fresh_queue();
         packed.push(operation(4, 8));
         packed.push(operation(5, 8));
-        let (admitted, wire) = packed.admit(22);
+        let (admitted, wire) = packed.admit(22, false);
         assert_eq!(admitted.len(), 1);
         assert_eq!(wire, 9);
-        let (admitted, _) = packed.admit(8);
+        let (admitted, _) = packed.admit(8, false);
         assert!(admitted.is_empty());
         let mut full = fresh_queue();
         full.push(operation(6, 8));
         full.push(operation(7, 8));
-        let (admitted, wire) = full.admit(23);
+        let (admitted, wire) = full.admit(23, false);
         assert_eq!(admitted.len(), 2);
         assert_eq!(wire, 23);
+    }
+
+    #[test]
+    fn admit_takes_only_the_urgent_answers_and_leaves_the_routine_ones_in_order() {
+        let mut queue = fresh_queue();
+        let mut urgent = operation(2, 8);
+        if let Outgoing::Operation { meta, .. } = &mut urgent {
+            meta.priority = Priority::Immediate;
+        }
+        queue.push(operation(1, 8));
+        assert!(!queue.has_urgent());
+        queue.push(urgent.clone());
+        queue.push(operation(3, 8));
+        assert!(queue.has_urgent());
+
+        let (admitted, _) = queue.admit(1_000, true);
+
+        assert_eq!(admitted, vec![urgent]);
+        assert!(!queue.has_urgent());
+        let (rest, _) = queue.admit(1_000, false);
+        assert_eq!(rest, vec![operation(1, 8), operation(3, 8)]);
+    }
+
+    #[test]
+    fn drop_oversized_keeps_what_exactly_fits_and_forgets_the_rest() {
+        let mut queue = fresh_queue();
+        queue.push(operation(1, 8));
+        queue.push(operation(2, 9));
+
+        assert_eq!(queue.drop_oversized(9), 1);
+
+        assert_eq!(queue.push(operation(1, 8)), PushOutcome::Duplicate);
+        assert_eq!(queue.push(operation(2, 9)), PushOutcome::Added);
     }
 
     #[test]
@@ -253,10 +321,10 @@ mod tests {
         for id in 1..=9_u8 {
             queue.push(operation(id, 1));
         }
-        let (admitted, wire) = queue.admit(1_000);
+        let (admitted, wire) = queue.admit(1_000, false);
         assert_eq!(admitted.len(), 8);
         assert_eq!(wire, 1 + 8 * 3 + 8);
-        let (rest, _) = queue.admit(1_000);
+        let (rest, _) = queue.admit(1_000, false);
         assert_eq!(rest.len(), 1);
     }
 
@@ -267,7 +335,7 @@ mod tests {
         assert_eq!(queue.push(operation(1, 1)), PushOutcome::Duplicate);
         assert_eq!(queue.push(operation(2, 1)), PushOutcome::Added);
         assert_eq!(queue.push(operation(3, 1)), PushOutcome::Dropped);
-        let (admitted, _) = queue.admit(1_000);
+        let (admitted, _) = queue.admit(1_000, false);
         assert_eq!(admitted.len(), 2);
         assert_eq!(queue.push(operation(3, 1)), PushOutcome::Added);
     }

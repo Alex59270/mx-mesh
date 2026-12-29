@@ -154,8 +154,6 @@ fn a_dead_link_delivers_nothing_and_the_trace_says_lost() {
             ("lost", START.0, 1),
             ("ingested", START.0, 0),
             ("published", START.0, 0),
-            ("ticked", START.0, 0),
-            ("ticked", START.0, 1),
             ("ticked", START.0 + 10, 0),
             ("lost", START.0 + 10, 0),
             ("ticked", START.0 + 10, 1),

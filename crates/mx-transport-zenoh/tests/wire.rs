@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::*;
 use mx_ports::Transport;
-use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, DEFAULT_PAYLOAD};
+use mx_transport_zenoh::{Endpoint, LinkConfig, LinkKey, Protocol, DEFAULT_PAYLOAD};
 use proxy::{proxy, Seen};
 use zenoh::Wait;
 
@@ -37,9 +37,9 @@ fn carrying(seen: &Seen, frame: &[u8]) -> Vec<Vec<u8>> {
 
 #[test]
 fn a_frame_at_the_budget_leaves_in_one_datagram_within_the_payload() {
-    let address = free_address();
-    let (front, seen) = proxy(address, None);
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (_, mut listener, (front, seen)) = listen(Protocol::Udp, |address| {
+        (config(Endpoint::Listen(address), B), proxy(address, None))
+    });
     let mut dialer = open(config(Endpoint::Connect(front), A));
     exchange(&mut dialer, &mut listener, b"pret");
     let frame = marked(dialer.budget().0);
@@ -59,9 +59,13 @@ fn a_frame_at_the_budget_leaves_in_one_datagram_within_the_payload() {
 #[test]
 fn zenoh_adds_at_most_eleven_bytes_to_a_key_sent_as_text() {
     let key = "a".repeat(32);
-    let address = free_address();
-    let (front, seen) = proxy(address, None);
-    let listener = raw_peer(Some(address), None);
+    let (listener, front, seen) = on_free_port(
+        Protocol::Udp,
+        |address| proxy(address, None),
+        |address, (front, seen)| {
+            try_raw_peer(Some(address), None).map(|listener| (listener, front, seen))
+        },
+    );
     let everything = listener
         .declare_subscriber("**")
         .wait()
@@ -89,10 +93,11 @@ fn zenoh_adds_at_most_eleven_bytes_to_a_key_sent_as_text() {
 
 #[test]
 fn a_frame_at_the_budget_of_the_longest_key_stays_within_the_payload() {
-    let address = free_address();
-    let (front, seen) = proxy(address, None);
     let key = LinkKey::new(&"a".repeat(32)).expect("clé");
-    let mut listener = open(LinkConfig::new(Endpoint::Listen(address), B, key.clone()));
+    let (_, mut listener, (front, seen)) = listen(Protocol::Udp, |address| {
+        let listening = LinkConfig::new(Endpoint::Listen(address), B, key.clone());
+        (listening, proxy(address, None))
+    });
     let mut dialer = open(LinkConfig::new(Endpoint::Connect(front), A, key));
     exchange(&mut dialer, &mut listener, b"pret");
     let frame = marked(dialer.budget().0);
@@ -112,9 +117,10 @@ fn a_frame_at_the_budget_of_the_longest_key_stays_within_the_payload() {
 #[test]
 fn a_lost_declaration_can_leave_one_direction_deaf_without_a_word() {
     for _ in 0..20 {
-        let address = free_address();
-        let (front, _seen) = proxy(address, Some(KEY.as_bytes()));
-        let mut listener = open(config(Endpoint::Listen(address), B));
+        let (_, mut listener, (front, _seen)) = listen(Protocol::Udp, |address| {
+            let relayed = proxy(address, Some(KEY.as_bytes()));
+            (config(Endpoint::Listen(address), B), relayed)
+        });
         let mut dialer = open(config(Endpoint::Connect(front), A));
         exchange(&mut listener, &mut dialer, b"retour");
         for _ in 0..25 {

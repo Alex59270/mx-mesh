@@ -396,6 +396,17 @@ pub trait Store {
     /// [`StoreError`] si le stockage échoue.
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError>;
 
+    /// Enlève du journal l'`obs` retenue pour `entity` : plus aucune lecture ne la rend, et une
+    /// `obs` plus ancienne, comme elle, est de nouveau acceptée. Sans `obs` retenue sous ce nom,
+    /// rien n'est fait et c'est `Ok` : une `state` n'est jamais enlevée.
+    ///
+    /// `Ok` ne dit pas que ses octets sont effacés du support.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue ; les lectures rendent alors encore l'`obs`.
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError>;
+
     /// Parents cités par des opérations stockées mais absents du `Store`.
     ///
     /// # Errors
@@ -691,13 +702,22 @@ pub trait CustodyPolicy {
     }
 
     /// Réarme l'attente de réémission des opérations dont le voisin `neighbor` est un gardien
-    /// déclaré non encore accusé : l'attente repart du minimum à `now`.
+    /// déclaré non encore accusé : l'attente repart du minimum à `now`, sans repousser une
+    /// échéance déjà fixée.
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
 
     /// Vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde ;
     /// faux par défaut.
     #[must_use]
     fn is_k_unreachable(&self) -> bool {
+        false
+    }
+
+    /// Vrai si la réémission de `op` est arrêtée : la politique ne la date plus, et un envoi déjà
+    /// différé attend qu'elle reprenne. Faux pour une opération inconnue ou sécurisée ; faux par
+    /// défaut.
+    #[must_use]
+    fn is_retransmit_stopped(&self, _op: &OpId) -> bool {
         false
     }
 

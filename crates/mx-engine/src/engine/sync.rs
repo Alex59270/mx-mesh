@@ -9,6 +9,7 @@ use mx_ports::{
 use mx_sync::{is_request, message_priority, message_session, send_window};
 
 use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
+use crate::bucket::ShareBucket;
 use crate::clock_guard::shifted;
 use crate::emission::encode_reply_body;
 use crate::frame::{encode_parents_request_body, FrameError, ParentsRequest, MAX_REQUEST_REFS};
@@ -66,20 +67,110 @@ struct LinkSync {
     echo: Option<Echo>,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct SentBytes {
-    high: usize,
-    routine: usize,
+/// Les débits de réconciliation d'un lien : chaque rafale se remplit entièrement en `refill` au plus,
+/// plus vite quand joue l'arrondi au nombre entier de jetons par seconde supérieur (au moins un).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Pace {
+    pub(super) messages: usize,
+    pub(super) frames: usize,
+    pub(super) requests: usize,
+    pub(super) refill: Millis,
+    /// Budget de trame du lien, en octets.
+    pub(super) frame: usize,
+}
+
+/// Seaux d'un lien, chacun à un seul membre.
+#[derive(Debug)]
+struct Buckets {
+    messages: ShareBucket,
+    /// En octets de corps d'opération ; peut finir endetté.
+    bytes: ShareBucket,
+    requests: ShareBucket,
+    frame: u64,
+}
+
+impl Buckets {
+    fn new(pace: Pace, monotonic: Millis) -> Self {
+        let bucket = |burst: usize| {
+            let burst = u32::try_from(burst).unwrap_or(u32::MAX);
+            let per_second = u64::from(burst)
+                .saturating_mul(1_000)
+                .div_ceil(pace.refill.0.max(1));
+            let mut bucket = ShareBucket::new(burst, u32::try_from(per_second).unwrap_or(u32::MAX));
+            bucket.join(None);
+            bucket.refill(monotonic);
+            bucket
+        };
+        Self {
+            messages: bucket(pace.messages),
+            bytes: bucket(pace.frames.saturating_mul(pace.frame)),
+            requests: bucket(pace.requests),
+            // La rafale d'un seau tient dans un `u32` : une trame plus grande ne serait jamais admise.
+            frame: u64::try_from(pace.frame)
+                .unwrap_or(u64::MAX)
+                .min(u64::from(u32::MAX)),
+        }
+    }
+
+    /// Prend le jeton d'un travail. Un message de réconciliation n'est traité qu'avec la dette
+    /// d'octets payée, de quoi envoyer une trame d'opérations et demander un identifiant.
+    fn admit(&mut self, work: &Work) -> bool {
+        let ready = self.messages.ready(None)
+            && (!work.is_sync()
+                || (self.bytes.available(None) >= self.frame && self.requests.ready(None)));
+        if ready {
+            self.messages.spend(None);
+        }
+        ready
+    }
+
+    fn wait(&mut self, work: &Work) -> Millis {
+        let mut wait = self.messages.wait(None);
+        if work.is_sync() {
+            wait = wait
+                .max(self.bytes.wait_for(None, self.frame))
+                .max(self.requests.wait(None));
+        }
+        wait
+    }
+}
+
+/// Travail qu'un voisin demande sur son lien.
+#[derive(Debug, Clone)]
+pub(super) enum Work {
+    Sync(SyncMessage),
+    Parents(ParentsRequest),
+}
+
+impl Work {
+    fn is_sync(&self) -> bool {
+        matches!(self, Self::Sync(_))
+    }
+}
+
+/// Range une demande de parents dans celles qui attendent ; rend le travail qui reste à mettre en
+/// file.
+fn join_waiting(queue: &mut VecDeque<Work>, work: Work) -> Option<Work> {
+    let Work::Parents(mut request) = work else {
+        return Some(work);
+    };
+    for held in queue.iter_mut() {
+        if let Work::Parents(held) = held {
+            request = held.absorb(request)?;
+        }
+    }
+    Some(Work::Parents(request))
 }
 
 #[derive(Debug, Default)]
 pub(super) struct SyncSchedule {
     links: LinkTable<LinkSync>,
-    window: LinkTable<usize>,
-    sent: LinkTable<SentBytes>,
-    requested: LinkTable<usize>,
+    buckets: LinkTable<Buckets>,
+    /// Instant monotone du dernier remplissage.
+    monotonic: Millis,
     cut: LinkTable<BTreeSet<OpId>>,
-    deferred: LinkTable<VecDeque<SyncMessage>>,
+    deferred: LinkTable<VecDeque<Work>>,
+    due: Option<UnixMillis>,
 }
 
 impl SyncSchedule {
@@ -110,6 +201,7 @@ impl SyncSchedule {
                 awaiting.sent = awaiting.sent.map(|sent| shifted(sent, shift));
             }
         }
+        self.due = self.due.map(|due| shifted(due, shift));
     }
 
     pub(super) fn next_resend(&self) -> Option<UnixMillis> {
@@ -295,32 +387,48 @@ impl SyncSchedule {
 
     pub(super) fn forget(&mut self, link: LinkId) {
         self.links.remove(&link);
-        self.window.remove(&link);
-        self.sent.remove(&link);
-        self.requested.remove(&link);
+        self.buckets.remove(&link);
         self.cut.remove(&link);
         self.deferred.remove(&link);
+        if self.waiting_links().is_empty() {
+            self.due = None;
+        }
     }
 
-    fn admit_operation(&mut self, link: LinkId, high: bool, bytes: usize, cap: usize) -> bool {
-        self.sent
-            .update_or_insert_with(link, SentBytes::default, |sent| {
-                let class = if high {
-                    &mut sent.high
-                } else {
-                    &mut sent.routine
-                };
-                let total = class.saturating_add(bytes);
-                if total > cap {
-                    return false;
-                }
-                *class = total;
-                true
-            })
+    /// Les seaux du lien repartent pleins, à la mesure de son nouveau budget de trame.
+    pub(super) fn drop_buckets(&mut self, link: LinkId) {
+        self.buckets.remove(&link);
     }
 
-    /// Les opérations de ce lien que la fenêtre a écartées : leurs descendants ne partent pas seuls
-    /// dans un message suivant de la même fenêtre.
+    fn buckets<R>(&mut self, link: LinkId, pace: Pace, f: impl FnOnce(&mut Buckets) -> R) -> R {
+        let monotonic = self.monotonic;
+        self.buckets
+            .update_or_insert_with(link, || Buckets::new(pace, monotonic), f)
+    }
+
+    pub(super) fn refill(&mut self, monotonic: Millis) {
+        self.monotonic = self.monotonic.max(monotonic);
+        for buckets in self.buckets.values_mut() {
+            for bucket in [
+                &mut buckets.messages,
+                &mut buckets.bytes,
+                &mut buckets.requests,
+            ] {
+                bucket.refill(monotonic);
+            }
+        }
+    }
+
+    /// Compte les octets d'une opération qui part ; le seau peut finir endetté.
+    fn charge_operation(&mut self, link: LinkId, bytes: usize, pace: Pace) {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.buckets(link, pace, |buckets| {
+            buckets.bytes.spend_owing(None, bytes);
+        });
+    }
+
+    /// Les opérations de ce lien écartées faute de tenir dans son budget de trame, ou dont un parent
+    /// l'est : leurs descendants ne partent pas seuls dans un message suivant de la même fenêtre.
     fn take_cut(&mut self, link: LinkId) -> BTreeSet<OpId> {
         self.cut.remove(&link).unwrap_or_default()
     }
@@ -331,8 +439,8 @@ impl SyncSchedule {
         self.cut.insert(link, kept);
     }
 
-    /// Une opération a été écartée : la session reste utile, et la reprise attend la période de
-    /// base, pas celle qu'une suite de sessions vaines a pu allonger.
+    /// Un identifiant n'a pas été demandé : la session reste utile, et la reprise attend la période
+    /// de base, pas celle qu'une suite de sessions vaines a pu allonger.
     fn note_cut(&mut self, link: LinkId, base: Millis) {
         if let Some(sync) = self.links.get_mut(&link) {
             sync.session.useful = true;
@@ -340,57 +448,77 @@ impl SyncSchedule {
         }
     }
 
-    fn admit_requests(&mut self, link: LinkId, wanted: usize, cap: usize) -> usize {
-        self.requested.update_or_insert_with(
-            link,
-            || 0,
-            |asked| {
-                let granted = wanted.min(cap.saturating_sub(*asked));
-                *asked = asked.saturating_add(granted);
-                granted
-            },
-        )
+    fn admit_requests(&mut self, link: LinkId, wanted: usize, pace: Pace) -> usize {
+        self.buckets(link, pace, |buckets| {
+            let left = usize::try_from(buckets.requests.available(None)).unwrap_or(usize::MAX);
+            let granted = wanted.min(left);
+            buckets
+                .requests
+                .spend_many(None, u64::try_from(granted).unwrap_or(u64::MAX));
+            granted
+        })
     }
 
-    pub(super) fn admit(&mut self, link: LinkId, cap: usize) -> bool {
-        self.window.update_or_insert_with(
-            link,
-            || 0,
-            |handled| {
-                if *handled >= cap {
-                    return false;
-                }
-                *handled = handled.saturating_add(1);
-                true
-            },
-        )
-    }
-
-    fn defer(&mut self, link: LinkId, message: &SyncMessage, cap: usize) {
+    /// Vrai si `work` est à faire maintenant ; sinon il attend son tour, derrière ceux qui
+    /// attendent déjà sur ce lien. Une demande de parents rejoint d'abord les demandes en attente
+    /// qui ont de la place ; ce qui n'y tient pas, comme un message de réconciliation, est écarté
+    /// si la file contient déjà `pace.messages` travaux.
+    fn admit_or_defer(&mut self, link: LinkId, work: &Work, pace: Pace) -> bool {
+        let behind = self
+            .deferred
+            .get(&link)
+            .is_some_and(|queue| !queue.is_empty());
+        if !behind && self.buckets(link, pace, |buckets| buckets.admit(work)) {
+            return true;
+        }
         self.deferred
             .update_or_insert_with(link, VecDeque::new, |queue| {
-                if queue.len() < cap {
-                    queue.push_back(message.clone());
+                let Some(work) = join_waiting(queue, work.clone()) else {
+                    return;
+                };
+                if queue.len() < pace.messages {
+                    queue.push_back(work);
                 }
             });
+        false
     }
 
-    pub(super) fn has_deferred(&self) -> bool {
-        self.deferred.values().any(|queue| !queue.is_empty())
+    /// Les liens où un travail attend.
+    pub(super) fn waiting_links(&self) -> Vec<LinkId> {
+        self.deferred
+            .iter()
+            .filter_map(|(link, queue)| (!queue.is_empty()).then_some(*link))
+            .collect()
     }
 
-    fn take_deferred(&mut self) -> Vec<(LinkId, SyncMessage)> {
-        let mut taken = Vec::new();
-        for (link, queue) in self.deferred.iter_mut() {
-            taken.extend(queue.drain(..).map(|message| (*link, message)));
+    fn waiting_len(&self, link: LinkId) -> usize {
+        self.deferred.get(&link).map_or(0, VecDeque::len)
+    }
+
+    /// Retire le travail en tête de file si les seaux le permettent.
+    fn take_ready(&mut self, link: LinkId, pace: Pace) -> Option<Work> {
+        let work = self.deferred.get(&link)?.front()?.clone();
+        if !self.buckets(link, pace, |buckets| buckets.admit(&work)) {
+            return None;
         }
-        taken
+        self.deferred.get_mut(&link)?.pop_front()
     }
 
-    pub(super) fn new_window(&mut self) {
-        self.window.clear();
-        self.sent.clear();
-        self.requested.clear();
+    /// Temps à écouler pour que le travail en tête de la file du lien puisse être fait.
+    fn wait(&mut self, link: LinkId, pace: Pace) -> Millis {
+        let Some(work) = self.deferred.get(&link).and_then(VecDeque::front).cloned() else {
+            return Millis(0);
+        };
+        self.buckets(link, pace, |buckets| buckets.wait(&work))
+    }
+
+    /// Instant où un travail en attente pourra être fait, au dernier [`Engine::arm_sync`].
+    pub(super) fn next_work(&self) -> Option<UnixMillis> {
+        self.due
+    }
+
+    /// Les opérations écartées sont oubliées : un descendant peut à nouveau les attendre.
+    pub(super) fn forget_cut(&mut self) {
         self.cut.clear();
     }
 }
@@ -436,15 +564,66 @@ impl<
         self.enqueue_sync(link, &message, None)
     }
 
-    pub(super) fn handle_deferred_sync(
+    fn pace(&self, link: LinkId) -> Pace {
+        Pace {
+            messages: self.config.sync_messages_per_tick.get(),
+            frames: self.config.sync_frames_per_tick.get(),
+            requests: self.config.sync_requests_per_tick.get(),
+            refill: self.config.sync_refill,
+            frame: self.budget_of(link),
+        }
+    }
+
+    /// Fait, lien par lien, les travaux en attente que les seaux permettent.
+    pub(super) fn handle_deferred_work(
         &mut self,
         now: UnixMillis,
         output: &mut Output,
     ) -> Result<(), EngineError> {
-        for (link, message) in self.syncs.take_deferred() {
-            self.on_sync(link, &message, now, output)?;
+        for link in self.syncs.waiting_links() {
+            // Ce qui est remis en file pendant ce parcours attend le suivant.
+            for _ in 0..self.syncs.waiting_len(link) {
+                let pace = self.pace(link);
+                match self.syncs.take_ready(link, pace) {
+                    Some(Work::Sync(message)) => {
+                        // L'original a pu être traité pendant que son double attendait.
+                        if !self.is_echo_reply(link, &message) {
+                            self.run_sync(link, &message, now, output)?;
+                        }
+                    }
+                    Some(Work::Parents(request)) => self.answer(link, &request)?,
+                    None => break,
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Annonce l'instant où le premier travail en attente pourra être fait.
+    pub(super) fn arm_sync(&mut self, now: UnixMillis) {
+        let mut first: Option<Millis> = None;
+        for link in self.syncs.waiting_links() {
+            let pace = self.pace(link);
+            let wait = self.syncs.wait(link, pace);
+            first = Some(first.map_or(wait, |first| first.min(wait)));
+        }
+        self.syncs.due = first.map(|wait| UnixMillis(now.0.saturating_add(wait.0)));
+    }
+
+    pub(super) fn on_parents_request(
+        &mut self,
+        from: LinkId,
+        request: ParentsRequest,
+    ) -> Result<(), EngineError> {
+        let pace = self.pace(from);
+        let work = Work::Parents(request);
+        if !self.syncs.admit_or_defer(from, &work, pace) {
+            return Ok(());
+        }
+        let Work::Parents(request) = work else {
+            return Ok(());
+        };
+        self.answer(from, &request)
     }
 
     fn enqueue_sync(
@@ -491,23 +670,38 @@ impl<
         now: UnixMillis,
         output: &mut Output,
     ) -> Result<(), EngineError> {
-        let Some(peer) = self
-            .peers
-            .get(&from)
-            .copied()
-            .filter(|_| self.config.reconcile)
-        else {
+        if !self.config.reconcile || !self.peers.contains_key(&from) {
+            return Ok(());
+        }
+        if self.is_echo_reply(from, message) {
+            return Ok(());
+        }
+        let pace = self.pace(from);
+        if !self
+            .syncs
+            .admit_or_defer(from, &Work::Sync(message.clone()), pace)
+        {
+            return Ok(());
+        }
+        self.run_sync(from, message, now, output)
+    }
+
+    /// Vrai si `message` double une réponse déjà traitée après un renvoi ; compte ce double.
+    fn is_echo_reply(&mut self, link: LinkId, message: &SyncMessage) -> bool {
+        matches!(is_request(message), Ok(false)) && self.syncs.is_echo(link, message)
+    }
+
+    fn run_sync(
+        &mut self,
+        from: LinkId,
+        message: &SyncMessage,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        let Some(peer) = self.peers.get(&from).copied() else {
             return Ok(());
         };
         let is_reply = matches!(is_request(message), Ok(false));
-        if is_reply && self.syncs.is_echo(from, message) {
-            return Ok(());
-        }
-        let cap = self.config.sync_messages_per_tick.get();
-        if !self.syncs.admit(from, cap) {
-            self.syncs.defer(from, message, cap);
-            return Ok(());
-        }
         let Ok(priority) = message_priority(message) else {
             output.ingestions.push(Ingestion::Refused(Refusal::Frame(
                 FrameError::MalformedSync,
@@ -555,21 +749,9 @@ impl<
             }
         }
         let held = topo_sort_ops(held);
-        let mut urgent = BTreeSet::new();
-        for op in held.iter().rev() {
-            if op.op().priority() != Priority::Routine || urgent.contains(&op.id()) {
-                urgent.insert(op.id());
-                urgent.extend(op.op().parents().iter().copied());
-            }
-        }
-        let cap = self
-            .config
-            .sync_frames_per_tick
-            .get()
-            .saturating_mul(budget);
+        let pace = self.pace(link);
         let mut skipped = self.syncs.take_cut(link);
         let mut lowest: Option<Priority> = None;
-        let mut cut = false;
         for op in held {
             let body = if self.parent_skipped(&op, &skipped, budget)? {
                 None
@@ -580,22 +762,14 @@ impl<
                 skipped.insert(op.id());
                 continue;
             };
-            if !self
-                .syncs
-                .admit_operation(link, urgent.contains(&op.id()), body.len(), cap)
-            {
-                skipped.insert(op.id());
-                cut = true;
-                continue;
-            }
+            // Le message part en entier : couper ici laisserait un trou causal chez le voisin.
+            self.syncs.charge_operation(link, body.len(), pace);
             let item = operation_item(&op_meta(&op, body.len()), body);
             self.queue(link, item, op.op().parents());
             lowest = Some(lowest.map_or(op.op().priority(), |low| low.min(op.op().priority())));
         }
         self.syncs.keep_cut(link, skipped);
-        if cut {
-            self.syncs.note_cut(link, self.config.sync_period);
-        } else if lowest.is_some() {
+        if lowest.is_some() {
             self.syncs.note_useful(link);
         }
         Ok(lowest)
@@ -640,8 +814,8 @@ impl<
         ids: &[OpId],
         priority: Priority,
     ) -> Result<(), EngineError> {
-        let cap = self.config.sync_requests_per_tick.get();
-        let granted = self.syncs.admit_requests(link, ids.len(), cap);
+        let pace = self.pace(link);
+        let granted = self.syncs.admit_requests(link, ids.len(), pace);
         if granted < ids.len() {
             self.syncs.note_cut(link, self.config.sync_period);
         }
@@ -736,7 +910,7 @@ mod tests {
         assert!(syncs.take_cut(LINK).is_empty(), "pris, il n'est plus là");
 
         syncs.keep_cut(LINK, kept);
-        syncs.new_window();
+        syncs.forget_cut();
         assert!(syncs.take_cut(LINK).is_empty());
     }
 
@@ -877,6 +1051,61 @@ mod tests {
         let mut sent = ids_of(&topo_sort_ops(ops));
         sent.sort_unstable();
         assert_eq!(sent, alloc::vec![1, 2, 3, 4, 5]);
+    }
+
+    /// Demande d'au plus huit références distinctes, préfixes puis noms.
+    fn request() -> impl proptest::strategy::Strategy<Value = ParentsRequest> {
+        use proptest::strategy::Strategy;
+        (
+            proptest::collection::btree_set(0_u8..24, 0..=4),
+            proptest::collection::btree_set(0_u8..24, 1..=4),
+        )
+            .prop_filter_map("au plus huit", |(prefixes, names)| {
+                ParentsRequest::new(
+                    prefixes
+                        .into_iter()
+                        .map(|b| mx_core::ParentPrefix([b; 16]))
+                        .collect(),
+                    names
+                        .into_iter()
+                        .map(|b| mx_core::ShortNameId([b; 8]))
+                        .collect(),
+                )
+                .ok()
+            })
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn joining_waiting_requests_loses_no_reference_while_one_has_room(
+            requests in proptest::collection::vec(request(), 1..24),
+        ) {
+            let mut queue = VecDeque::new();
+            let (mut prefixes, mut names) = (BTreeSet::new(), BTreeSet::new());
+            for request in requests {
+                prefixes.extend(request.prefixes().iter().copied());
+                names.extend(request.names().iter().copied());
+                if let Some(work) = join_waiting(&mut queue, Work::Parents(request)) {
+                    queue.push_back(work);
+                }
+            }
+            let (mut held_prefixes, mut held_names) = (BTreeSet::new(), BTreeSet::new());
+            let mut open = 0;
+            for work in &queue {
+                let Work::Parents(held) = work else { continue };
+                let size = held.prefixes().len() + held.names().len();
+                proptest::prop_assert!((1..=MAX_REQUEST_REFS).contains(&size));
+                proptest::prop_assert!(held.prefixes().windows(2).all(|w| w[0] < w[1]));
+                proptest::prop_assert!(held.names().windows(2).all(|w| w[0] < w[1]));
+                open += usize::from(size < MAX_REQUEST_REFS);
+                held_prefixes.extend(held.prefixes().iter().copied());
+                held_names.extend(held.names().iter().copied());
+            }
+            // Une demande n'est ouverte que si ce qui l'a suivie tenait dans elle ou était déjà là.
+            proptest::prop_assert!(open <= 1);
+            proptest::prop_assert_eq!(held_prefixes, prefixes);
+            proptest::prop_assert_eq!(held_names, names);
+        }
     }
 
     /// Un `HLC` par opération et un masque de ses parents parmi les précédentes.

@@ -24,12 +24,12 @@ mx-adapter-cot = { path = "crates/mx-adapter-cot" }
 mx-core = { path = "crates/mx-core" }
 mx-ports = { path = "crates/mx-ports" }
 mx-crypto = { path = "crates/mx-crypto" }
+mx-crypto-link = { path = "crates/mx-crypto-link" }
 mx-registry = { path = "crates/mx-registry" }
 mx-dag = { path = "crates/mx-dag" }
 mx-crdt = { path = "crates/mx-crdt" }
 mx-sched = { path = "crates/mx-sched" }
 mx-custody = { path = "crates/mx-custody" }
-mx-crypto-link = { path = "crates/mx-crypto-link" }
 mx-sync = { path = "crates/mx-sync" }
 mx-engine = { path = "crates/mx-engine" }
 mx-metrics = { path = "crates/mx-metrics" }
@@ -65,6 +65,10 @@ serde_json = "1"
 # perte de transactions durables après deux arrêts brutaux, 4.6.0 une réparation qui pouvait ouvrir
 # vide une base abîmée. 5.0.1 est la version retenue ; son CHANGELOG n'ajoute rien sur ce point.
 redb = "5.0.1"
+# Sous Linux et pour `mx-node` seulement : l'horloge qui compte la veille et les signaux d'arrêt,
+# sans `unsafe` dans le dépôt.
+rustix = { version = "1.1", default-features = false, features = ["std"] }
+signal-hook = { version = "0.4", default-features = false }
 # Tests de propriété (D-035 : dépendance de test admise partout).
 proptest = "1"
 # Oracle de test de `mx-sync` : jamais une dépendance normale (D-066).

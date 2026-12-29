@@ -537,3 +537,27 @@ fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
     println!("arrêt face à un serveur qui ne lit pas : {took:?}, {before} objets partis");
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
+
+/// Au repos, un objet publié part sans attendre le réveil de 250 ms du fil : à des instants
+/// étalés, ce réveil donnerait une médiane d'environ 125 ms.
+#[test]
+fn an_object_published_at_rest_is_sent_without_waiting_for_the_next_quarter_second() {
+    let authority = Authority::new();
+    let mut adapter = adapter();
+    let mut link = Link::new(&authority, "tak", adapter.input(), adapter.output());
+    let whole = |clear: &[u8]| clear.ends_with(b"</event>");
+    // La présentation.
+    link.session.receive(whole);
+    let mut delays: Vec<Duration> = (0..20_u32)
+        .map(|n| {
+            thread::sleep(Duration::from_millis(u64::from(20 + n * 97 % 250)));
+            let value = observation("u", n);
+            let published = Instant::now();
+            publish(&mut adapter, &value);
+            link.session.receive(whole);
+            published.elapsed()
+        })
+        .collect();
+    delays.sort();
+    assert!(delays[10] < Duration::from_millis(60), "{delays:?}");
+}

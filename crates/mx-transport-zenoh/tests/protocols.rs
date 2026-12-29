@@ -13,12 +13,6 @@ use common::*;
 use mx_ports::{Destination, Frame, Transport, TransportError};
 use mx_transport_zenoh::{Mtu, OpenError, Protocol, ZenohTransport};
 
-fn pair_over(protocol: Protocol) -> (ZenohTransport, ZenohTransport) {
-    let address = free_address_for(protocol);
-    let [listener, dialer] = ends(protocol, address, address);
-    (open(listener), open(dialer))
-}
-
 fn a_full_frame_crosses_and_one_byte_more_is_refused(protocol: Protocol) {
     let (mut listener, mut dialer) = pair_over(protocol);
     let budget = dialer.budget().0;
@@ -48,18 +42,21 @@ fn a_full_frame_crosses_over_quic() {
 
 /// `mtu` est le plus petit qui laisse 200 o.
 fn the_smallest_link(protocol: Protocol, mtu: u16) {
-    let address = free_address_for(protocol);
-    let mut links = ends(protocol, address, address);
-    for link in &mut links {
-        link.mtu = Some(Mtu(mtu - 1));
-        let refused = ZenohTransport::open(link.clone());
-        assert!(
-            matches!(refused, Err(OpenError::BudgetTooSmall(_))),
-            "{refused:?}"
-        );
-        link.mtu = Some(Mtu(mtu));
-    }
-    let [mut listener, mut dialer] = links.map(open);
+    let (_, mut listener, dialing) = listen(protocol, |address| {
+        let mut links = ends(protocol, address, address);
+        for link in &mut links {
+            link.mtu = Some(Mtu(mtu - 1));
+            let refused = ZenohTransport::open(link.clone());
+            assert!(
+                matches!(refused, Err(OpenError::BudgetTooSmall(_))),
+                "{refused:?}"
+            );
+            link.mtu = Some(Mtu(mtu));
+        }
+        let [listening, dialing] = links;
+        (listening, dialing)
+    });
+    let mut dialer = open(dialing);
     assert_eq!(dialer.budget().0, 200);
     exchange(&mut dialer, &mut listener, &[7; 200]);
     exchange(&mut listener, &mut dialer, &[8; 200]);
@@ -81,15 +78,21 @@ fn the_smallest_quic_link_takes_an_mtu_of_286() {
 }
 
 fn an_absent_neighbor_is_joined_when_it_comes_and_comes_back(protocol: Protocol) {
-    let address = free_address_for(protocol);
-    let [listening, dialing] = ends(protocol, address, address);
-    let mut dialer = open(dialing);
-    send(&mut dialer, b"perdue".to_vec());
-    let mut listener = open(listening.clone());
+    let (listening, mut dialer, mut listener) = on_free_port(
+        protocol,
+        |address| ends(protocol, address, address),
+        |_, [listening, dialing]| {
+            let mut dialer = open(dialing);
+            send(&mut dialer, b"perdue".to_vec());
+            try_open(listening.clone()).map(|listener| (listening, dialer, listener))
+        },
+    );
     exchange(&mut dialer, &mut listener, b"aller");
     exchange(&mut listener, &mut dialer, b"retour");
     drop(listener);
     // En QUIC, Zenoh rend le port d'écoute un instant après la destruction.
+    // Exception à `on_free_port` : Zenoh lie lui-même le port, le test ne peut pas le tenir
+    // jusqu'à la réouverture, et le bout qui joint, déjà réglé sur lui, interdit d'en changer.
     let mut listener = until("le port d'écoute rendu", || {
         ZenohTransport::open(listening.clone()).ok()
     });
@@ -147,10 +150,11 @@ fn flood(link: &mut ZenohTransport, time: Duration) {
 
 #[test]
 fn a_blocked_tcp_connection_neither_holds_send_nor_destruction() {
-    let address = free_address_for(Protocol::Tcp);
-    let (front, flow) = relay::tcp(address);
-    let [listening, dialing] = ends(Protocol::Tcp, address, front);
-    let mut listener = open(listening);
+    let (_, mut listener, (dialing, flow)) = listen(Protocol::Tcp, |address| {
+        let (front, flow) = relay::tcp(address);
+        let [listening, dialing] = ends(Protocol::Tcp, address, front);
+        (listening, (dialing, flow))
+    });
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     flow.stalled.store(true, Ordering::Relaxed);
@@ -161,12 +165,13 @@ fn a_blocked_tcp_connection_neither_holds_send_nor_destruction() {
 
 #[test]
 fn a_blocked_quic_connection_neither_holds_send_nor_destruction() {
-    let address = free_address_for(Protocol::Quic);
     let blocked = Arc::new(AtomicBool::new(false));
-    let seen = Arc::clone(&blocked);
-    let front = relay::udp(address, move |_, _| !seen.load(Ordering::Relaxed));
-    let [listening, dialing] = ends(Protocol::Quic, address, front);
-    let mut listener = open(listening);
+    let (_, mut listener, dialing) = listen(Protocol::Quic, |address| {
+        let seen = Arc::clone(&blocked);
+        let front = relay::udp(address, move |_, _| !seen.load(Ordering::Relaxed));
+        let [listening, dialing] = ends(Protocol::Quic, address, front);
+        (listening, dialing)
+    });
     let mut dialer = open(dialing);
     exchange(&mut dialer, &mut listener, b"pret");
     blocked.store(true, Ordering::Relaxed);

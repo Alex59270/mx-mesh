@@ -1,0 +1,301 @@
+//! Du fichier de configuration au nœud qui tourne : lien, journal, avertissement de remise à
+//! zéro, client TAK, boucle.
+
+use std::cell::RefCell;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use matrix::mx_core::UnixMillis;
+use matrix::ports::StoreError;
+use mx_adapter_cot::CotClient;
+use mx_store_redb::{RedbOpenError, ResetReport};
+
+use crate::cause::Cause;
+use crate::clock::wall_time;
+use crate::report::Report;
+use crate::run::{run, Host, Paths, RunError};
+use crate::status::{Status, Watched};
+use crate::{AssembleError, Config, ConfigError, LinkError};
+
+/// Nœud non lancé, ou arrêté sur une panne.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("impossible de capter Ctrl+C et SIGTERM ({0}), mx-node ne démarre pas")]
+    Signals(Cause),
+    #[error(
+        "lien : écoute sur {listen} impossible : {cause} ; vérifier `link.listen` dans \
+         {config:?} et qu'aucun autre programme ne tient ce port"
+    )]
+    Listen {
+        listen: SocketAddr,
+        cause: Cause,
+        config: PathBuf,
+    },
+    #[error(transparent)]
+    Link(LinkError),
+    #[error("journal {journal:?} déjà ouvert : arrêter l'autre mx-node qui emploie ce dossier")]
+    JournalHeld { journal: PathBuf },
+    #[error(
+        "journal {journal:?} abîmé ({error}) : mx-node ne démarre pas et n'y a pas touché. Le \
+         copier à l'abri et ne pas créer de fichier vide à sa place ; voir « journal abîmé » au \
+         mode d'emploi"
+    )]
+    JournalDamaged {
+        journal: PathBuf,
+        error: RedbOpenError,
+    },
+    #[error(
+        "journal {journal:?} refusé : {error} ; mx-node ne démarre pas et n'y a pas touché. \
+         Vérifier que ce dossier est bien celui de ce nœud (identité, théâtre), les droits du \
+         fichier, la place libre et le disque"
+    )]
+    JournalRefused {
+        journal: PathBuf,
+        error: RedbOpenError,
+    },
+    #[error(
+        "journal {journal:?} : avertissement de remise à zéro non écrit ({cause}), donc non \
+         confirmé, mx-node ne démarre pas ; rétablir la sortie d'erreur puis relancer"
+    )]
+    ResetNotShown { journal: PathBuf, cause: Cause },
+    #[error(
+        "journal {journal:?} : avertissement de remise à zéro non confirmé ({error}), mx-node ne \
+         démarre pas ; vérifier la place libre et les droits du disque, puis relancer : \
+         l'avertissement sera redonné"
+    )]
+    ResetNotConfirmed { journal: PathBuf, error: StoreError },
+    #[error(transparent)]
+    Assemble(#[from] AssembleError),
+    #[error("client TAK impossible à lancer : {0}")]
+    Client(Cause),
+    #[error(
+        "fil de la sortie d'erreur impossible à lancer : {0} ; vérifier le nombre de processus \
+         permis (`ulimit -u`) et la mémoire libre, puis relancer"
+    )]
+    Report(Cause),
+    #[error(transparent)]
+    Run(#[from] RunError),
+}
+
+/// Affiche l'avertissement d'une remise à zéro puis, s'il a été écrit, le confirme.
+fn announce_reset(
+    journal: &Path,
+    pending: &ResetReport,
+    acknowledge: impl FnOnce() -> Result<(), StoreError>,
+    report: &mut dyn Write,
+) -> Result<(), StartError> {
+    writeln!(report, "ATTENTION mx-node : {journal:?} : {pending}")
+        .and_then(|()| report.flush())
+        .map_err(|error| StartError::ResetNotShown {
+            journal: journal.to_owned(),
+            cause: Cause(error.kind()),
+        })?;
+    acknowledge().map_err(|error| StartError::ResetNotConfirmed {
+        journal: journal.to_owned(),
+        error,
+    })
+}
+
+/// Lance le nœud que décrit le fichier `config` et le fait tourner jusqu'à l'arrêt que demande
+/// `host`. Les avertissements et le déroulement sont écrits dans `report`, en bloquant jusqu'à
+/// « nœud lancé » exclu ; à partir de cette ligne, `report` est détaché
+/// ([`Report::detach`]) et des lignes peuvent être perdues.
+///
+/// `Ok` ne dit pas que le serveur TAK a été joint, ni que le voisin a reçu quoi que ce soit.
+///
+/// # Errors
+///
+/// Une variante de [`StartError`]. Sauf [`StartError::Run`], le nœud n'a alors pas tourné ; une
+/// époque a pu être prise et le journal créé.
+pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result<(), StartError> {
+    let settings = Config::from_file(config)?;
+    let journal = settings.journal().to_owned();
+    let listen = settings.addresses.listen;
+    let neighbor = settings.neighbor();
+    let key = settings.public_key_text();
+    let frame = settings.frame_bytes;
+    let has_tak = settings.has_tak();
+    let rights_file = settings.rights_file.clone();
+
+    // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
+    let journal_lost = settings.lacks_its_journal();
+
+    let link = settings.open_link(report).map_err(|error| match error {
+        LinkError::Socket(kind) => StartError::Listen {
+            listen,
+            cause: Cause(kind),
+            config: config.to_owned(),
+        },
+        error => StartError::Link(error),
+    })?;
+    if journal_lost {
+        // Une sortie fermée n'arrête pas le nœud.
+        let _ = writeln!(
+            report,
+            "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un \
+             journal neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il \
+             tenait sont oubliés"
+        );
+    }
+    let mut store = settings
+        .open_journal(&link)
+        .map_err(|error| refused_journal(&journal, error))?;
+    if let Some(pending) = store.pending_reset().cloned() {
+        announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
+    }
+    let (link, sight) = Watched::new(link);
+    let mut assembled =
+        settings.assemble(link, store, neighbor, wall_time as fn() -> UnixMillis)?;
+    let client = assembled
+        .tak
+        .take()
+        .map(|tak| CotClient::start(tak, assembled.input.clone()))
+        .transpose()
+        .map_err(|error| StartError::Client(Cause(error.kind())))?;
+    // Lu par les lignes d'état pendant la boucle, puis retiré par l'arrêt.
+    let client = RefCell::new(client);
+    let input = assembled.input.clone();
+    let mut status = Status::new(neighbor, sight, || {
+        client
+            .borrow()
+            .as_ref()
+            .map(|client| (client.status(), input.refusals()))
+    });
+
+    // Une sortie fermée n'arrête pas le nœud.
+    if !has_tak {
+        let _ = writeln!(
+            report,
+            "mx-node : pas de section [tak] dans {config:?} : le nœud tourne sans serveur TAK"
+        );
+    }
+    report
+        .detach()
+        .map_err(|error| StartError::Report(Cause(error.kind())))?;
+    let _ = writeln!(
+        report,
+        "mx-node : nœud lancé, clé {key}, {frame} o par trame"
+    );
+    let paths = Paths {
+        config,
+        journal: &journal,
+        rights: &rights_file,
+    };
+    let stop_client = || {
+        if let Some(client) = client.borrow_mut().take() {
+            client.stop();
+        }
+    };
+    run(
+        &mut assembled,
+        stop_client,
+        &paths,
+        host,
+        &mut status,
+        report,
+    )?;
+    Ok(())
+}
+
+fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
+    let journal = journal.to_owned();
+    match error {
+        RedbOpenError::AlreadyOpen => StartError::JournalHeld { journal },
+        error if error.is_damaged() => StartError::JournalDamaged { journal, error },
+        error => StartError::JournalRefused { journal, error },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use matrix::mx_core::PublicKey;
+    use mx_store_redb::RedbStore;
+
+    use super::*;
+
+    /// Le rapport d'une remise à zéro faite sur un journal abîmé exprès.
+    fn pending_reset(name: &str) -> ResetReport {
+        let journal = std::env::temp_dir().join(format!("mx-node-{}-{name}", std::process::id()));
+        std::fs::write(&journal, b"abime").expect("écriture");
+        let (store, report) =
+            RedbStore::reset(&journal, "t1", PublicKey([1; 32])).expect("remise à zéro");
+        drop(store);
+        for path in [&journal, &report.preserved] {
+            std::fs::remove_file(path).expect("retrait");
+        }
+        report
+    }
+
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_thread_refused_by_the_system_says_what_to_check() {
+        let refused = StartError::Report(Cause(io::ErrorKind::WouldBlock));
+        assert_eq!(
+            refused.to_string(),
+            "fil de la sortie d'erreur impossible à lancer : ressource momentanément indisponible ; \
+             vérifier le nombre de processus permis (`ulimit -u`) et la mémoire libre, puis relancer"
+        );
+    }
+
+    #[test]
+    fn a_reset_that_cannot_be_shown_is_not_confirmed() {
+        let mut confirmed = false;
+        let refused = announce_reset(
+            Path::new("j"),
+            &pending_reset("montre"),
+            || {
+                confirmed = true;
+                Ok(())
+            },
+            &mut Closed,
+        )
+        .expect_err("refus");
+        assert!(!confirmed);
+        assert!(
+            refused
+                .to_string()
+                .starts_with("journal \"j\" : avertissement de remise à zéro non écrit"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_reset_that_cannot_be_confirmed_stops_the_start() {
+        let pending = pending_reset("confirme");
+        let mut report = Vec::new();
+        let refused = announce_reset(
+            Path::new("j"),
+            &pending,
+            || Err(StoreError::Backend("plein".to_owned())),
+            &mut report,
+        )
+        .expect_err("refus");
+        assert_eq!(
+            String::from_utf8(report).expect("UTF-8"),
+            format!("ATTENTION mx-node : \"j\" : {pending}\n")
+        );
+        assert_eq!(
+            refused.to_string(),
+            "journal \"j\" : avertissement de remise à zéro non confirmé (erreur du moteur de \
+             stockage : plein), mx-node ne démarre pas ; vérifier la place libre et les droits du \
+             disque, puis relancer : l'avertissement sera redonné"
+        );
+    }
+}

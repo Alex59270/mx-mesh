@@ -1,18 +1,49 @@
-//! Programme d'un nœud mx relié à un serveur TAK : sa configuration, ses clés et ses droits (mode
-//! d'emploi dans le `README.md` du crate).
+//! Programme d'un nœud mx relié à un serveur TAK : sa configuration, ses clés, ses droits et son
+//! lien vers le voisin (mode d'emploi dans le `README.md` du crate).
 #![forbid(unsafe_code)]
 
+mod cause;
+mod clock;
 mod config;
 mod create;
+mod epoch;
 mod files;
 mod hex;
+mod link;
 mod node;
+#[cfg(target_os = "linux")]
+mod report;
 mod rights;
+#[cfg(target_os = "linux")]
+mod run;
+mod settings;
+#[cfg(target_os = "linux")]
+mod signals;
+#[cfg(target_os = "linux")]
+mod start;
+#[cfg(target_os = "linux")]
+mod status;
 mod syntax;
 
-pub use config::{Config, ConfigError};
+pub use cause::Cause;
+#[cfg(target_os = "linux")]
+pub use clock::{boot_time, wall_time};
+pub use config::{Config, ConfigError, TakFix};
 pub use create::{create, system_entropy, CreateError};
+pub use epoch::EpochFileError;
 pub use files::FileError;
+pub use link::{Link, LinkCounters, LinkError};
 pub use node::{AssembleError, Assembled};
+#[cfg(target_os = "linux")]
+pub use report::Report;
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
+#[cfg(target_os = "linux")]
+pub use run::{run, Host, Paths, RunError, STEP_PERIOD};
+pub use settings::LinkSettingError;
+#[cfg(target_os = "linux")]
+pub use signals::SystemHost;
+#[cfg(target_os = "linux")]
+pub use start::{start, StartError};
+#[cfg(target_os = "linux")]
+pub use status::{Counted, Sight, Status, Watched};
 pub use syntax::TomlFault;

@@ -2,12 +2,13 @@
 
 mod common;
 
+use std::net::Ipv6Addr;
 use std::thread;
 use std::time::Duration;
 
 use common::*;
 use mx_ports::{Destination, Frame, Transport, TransportError};
-use mx_transport_zenoh::{Endpoint, KeyError, LinkKey, Mtu, OpenError};
+use mx_transport_zenoh::{Endpoint, KeyError, LinkKey, Mtu, OpenError, Protocol};
 use zenoh::qos::{CongestionControl, Priority, Reliability};
 use zenoh::Wait;
 
@@ -31,22 +32,36 @@ fn a_node_never_receives_its_own_frames() {
 
 #[test]
 fn a_neighbor_that_arrives_late_is_still_joined() {
-    let address = free_address();
-    let mut dialer = open(config(Endpoint::Connect(address), A));
-    // `Ok` ne dit pas que la trame part : personne n'écoute, et rien ne la compte.
-    send(&mut dialer, b"perdue".to_vec());
-    assert_eq!(dialer.stats(), Default::default());
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (mut dialer, mut listener) = on_free_port(
+        Protocol::Udp,
+        |_| (),
+        |address, ()| {
+            let mut dialer = open(config(Endpoint::Connect(address), A));
+            // `Ok` ne dit pas que la trame part : personne n'écoute, et rien ne la compte.
+            send(&mut dialer, b"perdue".to_vec());
+            assert_eq!(dialer.stats(), Default::default());
+            try_open(config(Endpoint::Listen(address), B)).map(|listener| (dialer, listener))
+        },
+    );
     exchange(&mut dialer, &mut listener, b"aller");
 }
 
 #[test]
 fn a_neighbor_that_restarts_is_joined_again() {
-    let address = free_address();
-    let mut dialer = open(config(Endpoint::Connect(address), A));
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut dialer, mut listener) = on_free_port(
+        Protocol::Udp,
+        |_| (),
+        |address, ()| {
+            let dialer = open(config(Endpoint::Connect(address), A));
+            try_open(config(Endpoint::Listen(address), B))
+                .map(|listener| (address, dialer, listener))
+        },
+    );
     exchange(&mut dialer, &mut listener, b"avant");
     drop(listener);
+    // Exception à `on_free_port` : le port est lâché par le lien détruit avant que le nouveau le
+    // reprenne. Zenoh le lie lui-même, le test ne peut pas le tenir entre les deux, et le bout qui
+    // joint, déjà réglé sur lui, interdit d'en changer.
     let mut listener = open(config(Endpoint::Listen(address), B));
     exchange(&mut dialer, &mut listener, b"apres");
     exchange(&mut listener, &mut dialer, b"retour");
@@ -54,8 +69,7 @@ fn a_neighbor_that_restarts_is_joined_again() {
 
 #[test]
 fn a_dialer_that_restarts_is_admitted_again() {
-    let address = free_address();
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut listener) = listen_udp();
     let mut dialer = open(config(Endpoint::Connect(address), A));
     exchange(&mut dialer, &mut listener, b"avant");
     drop(dialer);
@@ -65,10 +79,12 @@ fn a_dialer_that_restarts_is_admitted_again() {
 
 #[test]
 fn frames_cross_over_ipv6_with_its_default_payload() {
-    let address = std::net::UdpSocket::bind("[::1]:0")
-        .and_then(|socket| socket.local_addr())
-        .expect("port libre en ::1");
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut listener) = on_free_port_at(
+        Ipv6Addr::LOCALHOST.into(),
+        Protocol::Udp,
+        |address| config(Endpoint::Listen(address), B),
+        |address, listening| try_open(listening).map(|listener| (address, listener)),
+    );
     let mut dialer = open(config(Endpoint::Connect(address), A));
     let frame = vec![3; dialer.budget().0];
     exchange(&mut dialer, &mut listener, &frame);
@@ -119,14 +135,16 @@ fn a_link_that_cannot_carry_200_bytes_does_not_open() {
 
 #[test]
 fn the_smallest_link_carries_a_full_frame() {
-    let address = free_address();
-    let mut ends = [Endpoint::Listen(address), Endpoint::Connect(address)].map(|endpoint| {
+    let narrow = |endpoint| {
         let mut config = config(endpoint, A);
         config.mtu = Some(Mtu(243));
-        open(config)
+        config
+    };
+    let (address, mut listener, ()) = listen(Protocol::Udp, |address| {
+        (narrow(Endpoint::Listen(address)), ())
     });
-    let [listener, dialer] = &mut ends;
-    exchange(dialer, listener, &[7; 200]);
+    let mut dialer = open(narrow(Endpoint::Connect(address)));
+    exchange(&mut dialer, &mut listener, &[7; 200]);
 }
 
 #[test]
@@ -179,8 +197,11 @@ fn a_link_key_is_short_exact_and_without_wildcards() {
 
 #[test]
 fn frames_leave_best_effort_droppable_at_one_priority_without_timestamp() {
-    let address = free_address();
-    let peer = raw_peer(Some(address), None);
+    let (address, peer) = on_free_port(
+        Protocol::Udp,
+        |_| (),
+        |address, ()| try_raw_peer(Some(address), None).map(|peer| (address, peer)),
+    );
     let seen = peer.declare_subscriber(KEY).wait().expect("abonnement");
     let mut dialer = open(config(Endpoint::Connect(address), A));
     let sample = until("la trame", || {
@@ -196,8 +217,7 @@ fn frames_leave_best_effort_droppable_at_one_priority_without_timestamp() {
 
 #[test]
 fn the_subscription_is_the_exact_key_alone() {
-    let address = free_address();
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut listener) = listen_udp();
     let peer = raw_peer(None, Some(address));
     let got = until("la clé du lien", || {
         // Les voisines d'abord : un abonnement générique les recevrait avant la clé exacte.
@@ -215,8 +235,7 @@ fn the_subscription_is_the_exact_key_alone() {
 
 #[test]
 fn a_second_peer_is_not_admitted() {
-    let address = free_address();
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut listener) = listen_udp();
     let mut dialer = open(config(Endpoint::Connect(address), A));
     exchange(&mut dialer, &mut listener, b"voisin");
     let intruder = raw_peer(None, Some(address));
@@ -234,8 +253,7 @@ fn a_second_peer_is_not_admitted() {
 
 #[test]
 fn a_message_over_64_kib_is_discarded() {
-    let address = free_address();
-    let mut listener = open(config(Endpoint::Listen(address), B));
+    let (address, mut listener) = listen_udp();
     let peer = raw_peer(None, Some(address));
     let first = until("un petit message", || {
         peer.put(KEY, vec![1; 70_000]).wait().expect("publication");
@@ -248,10 +266,11 @@ fn a_message_over_64_kib_is_discarded() {
 
 #[test]
 fn a_full_reception_queue_drops_and_counts() {
-    let address = free_address();
-    let mut config_listener = config(Endpoint::Listen(address), B);
-    config_listener.queue_frames = std::num::NonZeroUsize::MIN;
-    let mut listener = open(config_listener);
+    let (address, mut listener, ()) = listen(Protocol::Udp, |address| {
+        let mut config_listener = config(Endpoint::Listen(address), B);
+        config_listener.queue_frames = std::num::NonZeroUsize::MIN;
+        (config_listener, ())
+    });
     let mut dialer = open(config(Endpoint::Connect(address), A));
     assert_eq!(listener.stats().dropped_inbound, 0);
     until("deux pertes en réception", || {
