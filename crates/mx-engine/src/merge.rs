@@ -659,6 +659,48 @@ impl Merged {
     }
 }
 
+/// Un [`Action::Publish`] par entité fusionnée du journal qui a une valeur, dans l'ordre des noms,
+/// sans toucher au cache d'états. Lit tout le journal et garde toutes les valeurs à la fois.
+///
+/// Une entité dont un contenu est illisible est passée, sans erreur ni action.
+#[inline(never)]
+pub(crate) fn journal_publications<S: Store, A: AccessPolicy>(
+    store: &S,
+    registry: &Registry,
+    access: Option<&A>,
+) -> Result<Vec<Action>, EngineError> {
+    let mut entities = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let page = store.sync_keys(after.as_ref(), RECALC_PAGE)?;
+        let Some(last) = page.last().copied() else {
+            break;
+        };
+        for key in page {
+            if let Some(held) = store.get(&key.id)? {
+                if is_merged(held.op().id()) {
+                    entities.insert(held.op().id().clone());
+                }
+            }
+        }
+        after = Some(last);
+    }
+    let mut actions = Vec::new();
+    for entity in entities {
+        match rebuild_state(store, registry, access, &entity) {
+            Ok(state) => {
+                if let Some(snapshot) = state.snapshot() {
+                    actions.push(snapshot_to_action(&entity, Some(snapshot)));
+                }
+            }
+            // La propager ferait échouer tous les événements, sans fin.
+            Err(EngineError::Mutation(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(actions)
+}
+
 /// Vrai si une révocation écarte l'`obs` que le journal retient pour `entity`. Une règle d'accès,
 /// qui peut être annulée, ne compte pas.
 fn holds_withdrawn_obs<S: Store>(
