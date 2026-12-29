@@ -1072,6 +1072,12 @@ restent `enabled: false` par défaut).
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
   journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
   aucune table est remplie par `open` de la même façon.
+- **Droits des fichiers du journal**, sous Unix : un journal neuf et `path.lock` sont créés en 0600
+  (moins si l'`umask` en retire au propriétaire). Un journal existant garde ses droits : s'il est
+  plus ouvert, faites `chmod 600` sur lui et sur les `path.damaged-N`. Un `path.lock` existant est
+  ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
+  ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
+  fichier ordinaire rend `RedbOpenError::LockNotAFile`.
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.

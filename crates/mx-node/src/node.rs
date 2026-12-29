@@ -3,7 +3,7 @@
 use matrix::mx_core::{NodeId, UnixMillis};
 use matrix::ports::{Store, StoreError, Transport};
 use matrix::{BuildError, Node, NodeBuilder};
-use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits};
+use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits, CotOutput};
 
 use crate::Config;
 
@@ -14,6 +14,8 @@ pub struct Assembled<T, S, C> {
     pub node: Node<CotAdapter<C>, T, S>,
     /// Où offrir les observations reçues du serveur TAK.
     pub input: CotInput,
+    /// Publication vers TAK, d'où retirer les objets qu'un [`matrix::Action::Retract`] désigne.
+    pub output: CotOutput,
     /// Client TAK à démarrer, publication branchée si la configuration la demande.
     pub tak: Option<CotClientConfig>,
 }
@@ -51,8 +53,9 @@ impl Config {
     ) -> Result<Assembled<T, S, C>, AssembleError> {
         let adapter = CotAdapter::new(self.area, clock, CotLimits::default(), &store)?;
         let input = adapter.input();
+        let output = adapter.output();
         let tak = match self.tak {
-            Some(tak) if self.publish => Some(tak.with_publication(adapter.output())?),
+            Some(tak) if self.publish => Some(tak.with_publication(output.clone())?),
             tak => tak,
         };
         let node = NodeBuilder::new(self.node)
@@ -62,6 +65,11 @@ impl Config {
             .registry(self.rights.into_registry())
             .neighbor(neighbor)
             .build()?;
-        Ok(Assembled { node, input, tak })
+        Ok(Assembled {
+            node,
+            input,
+            output,
+            tak,
+        })
     }
 }
