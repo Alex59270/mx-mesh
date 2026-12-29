@@ -9,6 +9,9 @@ ne changent plus une fois le premier passage fait.
    d'accord, et peut-on écarter un participant compromis ?
 2. Après 10 min de coupure, qui rend la trace du drone, sans retarder sa position courante ?
 
+Précision : chez mx, « écarter » et « exclusion » portent sur ce que le participant écrit. La
+révocation ne l'empêche pas de recevoir les données, et l'essai ne mesure pas sa lecture.
+
 « Un outil existant suffit » est un résultat aussi valable qu'un autre.
 
 ## Montage

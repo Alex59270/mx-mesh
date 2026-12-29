@@ -22,7 +22,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 
 | Outil | Coupure | Deux écritures | Relais par un tiers | Auteur vérifiable | Exclusion |
 |---|---|---|---|---|---|
-| mx | simulé : rattrapage, lent à bas débit (L-25) | simulé : même valeur partout, pas forcément la plus récente | simulé | documenté (code) : signature par opération ; l'hôte ne reçoit pas l'auteur | simulé : retrait par date, incomplet sous coupure (L-32) |
+| mx | simulé : rattrapage, lent à bas débit (L-25) | simulé : même valeur partout, pas forcément la plus récente | simulé | documenté (code) : signature par opération ; l'hôte ne reçoit pas l'auteur | simulé : retrait des écritures par date, incomplet sous coupure (L-32) ; l'exclu reçoit toujours les données |
 | Zenoh, stockages répliqués | documenté : alignement entre copies | documenté : la plus récente gagne | non vérifié (déduit du code) | non vérifié : signature par donnée non trouvée | documenté : règle d'accès, redémarrage requis ; effet sur le passé non vérifié |
 | `zenoh-bridge-ros2dds` | mesuré : 20 alertes sur 20 avec QoS réglée, 0 par défaut | mesuré : désaccord après 10 min | non vérifié | mesuré avec TLS : intrus rejeté, participant autorisé compromis accepté | non vérifié |
 | `rmw_zenoh` | mesuré : comme ci-dessus | mesuré : désaccord après 10 min | non vérifié | mesuré avec SROS2 : intrus rejeté, participant autorisé compromis accepté | non vérifié |

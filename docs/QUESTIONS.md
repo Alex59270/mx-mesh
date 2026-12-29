@@ -72,10 +72,13 @@ Non : une clé partagée est posée à la main, sans rotation, et le mode `noise
 ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur.
 
 **17. Un appareil capturé et révoqué est-il vraiment dehors ?**
+Pas pour la lecture : la révocation porte seulement sur ce qu'il écrit. Son lien reste ouvert, il
+continue de recevoir les données et détient encore la clé partagée : changez-la sur les autres
+appareils. Ce qu'il a déjà reçu reste chez lui.
+
 Ses écritures datées après la date choisie sont rejetées, avec une « révocation garantie hors
 partition simultanée » (L-32, L-33) ; il peut en antidater qui restent valides, choisissez donc une
-date prudente, avant la mission. Son lien chiffré reste ouvert et il détient encore la clé
-partagée, qu'il faut changer.
+date prudente, avant la mission.
 
 **18. Les données sont-elles chiffrées sur le disque ?**
 Non : le journal est en clair, le chiffrement du support revient à l'hôte (L-17). Une ancienne
@@ -97,7 +100,8 @@ Aucune certification ni SBOM. Pas de cryptographie post-quantique : le risque es
 
 **22. Pourquoi pas Zenoh, Ditto ou NATS ?**
 Ils couvrent une partie du besoin et sont peut-être le bon choix ; mx mise sur le retrait des
-écritures d'un exclu, la signature seule existant ailleurs. Aucun essai face à face avec mx, voir le
+écritures d'un participant révoqué, la signature seule existant ailleurs. Aucun essai face à face
+avec mx, voir le
 [tableau des outils](recherche/concurrents-2026-12-29/README.md).
 
 **23. D'autres projets font-ils la même chose ?**

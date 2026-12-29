@@ -9,7 +9,7 @@ Par défaut, les deux outils essayés perdent presque tout ce qui a été émis 
 un réglage QoS documenté (`reliable` et `transient local` ; profondeur 1 pour la position, 100 pour
 les alertes), ils rendent la dernière position et **toutes les alertes**, tant que rien ne
 redémarre. Manquent : les alertes d'avant un redémarrage à bord, l'accord entre les deux côtés
-après des écritures concurrentes, et le refus d'un participant autorisé puis compromis.
+après des écritures concurrentes, et le refus de ce qu'écrit un participant autorisé puis compromis.
 
 ## Montage
 
@@ -116,7 +116,7 @@ alerte.
 | Après un redémarrage à bord | perdu | journal sur disque relu, non mesuré ici ; l'état n'est pas encore réaffiché d'emblée à l'hôte | mx |
 | Accord des deux côtés | non | même valeur partout, pas forcément la plus récente, simulé | mx |
 | Auteur vérifiable | certificat du lien | opération signée, auteur non transmis à l'hôte | mx, à moitié |
-| Participant compromis | accepté ; retrait non essayé | accepté jusqu'à la révocation (L-3, L-32, L-33), non mesuré | mx |
+| Participant compromis | accepté ; retrait non essayé | écritures acceptées jusqu'à la révocation (L-3, L-32, L-33), non mesuré ; la révocation ne coupe pas sa lecture | mx |
 | 10 % de pertes | tout ou presque | S2, 30 % en rafales, 12/12, simulé ; lenteur possible (L-25) | aucun montré |
 
 Une solution simple, non essayée : enregistrer à bord avec `rosbag2` et rejouer au retour. Elle
