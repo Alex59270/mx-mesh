@@ -672,6 +672,26 @@ pub(crate) fn withdraw<S: Store>(
     Ok(withdrawn)
 }
 
+/// Enlève du journal les `obs` de `author` qu'une révocation écarte.
+pub(crate) fn withdraw_authored<S: Store>(
+    store: &mut S,
+    registry: &Registry,
+    author: &PublicKey,
+) -> Result<(), StoreError> {
+    // Le curseur est un nom : enlever pendant le parcours ne fait sauter aucune page.
+    let mut after: Option<EntityName> = None;
+    loop {
+        let page = store.entities_by_author_page(author, after.as_ref(), RECALC_PAGE)?;
+        let Some(last) = page.last().cloned() else {
+            return Ok(());
+        };
+        for entity in &page {
+            withdraw(store, registry, entity)?;
+        }
+        after = Some(last);
+    }
+}
+
 fn is_op_allowed<A: AccessPolicy>(
     registry: &Registry,
     access: Option<&A>,

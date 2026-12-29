@@ -40,7 +40,7 @@ use crate::frame::{
     NameHint, ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::link_table::LinkTable;
-use crate::merge::{is_merged, Merged};
+use crate::merge::{is_merged, withdraw_authored, Merged};
 use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
@@ -1281,8 +1281,9 @@ impl<
     }
 
     /// Amorce l'horloge locale à `max(date de construction, plus grand HLC des opérations de ce
-    /// signataire)`, jamais au maximum du journal entier. Une panne du stockage est rendue à
-    /// chaque événement jusqu'à ce que la lecture réussisse.
+    /// signataire)`, jamais au maximum du journal entier, puis achève les retraits d'`obs` qu'un
+    /// arrêt a laissés. Une panne du stockage est rendue à chaque événement jusqu'à ce que tout
+    /// réussisse.
     fn complete_boot(&mut self) -> Result<(), EngineError> {
         if !self.boot_pending {
             return Ok(());
@@ -1290,7 +1291,23 @@ impl<
         let local = self.store.max_local_hlc(&self.signer.public_key())?;
         self.clock = self.clock.max(local.unwrap_or_default());
         self.guard.set_floor(self.clock);
+        // Après la lecture de l'horloge : une `obs` de ce signataire peut être enlevée.
+        self.withdraw_at_boot()?;
         self.boot_pending = false;
+        Ok(())
+    }
+
+    /// Enlève les `obs` des clés que le registre tient pour révoquées, et de celles qu'un
+    /// administrateur révoqué avait enrôlées. Le travail grandit avec le nombre de leurs entités.
+    fn withdraw_at_boot(&mut self) -> Result<(), EngineError> {
+        let mut authors = BTreeSet::new();
+        for (key, _) in self.registry.revocations() {
+            authors.insert(key);
+            authors.extend(self.registry.enrolment_targets(&key));
+        }
+        for author in &authors {
+            withdraw_authored(&mut self.store, &self.registry, author)?;
+        }
         Ok(())
     }
 

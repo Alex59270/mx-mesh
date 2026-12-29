@@ -14,7 +14,7 @@ use mx_store_mem::MemStore;
 
 use crate::support::{
     host, name, obs_at, registry_enrolling, revocation_op, sealed, signer, state_at, stored,
-    FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    verified, FlakyStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -490,4 +490,137 @@ fn an_older_obs_in_the_same_frame_as_the_revocation_is_stored() {
         output.ingestions
     );
     assert_eq!(kept_obs(engine.store(), OBS), Some(vec![2]));
+}
+
+/// Moteur relancé sur un journal qui porte `ops`, son registre ayant rejoué `revocations`.
+fn restarted(
+    ops: &[(&Operation, [u8; 32])],
+    revocations: &[&Operation],
+    seed: [u8; 32],
+) -> TestEngine {
+    let mut store = MemStore::new();
+    for (op, op_seed) in ops {
+        store.insert(verified(op, *op_seed)).expect("insertion");
+    }
+    let mut registry = registry_enrolling(&[writer(), signer(OTHER_SEED).public_key()]);
+    for revocation in revocations {
+        store
+            .insert(verified(revocation, ADMIN_SEED))
+            .expect("insertion");
+        registry
+            .admit(&verified(revocation, ADMIN_SEED))
+            .expect("révocation");
+    }
+    Engine::with_access(
+        store,
+        signer(seed),
+        registry,
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    )
+}
+
+fn first_tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
+    engine
+        .handle(Event::Tick { now: host(NOW) })
+        .expect("premier événement")
+}
+
+/// Coupure entre la révocation rangée et le retrait, au milieu d'un étalement compris : le
+/// premier événement achève tous les retraits, sans rien publier.
+#[test]
+fn a_restarted_node_finishes_the_removals_at_its_first_event() {
+    // Plus d'une page de noms, pour l'auteur révoqué.
+    let entities: Vec<String> = (0..20)
+        .map(|index| format!("/t1/c42/obs/track/{index:04x}"))
+        .collect();
+    let revoked: Vec<Operation> = (0..)
+        .zip(&entities)
+        .map(|(rank, entity)| obs_at(REFERENCE_SEED, entity, BASE + 100 + rank, vec![1]))
+        .collect();
+    let kept = obs_at(OTHER_SEED, OBS, BASE + 100, vec![2]);
+    let mut ops: Vec<_> = revoked.iter().map(|op| (op, REFERENCE_SEED)).collect();
+    ops.push((&kept, OTHER_SEED));
+    let revocation = revocation_op(&writer(), BASE + 50, 2_000, Vec::new());
+    let mut engine = restarted(&ops, &[&revocation], RECEIVER_SEED);
+
+    let output = first_tick(&mut engine);
+
+    assert_eq!(output.actions, Vec::new());
+    for entity in &entities {
+        assert_eq!(kept_obs(engine.store(), entity), None, "{entity}");
+    }
+    assert_eq!(kept_obs(engine.store(), OBS), Some(vec![2]));
+}
+
+#[test]
+fn a_restarted_node_removes_the_obs_of_the_nodes_a_revoked_administrator_enrolled() {
+    let obs = obs_at(REFERENCE_SEED, OBS, BASE + 100, vec![1]);
+    let revocation = revocation_op(&signer(ADMIN_SEED).public_key(), 0, 2_000, Vec::new());
+    let mut engine = restarted(&[(&obs, REFERENCE_SEED)], &[&revocation], RECEIVER_SEED);
+    first_tick(&mut engine);
+    assert_eq!(kept_obs(engine.store(), OBS), None);
+}
+
+/// L'horloge reprend au-dessus de la propre `obs` retirée du nœud, lue avant de l'enlever.
+#[test]
+fn a_revoked_node_restarts_its_clock_above_the_obs_it_removes() {
+    let ahead = BASE + (10_000 << 16);
+    let obs = obs_at(REFERENCE_SEED, OBS, ahead, vec![1]);
+    let revocation = revocation_op(&writer(), BASE + 50, 2_000, Vec::new());
+    let mut engine = restarted(&[(&obs, REFERENCE_SEED)], &[&revocation], REFERENCE_SEED);
+
+    let output = engine
+        .handle(Event::LocalWrite {
+            write: LocalWrite {
+                entity: name(OBS),
+                priority: Priority::Routine,
+                payload: vec![2],
+            },
+            now: host(NOW),
+        })
+        .expect("écriture permissive");
+
+    id_of(&output);
+    let written = engine
+        .store()
+        .latest_obs(&name(OBS))
+        .expect("journal")
+        .expect("écrite");
+    assert!(written.op().hlc().to_raw() > ahead);
+}
+
+#[test]
+fn a_removal_that_fails_at_boot_fails_the_event_and_is_retried() {
+    let store = FlakyStore::new(Rc::default());
+    let fail_remove = store.fail_remove.clone();
+    let mut store = store;
+    let obs = obs_at(REFERENCE_SEED, OBS, BASE + 100, vec![1]);
+    store
+        .insert(verified(&obs, REFERENCE_SEED))
+        .expect("insertion");
+    let revocation = revocation_op(&writer(), BASE + 50, 2_000, Vec::new());
+    let mut registry = registry_enrolling(&[writer()]);
+    registry
+        .admit(&verified(&revocation, ADMIN_SEED))
+        .expect("révocation");
+    let mut engine = Engine::with_access(
+        store,
+        signer(RECEIVER_SEED),
+        registry,
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    fail_remove.set(true);
+    for _ in 0..2 {
+        let refused = engine.handle(Event::Tick { now: host(NOW) });
+        assert!(matches!(refused, Err(EngineError::Store(_))), "{refused:?}");
+    }
+    assert_eq!(kept_obs(engine.store().inner(), OBS), Some(vec![1]));
+
+    fail_remove.set(false);
+    first_tick(&mut engine);
+    assert_eq!(kept_obs(engine.store().inner(), OBS), None);
 }
