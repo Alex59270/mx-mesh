@@ -139,7 +139,7 @@ cause, avec le nombre de fois.
 | « horloge suspecte » | corriger l'heure (« Heure ») |
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
-| « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
+| « trame d'un émetteur non déclaré » | ne sort pas avec `mx-node` : un datagramme d'une autre source est compté « autre source » (« Voisin ») |
 | « trame non envoyée » | vérifier `link.remote` et le réseau |
 | « lien fermé » | relancer `mx-node` |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
@@ -198,8 +198,12 @@ Sont aussi refusés : une clé partagée de 32 octets identiques ; une clé part
 l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur les deux) ; un
 `link.neighbor` tout à zéro ; un `link.remote` où rien ne peut être envoyé au voisin (égal à
 `link.listen`, adresse nulle, de diffusion ou de groupe, port 0). La boucle locale reste permise,
-pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. Au démarrage
-et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier ordinaire est refusé.
+pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. N'est pas
+reconnue non plus une adresse de cette machine dans `link.remote`, au port de `link.listen`, quand
+celle-ci écoute sur `0.0.0.0` ou `[::]` (par exemple `0.0.0.0:7400` et `127.0.0.1:7400`) : le nœud
+s'écrit à lui-même et n'entend pas le voisin, avec « sceau faux » en hausse en `aead_psk`, « reçu »
+en `external`. Au démarrage et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier
+ordinaire est refusé.
 
 Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
 modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne

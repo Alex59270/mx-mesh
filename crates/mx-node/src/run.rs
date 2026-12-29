@@ -135,19 +135,19 @@ fn clock_sense(fault: ClockFault) -> String {
 struct Repeats(HashMap<Topic, (Millis, u64)>);
 
 impl Repeats {
-    /// Écrit `line`, au plus une fois par [`REPEAT`] pour une même `cause`, avec le nombre
+    /// Écrit `line`, au plus une fois par [`REPEAT`] pour un même `topic`, avec le nombre
     /// d'occurrences que la ligne représente s'il dépasse un. Les occurrences tues et jamais
     /// suivies d'une autre ne sont pas dites.
-    fn say(&mut self, report: &mut dyn Write, cause: Topic, now: Millis, line: &str) {
+    fn say(&mut self, report: &mut dyn Write, topic: Topic, now: Millis, line: &str) {
         let mut times = 1;
-        if let Some((said, held)) = self.0.get_mut(&cause) {
+        if let Some((said, held)) = self.0.get_mut(&topic) {
             if now.0.saturating_sub(said.0) < REPEAT.0 {
                 *held = held.saturating_add(1);
                 return;
             }
             times = held.saturating_add(1);
         }
-        self.0.insert(cause, (now, 0));
+        self.0.insert(topic, (now, 0));
         if times > 1 {
             say(
                 report,
@@ -204,7 +204,7 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
                     output.retract(entity);
                 }
                 match notice_line(&notice, paths) {
-                    Some((Some(cause), line)) => repeats.say(report, cause, now, &line),
+                    Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
                     Some((None, line)) => say(report, &line),
                     None => {}
                 }
@@ -387,7 +387,7 @@ mod tests {
         let mut report = Vec::new();
         let send = Topic::Send(discriminant(&TransportError::Closed));
         let other = Topic::Send(discriminant(&TransportError::Unreachable));
-        for (cause, at) in [
+        for (topic, at) in [
             (send, 0),
             (send, 1),
             (other, 2),
@@ -395,7 +395,7 @@ mod tests {
             (send, 10_000),
             (send, 20_000),
         ] {
-            repeats.say(&mut report, cause, Millis(at), "perdue");
+            repeats.say(&mut report, topic, Millis(at), "perdue");
         }
         assert_eq!(
             String::from_utf8(report).expect("UTF-8"),
