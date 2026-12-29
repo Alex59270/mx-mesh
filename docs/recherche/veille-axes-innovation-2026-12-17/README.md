@@ -114,7 +114,7 @@ flowchart LR
 | **Licence / Souveraineté** | **5** *(Apache 2.0)* | 1 | **5** | 3 *(GPL-3.0)* | 2 *(non-OSI)* |
 | **Total (/30)** | **24 / 30** | **16 / 30** | **16 / 30** | **15 / 30** | **14 / 30** |
 
-**Implication Open-Core (`pack-business-model-mx.md`, `N4`)** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction, souveraineté) ; monétisation hors cœur sur (1) console pro de supervision/rejeu (`#144`), (2) plan de contrôle PKI/HSM & gouvernance `AccessPolicy`, (3) SDK OEM / UniFFI mobile + adaptateur proximité BLE/Wi-Fi Direct (si déclenché par `D-143`), (4) qualification FIPS/ANSSI & SLA.
+**Implication Open-Core (`N4`)** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction, souveraineté) ; monétisation hors cœur sur (1) console pro de supervision/rejeu (`#144`), (2) plan de contrôle PKI/HSM & gouvernance `AccessPolicy`, (3) SDK OEM / UniFFI mobile + adaptateur proximité BLE/Wi-Fi Direct (si déclenché par `D-143`), (4) qualification FIPS/ANSSI & SLA.
 
 ---
 

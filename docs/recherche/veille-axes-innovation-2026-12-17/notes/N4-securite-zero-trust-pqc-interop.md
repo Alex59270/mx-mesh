@@ -1,7 +1,7 @@
 # Note N4 — Sécurité Zero Trust, Réalité PQC, Interopérabilité & Positionnement Valeur (`2.1` + `2.2` + `2.3` + `6.1` + `6.2`)
 
 > **Date** : 2026-12-17 · **Commit audité** : `3c51011` (`main`, post-cadrage T4 `D-137` à `D-148`)  
-> **Objet** : Audit chiffré et stratégique des axes `2.1` (Post-Quantique), `2.2` (Zero Trust hors ligne), `2.3` (Révocation), `6.1` (Maillage multi-radio) et `6.2` (Interopérabilité) face au code réel (`mx-registry`, `mx-crypto`, `mx-core`), à `docs/FORMAT.md`, `docs/SECURITE.md` et `docs/recherche/pack-business-model-mx.md`.  
+> **Objet** : Audit chiffré et stratégique des axes `2.1` (Post-Quantique), `2.2` (Zero Trust hors ligne), `2.3` (Révocation), `6.1` (Maillage multi-radio) et `6.2` (Interopérabilité) face au code réel (`mx-registry`, `mx-crypto`, `mx-core`), à `docs/FORMAT.md`, `docs/SECURITE.md`.  
 > **Portée** : Document d'aide à la décision — **ne décide rien seul** (seules les `D-NNN` dans `docs/DECISIONS.md` font foi).
 
 ---
@@ -105,7 +105,7 @@ Référence : `obs` 64 o en Forme 3 = **161 o** (dont 66 o de signature Ed25519 
 ### Conséquences pour *Why mx* (`D-146`), le modèle Open-Core et les entretiens (`D-143`)
 
 1. **Discours *Why mx* (`D-144`, `D-146`)** : positionner `mx` comme **la brique Apache 2.0 de confiance hors ligne et de convergence CRDT au-dessus des radios/middlewares existants** — jamais comme un remplaçant radio. Ne publier que le livré/mesuré et assumer le `1/5` mobile.
-2. **Modèle Open-Core (`pack-business-model-mx.md`)** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction d'adoption) ; monétisation hors cœur sur (a) **console de supervision/rejeu de flotte** (`#144` pro), (b) **plan de contrôle PKI/HSM/gouvernance `AccessPolicy`**, (c) **SDK OEM / UniFFI mobile + proximité BLE/Wi-Fi Direct** (si validé), (d) **qualification FIPS/ANSSI & SLA**.
+2. **Modèle Open-Core** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction d'adoption) ; monétisation hors cœur sur (a) **console de supervision/rejeu de flotte** (`#144` pro), (b) **plan de contrôle PKI/HSM/gouvernance `AccessPolicy`**, (c) **SDK OEM / UniFFI mobile + proximité BLE/Wi-Fi Direct** (si validé), (d) **qualification FIPS/ANSSI & SLA**.
 3. **4 questions décisives pour les entretiens opérateurs (`D-143`)** :
    - Besoin réel d'appairage direct smartphone-à-smartphone BLE/Wi-Fi Direct (déclenche ou écarte l'adaptateur proximité post-T9a) ;
    - Fréquence de perte/vol de terminaux et coût actuel de re-keying PSK (valide `D-028` et `expires_at`) ;
