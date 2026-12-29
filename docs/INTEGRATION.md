@@ -1012,8 +1012,9 @@ restent `enabled: false` par défaut).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
-  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
-  l'hôte au redémarrage.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée est republiée
+  par le premier événement réussi (avec `matrix::Node`, le premier `step`), aux exceptions du
+  §6 près (« Au redémarrage, tout est republié »).
 - **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
   théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
