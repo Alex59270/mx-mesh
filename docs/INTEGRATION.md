@@ -882,10 +882,13 @@ seul l'adaptateur change. Ajoutez au `Cargo.toml` `mx-adapter-cot` et `mx-store-
 `transport.frame_bytes = 1200` (ci-dessous) et octroyez au nœud au moins le préfixe `c42/obs`
 (le `""` de l'exemple le couvre).
 
-Placez la fonction dans `src/tak.rs`, ajoutez `mod tak;` à `main.rs`, et appelez
-`tak::run_tak_node` à la place de la construction et de la boucle du nœud A, avec : sa
-configuration, le registre, son `Wire`, `id_b`, le contenu du fichier PEM de l'autorité, puis deux
-fermetures, l'une qui dit s'il faut s'arrêter, l'autre qui rend l'heure (le `clock` de la boucle).
+Placez la fonction dans `src/tak.rs` et ajoutez `mod tak;` à `main.rs`. Dans `main`, gardez la
+construction du nœud B, supprimez celle du nœud A, son canal d'écriture et la boucle, et appelez
+`tak::run_tak_node` avec : `config("a.key")?`, `registry.clone()` (avant que B ne prenne
+`registry`), le `Wire` de A, `id_b`, le contenu du fichier PEM de l'autorité, puis deux fermetures.
+La seconde rend l'heure, calculée comme le `clock` de la boucle. La première dit s'il faut
+s'arrêter ; `run_tak_node` ne rend pas la main avant, et B n'avance que si on l'appelle : faites
+son `b.step(...)` dans cette première fermeture, puis rendez `false`.
 
 ```rust
 use std::error::Error;
