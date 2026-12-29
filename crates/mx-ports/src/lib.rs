@@ -9,6 +9,7 @@
 //! | [`AccessPolicy`] | `AllowAll`, `StaticAccessPolicy` | le moteur |
 //! | [`Reconciler`] | `mx-sync` | le moteur |
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
+//! | [`SessionTransport`] | `mx-crypto-link` (`NoiseLink`) | personne encore |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
 //! | [`OrderHandler`] | personne, volontairement | personne |
 //!
@@ -783,6 +784,50 @@ pub trait Transport {
     ///
     /// Cet émetteur n'est pas authentifié : seule la signature des opérations fait foi.
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)>;
+}
+
+/// Ce que l'hôte relaie à son moteur quand la session de lien avec un voisin change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkChange {
+    /// À relayer en `LinkUp`.
+    Opened,
+    /// Une session de lien remplace l'établie : à relayer comme une fermeture puis une ouverture.
+    Replaced,
+    /// À relayer en `LinkDown`.
+    Closed,
+}
+
+/// Transport dont les trames passent sous une session de lien, ouverte avec un voisin et que
+/// l'hôte mène.
+///
+/// L'hôte lit ([`Transport::poll_recv`]) en retirant les événements au fur et à mesure, puis
+/// appelle [`poll`](Self::poll) ; au tout premier tour, `poll` vient d'abord. `poll_recv` rend
+/// `None` tant qu'un événement attend, et peut rendre `None` alors qu'il reste à lire
+/// ([`more_to_read`](Self::more_to_read)).
+///
+/// Un lien épuisé, dont `send` rend [`TransportError::Closed`], n'est plus ouvert
+/// ([`is_up`](Self::is_up)) et ne rend pas [`LinkChange::Closed`] pour le dire : l'hôte le
+/// rouvre.
+pub trait SessionTransport: Transport {
+    /// Ce que [`poll`](Self::poll) peut refuser.
+    type Error: core::error::Error;
+
+    /// Vrai si le lien vers `peer` est ouvert, d'après les événements déjà retirés par
+    /// [`poll_event`](Self::poll_event) : un hôte qui le lit puis relaie les événements
+    /// n'annonce pas deux ouvertures de suite.
+    fn is_up(&self, peer: &NodeId) -> bool;
+
+    /// Mène les sessions de lien. `now` est un temps monotone.
+    ///
+    /// # Errors
+    /// Propres à l'implémentation. `Ok` ne dit pas qu'une session de lien est ouverte.
+    fn poll(&mut self, now: Millis) -> Result<(), Self::Error>;
+
+    /// Le plus ancien événement pas encore retiré, et le voisin qu'il concerne.
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)>;
+
+    /// Vrai quand la lecture s'est arrêtée à une borne et que des trames attendent peut-être.
+    fn more_to_read(&self) -> bool;
 }
 
 /// Côté système hôte : ce que l'intégrateur implémente (docs/INTEGRATION.md).

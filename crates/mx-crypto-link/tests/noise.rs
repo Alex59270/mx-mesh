@@ -11,11 +11,13 @@ use harness::{
     STEP,
 };
 use mx_core::Millis;
+use mx_core::NodeId;
 use mx_crypto_link::{
-    BudgetTooSmall, DelayMillis, HandshakeTiming, LinkBudget, LinkEvent, NoiseLink, ReleasedBytes,
-    MAX_DISCARDS_PER_POLL, MAX_OPENINGS_PER_POLL, NOISE_OVERHEAD,
+    BudgetTooSmall, DelayMillis, EntropyError, HandshakeError, HandshakeTiming, LinkBudget,
+    LinkEvent, NoiseLink, ReleasedBytes, MAX_DISCARDS_PER_POLL, MAX_OPENINGS_PER_POLL,
+    NOISE_OVERHEAD,
 };
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
 use proptest::prelude::*;
 
 const VALUE: &[u8] = b"mx frame";
@@ -827,4 +829,277 @@ fn a_turn_ends_while_frames_still_wait_and_the_link_is_still_polled() {
     // Et celle de l'ouverture.
     let answered = net.sides[large].link.stats().answered_requests;
     assert_eq!(answered, 1 + READS_PER_TURN as u64);
+}
+
+type Port<'a> = &'a mut dyn SessionTransport<Error = HandshakeError>;
+
+fn port(net: &mut Net, side: usize) -> Port<'_> {
+    &mut net.sides[side].link
+}
+
+#[test]
+fn through_the_port_the_opening_comes_before_the_frame_that_confirmed_the_session() {
+    let (mut net, asking, _, data) = before_confirmation();
+    net.deliver(asking, &data);
+    let link = port(&mut net, asking);
+    assert_eq!(link.poll_recv(), None);
+    assert_eq!(
+        link.poll_event(),
+        Some((id(1 - asking), LinkChange::Opened))
+    );
+    let read = link.poll_recv().map(|(_, frame)| frame.bytes);
+    assert_eq!(read, Some(VALUE.to_vec()));
+}
+
+/// Des tours où `holder` lit sans retirer d'événement, jusqu'à ce que sa session de lien change.
+fn hold_the_change(net: &mut Net, holder: usize) {
+    let before = net.sides[holder].session();
+    for _ in 0..100 {
+        for _ in 0..READS_PER_TURN {
+            let _ = net.sides[holder].link.poll_recv();
+        }
+        if net.sides[holder].session() != before {
+            return;
+        }
+        net.sides[1 - holder].read();
+        for side in &mut net.sides {
+            side.link.poll(Millis(net.now)).unwrap();
+        }
+        for from in 0..2 {
+            for bytes in net.take(from) {
+                net.deliver(1 - from, &bytes);
+            }
+        }
+        net.now += STEP;
+    }
+    panic!("la session de lien n'a pas changé");
+}
+
+/// Le côté 0, qui a demandé le remplacement, et son `Replaced` pas encore retiré.
+fn replacement_held() -> Net {
+    let mut net = Net::opened();
+    net.sleep(31_000);
+    net.deliver(0, &garbage(0x5a));
+    hold_the_change(&mut net, 0);
+    assert!(net.sides[0].session().is_some());
+    net
+}
+
+/// Le plus petit ferme une session de lien que rien n'a prouvée, et son `Closed` n'est pas
+/// encore retiré.
+fn closure_held() -> (Net, usize) {
+    let (small, big) = (smaller(), 1 - smaller());
+    let mut net = Net::opened();
+    net.sleep(31_000);
+    for side in 0..2 {
+        net.deliver(side, &garbage(4));
+    }
+    for _ in 0..1_200 {
+        for side in &mut net.sides {
+            side.read();
+        }
+        let held = net.sides[small].session().is_some();
+        for side in &mut net.sides {
+            side.link.poll(Millis(net.now)).unwrap();
+        }
+        // Seul `poll` ferme : rien n'a été lu depuis, la fermeture est en file.
+        if held && net.sides[small].session().is_none() {
+            return (net, small);
+        }
+        for from in 0..2 {
+            for bytes in net.take(from) {
+                if !((from == small && bytes[0] == 3) || (from == big && bytes[0] == 4)) {
+                    net.deliver(1 - from, &bytes);
+                }
+            }
+        }
+        net.now += STEP;
+    }
+    panic!("pas de fermeture");
+}
+
+#[test]
+fn through_the_port_nothing_is_read_while_an_event_waits_then_reading_resumes() {
+    let mut net = replacement_held();
+    let data = net.sealed(1, VALUE);
+    net.deliver(0, &data);
+    let link = port(&mut net, 0);
+    for _ in 0..3 {
+        assert_eq!(link.poll_recv(), None);
+    }
+    assert!(link.poll_event().is_some());
+    let read = link.poll_recv().map(|(_, frame)| frame.bytes);
+    assert_eq!(read, Some(VALUE.to_vec()));
+}
+
+#[test]
+fn through_the_port_a_replacement_is_told_as_replaced() {
+    let mut net = replacement_held();
+    let link = port(&mut net, 0);
+    assert_eq!(link.poll_event(), Some((id(1), LinkChange::Replaced)));
+    assert_eq!(link.poll_event(), None);
+}
+
+#[test]
+fn through_the_port_a_closure_is_told_as_closed() {
+    let (mut net, small) = closure_held();
+    let link = port(&mut net, small);
+    assert_eq!(link.poll_event(), Some((id(1 - small), LinkChange::Closed)));
+    assert_eq!(link.poll_event(), None);
+}
+
+#[test]
+fn through_the_port_a_handshake_message_leaves_more_to_read() {
+    let mut net = Net::new();
+    net.sides[0].link.poll(Millis(0)).unwrap();
+    net.sides[1].link.poll(Millis(0)).unwrap();
+    let request = net.take(0).remove(0);
+    net.deliver(1, &request);
+    let link = port(&mut net, 1);
+    assert!(!link.more_to_read());
+    assert_eq!(link.poll_recv(), None);
+    assert!(link.more_to_read());
+}
+
+#[test]
+fn through_the_port_a_missing_entropy_is_returned() {
+    let mut net = Net::new();
+    net.sides[0].failing.set(true);
+    assert_eq!(
+        port(&mut net, 0).poll(Millis(0)),
+        Err(HandshakeError::Entropy(EntropyError))
+    );
+}
+
+/// Ce qu'un appel rend : l'événement, la trame reçue et `more_to_read`.
+type Step = (Option<(NodeId, LinkChange)>, Option<Vec<u8>>, bool);
+
+/// Une ouverture, des données dans les deux sens puis un remplacement, chaque côté étant mené
+/// par le port ou par les méthodes propres.
+fn driven(through_port: bool) -> (Vec<Step>, [Vec<Vec<u8>>; 2]) {
+    let mut net = Net::new();
+    let mut steps = Vec::new();
+    for turn in 0..60 {
+        if turn == 20 {
+            for from in 0..2 {
+                net.send(from, VALUE).unwrap();
+            }
+        }
+        if turn == 30 {
+            net.now += 31_000;
+        }
+        // Un tour après le saut, les liens ayant gardé la nouvelle heure.
+        if turn == 31 {
+            net.deliver(0, &garbage(0x5a));
+        }
+        for (index, side) in net.sides.iter_mut().enumerate() {
+            let now = Millis(net.now);
+            for _ in 0..4 {
+                steps.push(if through_port {
+                    let link: Port<'_> = &mut side.link;
+                    let event = link.poll_event();
+                    let frame = link.poll_recv().map(|(_, frame)| frame.bytes);
+                    (event, frame, link.more_to_read())
+                } else {
+                    let event = side.link.poll_event().map(|event| {
+                        let change = match event {
+                            LinkEvent::Opened(_) => LinkChange::Opened,
+                            LinkEvent::Replaced { .. } => LinkChange::Replaced,
+                            LinkEvent::Closed(_) => LinkChange::Closed,
+                            _ => panic!("{event:?}"),
+                        };
+                        (id(1 - index), change)
+                    });
+                    let frame = side.link.poll_recv().map(|(_, frame)| frame.bytes);
+                    (event, frame, side.link.more_to_read())
+                });
+            }
+            if through_port {
+                let link: Port<'_> = &mut side.link;
+                link.poll(now).unwrap();
+            } else {
+                side.link.poll(now).unwrap();
+            }
+        }
+        for from in 0..2 {
+            for bytes in net.take(from) {
+                net.deliver(1 - from, &bytes);
+            }
+        }
+        net.now += STEP;
+    }
+    (steps, net.sides.map(|side| side.wire))
+}
+
+#[test]
+fn the_port_returns_exactly_what_the_own_methods_return() {
+    let (steps, wire) = driven(false);
+    let told = |change| {
+        steps
+            .iter()
+            .any(|step| matches!(step.0, Some((_, told)) if told == change))
+    };
+    assert!(told(LinkChange::Opened) && told(LinkChange::Replaced));
+    assert!(steps.iter().any(|step| step.1.is_some()));
+    assert!(steps.iter().any(|step| step.2));
+    assert_eq!(driven(true), (steps, wire));
+}
+
+#[test]
+fn is_up_is_false_before_any_session() {
+    let mut net = Net::new();
+    assert!(!port(&mut net, 0).is_up(&id(1)));
+}
+
+#[test]
+fn is_up_is_false_while_the_opening_waits() {
+    let (mut net, asking, confirmation, _) = before_confirmation();
+    net.deliver(asking, &confirmation);
+    let link = port(&mut net, asking);
+    assert_eq!(link.poll_recv(), None);
+    assert!(!link.is_up(&id(1 - asking)));
+}
+
+#[test]
+fn is_up_is_true_once_the_opening_is_taken() {
+    let (mut net, asking, confirmation, _) = before_confirmation();
+    net.deliver(asking, &confirmation);
+    let link = port(&mut net, asking);
+    assert_eq!(link.poll_recv(), None);
+    assert!(link.poll_event().is_some());
+    assert!(link.is_up(&id(1 - asking)));
+}
+
+#[test]
+fn is_up_stays_true_while_the_replacement_waits() {
+    let mut net = replacement_held();
+    assert!(port(&mut net, 0).is_up(&id(1)));
+}
+
+#[test]
+fn is_up_is_true_once_the_replacement_is_taken() {
+    let mut net = replacement_held();
+    let link = port(&mut net, 0);
+    assert!(link.poll_event().is_some());
+    assert!(link.is_up(&id(1)));
+}
+
+#[test]
+fn is_up_stays_true_while_the_closure_waits() {
+    let (mut net, small) = closure_held();
+    assert!(port(&mut net, small).is_up(&id(1 - small)));
+}
+
+#[test]
+fn is_up_is_false_once_the_closure_is_taken() {
+    let (mut net, small) = closure_held();
+    let link = port(&mut net, small);
+    assert!(link.poll_event().is_some());
+    assert!(!link.is_up(&id(1 - small)));
+}
+
+#[test]
+fn is_up_is_false_for_another_peer_than_the_neighbor() {
+    let mut net = Net::opened();
+    assert!(!port(&mut net, 0).is_up(&id(0)));
 }
