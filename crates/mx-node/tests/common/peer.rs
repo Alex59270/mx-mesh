@@ -92,6 +92,9 @@ impl Store for Failing {
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
         self.inner.latest_obs(entity)
     }
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.inner.remove_obs(entity)
+    }
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
         self.inner.missing_parents()
     }

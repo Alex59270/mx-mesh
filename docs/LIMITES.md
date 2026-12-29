@@ -587,7 +587,8 @@ révoquée n'est relayée pendant ce temps, et une entité touchée par un évé
 d'abord. Si l'auteur révoqué écrit d'avant son horizon pendant le parcours, un nœud à budget de
 recalcul (classe 0) peut ne plus annoncer d'échéance alors qu'une `obs` révoquée reste à
 recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). #592
-y ajoute une voie, non corrigée : quand l'`obs` qu'un autre auteur avait sur une entité est enlevée
+y ajoute une voie, limite acceptée (choix de l'utilisateur, 2026-12-29), suivie par #668 avec la
+première : quand l'`obs` qu'un autre auteur avait sur une entité est enlevée
 du journal, l'auteur révoqué peut y ranger une écriture plus ancienne, que son parcours ne compte
 pas (essai à budget 8, hors dépôt ; `b742a18c` recalcule tout au premier `Tick`). Le
 récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
