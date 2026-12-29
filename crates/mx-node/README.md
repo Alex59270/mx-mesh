@@ -79,7 +79,7 @@ fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
 Le journal porte les objets en clair. Sous Unix, lui et son `.lock` sont créés sans droit pour le
 groupe ni pour les autres (0600, ou moins selon l'`umask`). Un journal déjà là garde ses droits :
 s'il est plus ouvert, faire `chmod 600` sur lui et sur les `journal.redb.damaged-N`. Un `.lock` déjà
-là est ramené à 0600, sauf si c'est un lien ou si le système le refuse ; s'il n'est pas un fichier
+là est ramené à 0600, sauf si c'est un lien, s'il a un autre nom ou si le système le refuse ; s'il n'est pas un fichier
 ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en mode 0700.
 
 ## Lire l'état
