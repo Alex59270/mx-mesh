@@ -302,6 +302,7 @@ pub trait Store {
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError>;
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError>;
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError>;
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError>; // révocation (D-235)
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize)
         -> Result<Vec<SyncKey>, StoreError>; // parcours ordonné pour la réconciliation
     // méthodes indexées, balayage du journal par défaut ; un adaptateur indexé les surcharge :
@@ -415,8 +416,8 @@ pub trait OrderHandler {} // volontairement vide, aucune implémentation (D-011)
   différé à la fenêtre suivante. `StaticPolicy` ne relance une opération que tant que ses accusés
   comptés, plus les gardiens valides qui ne l'ont pas accusée, atteignent `k` : sinon elle n'a plus
   d'échéance de réémission, jusqu'à ce que la règle redevienne vraie (renouvellement d'un gardien,
-  accusé tardif) ; d'ici là, seul le `LinkUp` d'un gardien qui ne l'a pas accusée rapproche son
-  attente. `is_retransmit_stopped` (faux par défaut) le dit
+  accusé tardif) ; d'ici là, seul le `LinkUp` d'un gardien valide qui ne l'a pas accusée rapproche
+  son attente. `is_retransmit_stopped` (faux par défaut) le dit
   au moteur : un envoi différé d'une opération arrêtée attend sans échéance, les autres partent à
   la fenêtre suivante (D-164), et celui d'une opération sécurisée ou inconnue, ou vers un gardien
   qui n'est plus attendu, est jeté. Le moteur n'annonce pas d'échéance de réémission

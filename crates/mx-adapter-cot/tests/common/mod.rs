@@ -114,6 +114,10 @@ impl Journal {
 }
 
 impl Store for Journal {
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.store.borrow_mut().remove_obs(entity)
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         self.seen.borrow_mut().push(op.id());
         self.store.borrow_mut().insert(op)

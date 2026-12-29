@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-use mx_core::{Millis, NodeId, OpId, ParentPrefix, Priority, PublicKey, UnixMillis};
+use mx_core::{Millis, NodeId, OpId, Operation, ParentPrefix, Priority, PublicKey, UnixMillis};
 use mx_crypto::{open, open_compressed, Ed25519Signer};
 use mx_engine::{
     decode_frame, encode_envelope_frame, encode_parents_request_frame, encode_sync_frame, Action,
@@ -22,7 +22,7 @@ use mx_sync::{is_request, message_priority, NaiveHeads, NaiveIds, RangeReconcile
 
 use crate::support::{
     enrolment_op, host, name, obs_at, open_link_at, registry_enrolling, sealed, set, signer,
-    stored_ops, Observer, ADMIN_SEED, REFERENCE_HLC,
+    state_at, stored_ops, verified, Observer, ADMIN_SEED, REFERENCE_HLC,
 };
 
 type Node<R> =
@@ -476,7 +476,7 @@ fn sent_named<R: Reconciler>(
         names,
         store: engine.store(),
     };
-    let tag = |op: &mx_core::Operation| Item::Op(op.payload().last().copied().unwrap_or(0));
+    let tag = |op: &Operation| Item::Op(op.payload().last().copied().unwrap_or(0));
     sends(output)
         .iter()
         .flat_map(items)
@@ -1197,7 +1197,9 @@ fn a_received_new_operation_returns_the_period_to_its_base_but_a_known_one_does_
     );
 }
 
-fn revoked_on_one_side(config: &EngineConfig) -> (Node<RangeReconciler>, Node<RangeReconciler>) {
+/// `a` tient une écriture `state` de X qu'il ne relaie plus, X étant révoqué : ce qu'une
+/// révocation n'enlève pas.
+fn held_on_one_side(config: &EngineConfig) -> (Node<RangeReconciler>, Node<RangeReconciler>) {
     let keys = [key(A_SEED), key(B_SEED), key(X_SEED)];
     let make = |seed| {
         node_in(
@@ -1208,7 +1210,7 @@ fn revoked_on_one_side(config: &EngineConfig) -> (Node<RangeReconciler>, Node<Ra
         )
     };
     let (mut a, mut b) = (make(A_SEED), make(B_SEED));
-    let held = obs_at(X_SEED, OBS, REFERENCE_HLC + 100, vec![1]);
+    let held = state_at(X_SEED, FIRST, REFERENCE_HLC + 100, vec![], set(&[1]));
     let revocation = crate::support::revocation_op(&key(X_SEED), REFERENCE_HLC + 50, 2_000, vec![]);
     let from_x = encode_envelope_frame(&sealed(&held, X_SEED), 400).expect("tient");
     let revoke = encode_envelope_frame(&sealed(&revocation, ADMIN_SEED), 400).expect("tient");
@@ -1232,7 +1234,7 @@ fn sync_frames(transcript: &Transcript) -> usize {
 }
 
 fn sync_traffic_over_an_hour(config: &EngineConfig) -> usize {
-    let (mut a, mut b) = revoked_on_one_side(config);
+    let (mut a, mut b) = held_on_one_side(config);
     let mut frames = sync_frames(&link_up(&mut a, &mut b, NOW));
     for step in 1..=120 {
         frames += sync_frames(&tick_both(&mut a, &mut b, at(step * 30_000)));
@@ -2515,7 +2517,7 @@ fn a_child_with_a_smaller_hlc_than_its_parent_is_sent_after_it_and_grants_it_urg
     let routine = routine_ops(&mut engine, 1..=6);
     let author = signer(B_SEED);
     let entity = name(&entity_of(30));
-    let parent_op = mx_core::Operation::new(
+    let parent_op = Operation::new(
         entity.clone(),
         Vec::new(),
         mx_core::Hlc::from_raw(REFERENCE_HLC + (10_000 << 16)),
@@ -2526,7 +2528,7 @@ fn a_child_with_a_smaller_hlc_than_its_parent_is_sent_after_it_and_grants_it_urg
     .expect("parent valide");
     let parent_env = sealed(&parent_op, B_SEED);
     let parent_id = open(parent_env.clone()).expect("parent vérifié").id();
-    let child_op = mx_core::Operation::new(
+    let child_op = Operation::new(
         entity,
         vec![parent_id],
         mx_core::Hlc::from_raw(REFERENCE_HLC),
@@ -3070,4 +3072,147 @@ fn assert_each_reply_and_request_is_queued_once(config: EngineConfig) {
         .count();
     // Les trames de crédit du départ, puis une réponse et les quelques découpes des demandes.
     assert!(queued <= 30, "réponses et demandes : {queued}");
+}
+
+const Y_SEED: [u8; 32] = [0x44; 32];
+
+fn fleet() -> [PublicKey; 4] {
+    [key(A_SEED), key(B_SEED), key(X_SEED), key(Y_SEED)]
+}
+
+fn deliver_to(node: &mut Node<RangeReconciler>, op: &Operation, seed: [u8; 32]) -> Output {
+    let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+    receive_from(node, LinkId(9), id_of(seed), frame, NOW).expect("réception")
+}
+
+fn kept_payload(node: &Node<RangeReconciler>) -> Option<Vec<u8>> {
+    let held = node.store().latest_obs(&name(OBS)).expect("journal");
+    held.map(|op| op.op().payload().to_vec())
+}
+
+/// Trames de `side` qui portent une opération.
+fn operation_frames(transcript: &Transcript, side: Side) -> usize {
+    transcript
+        .iter()
+        .filter(|(from, frame)| {
+            *from == side
+                && items(frame).iter().any(|body| {
+                    matches!(body, FrameBody::Envelope(_) | FrameBody::CompressedUnit(_))
+                })
+        })
+        .count()
+}
+
+/// L'`obs` honnête, plus ancienne que la retirée, est rangée par le nœud informé puis redonnée
+/// par la réconciliation à un nœud qui ne l'a pas.
+#[test]
+fn an_obs_stored_after_a_revocation_is_given_to_a_node_that_lacks_it() {
+    for budget in [None, Some(FrameBudget(1_200))] {
+        let make = |seed| {
+            let registry = registry_enrolling(&fleet());
+            node_in(
+                registry,
+                seed,
+                RangeReconciler::default(),
+                EngineConfig::default(),
+            )
+        };
+        let (mut a, mut b) = (make(A_SEED), make(B_SEED));
+        if let Some(budget) = budget {
+            a.set_link_frame_budget(LINK, budget);
+            b.set_link_frame_budget(LINK, budget);
+        }
+        let revoked = obs_at(X_SEED, OBS, REFERENCE_HLC + 100, vec![1]);
+        deliver_to(&mut a, &revoked, X_SEED);
+        let revocation =
+            crate::support::revocation_op(&key(X_SEED), REFERENCE_HLC + 50, 2_000, vec![]);
+        deliver_to(&mut a, &revocation, ADMIN_SEED);
+        let honest = obs_at(Y_SEED, OBS, REFERENCE_HLC + 70, vec![2]);
+        assert!(matches!(
+            deliver_to(&mut a, &honest, Y_SEED).ingestions.as_slice(),
+            [Ingestion::Inserted(_)]
+        ));
+
+        link_up(&mut a, &mut b, NOW);
+
+        assert_eq!(kept_payload(&b), Some(vec![2]), "{budget:?}");
+    }
+}
+
+/// Le nœud informé a enlevé l'`obs` retirée : il la redemande à un voisin qui ignore la
+/// révocation, et la refuse à chaque échange. Les demandes cessent quand ce voisin l'apprend.
+#[test]
+fn an_uninformed_neighbour_is_asked_for_the_removed_obs_until_it_learns_the_revocation() {
+    for (label, config) in [
+        ("défaut", EngineConfig::default()),
+        ("classe 0 informée", EngineConfig::class_0()),
+    ] {
+        let revocation =
+            crate::support::revocation_op(&key(X_SEED), REFERENCE_HLC + 50, 2_000, vec![]);
+        let mut informed = registry_enrolling(&fleet());
+        informed
+            .admit(&verified(&revocation, ADMIN_SEED))
+            .expect("révocation");
+        let mut a = node_in(informed, A_SEED, RangeReconciler::default(), config);
+        // Le voisin garde le profil par défaut : en mode feuille, il ne relaierait pas l'`obs`.
+        let mut b = node_in(
+            registry_enrolling(&fleet()),
+            B_SEED,
+            RangeReconciler::default(),
+            EngineConfig::default(),
+        );
+        deliver_to(
+            &mut b,
+            &obs_at(X_SEED, OBS, REFERENCE_HLC + 100, vec![1]),
+            X_SEED,
+        );
+
+        let mut transcript = link_up(&mut a, &mut b, NOW);
+        for step in 1..=120 {
+            transcript.extend(tick_both(&mut a, &mut b, at(step * 30_000)));
+        }
+        let asked = operation_frames(&transcript, Side::B);
+        let bytes: usize = transcript.iter().map(|(_, frame)| frame.bytes.len()).sum();
+        eprintln!("{label} : {asked} envois refusés, {bytes} octets en une heure");
+        assert_eq!(kept_payload(&a), None, "jamais reprise");
+        // Une demande par échange, sans recul de la période : environ une par `Tick` de 30 s.
+        assert!((20..=240).contains(&asked), "{label} : {asked}");
+
+        deliver_to(&mut b, &revocation, ADMIN_SEED);
+        let mut later = Vec::new();
+        for step in 121..=240 {
+            later.extend(tick_both(&mut a, &mut b, at(step * 30_000)));
+        }
+        assert_eq!(kept_payload(&b), None, "{label}");
+        assert_eq!(operation_frames(&later, Side::B), 0, "{label}");
+    }
+}
+
+/// Sous budget, les `obs` retirées quittent le journal au fil des `Tick` : chaque retrait ramène
+/// la période à sa base, au lieu de la laisser s'allonger entre deux.
+#[test]
+fn each_removal_brings_the_reconciliation_period_back_to_its_base() {
+    let (reconciler, handles) = spy();
+    let mut config = spaced(1_000, 60_000);
+    config.max_recalc_per_tick = NonZeroUsize::new(1);
+    let mut engine = node_in(registry_enrolling(&fleet()), A_SEED, reconciler, config);
+    open_link_at(&mut engine, LINK, id_of(B_SEED), NOW);
+    for index in 0..40 {
+        let entity = format!("/t1/c42/obs/track/{index:04x}");
+        let obs = obs_at(X_SEED, &entity, REFERENCE_HLC + 100, vec![1]);
+        let frame = encode_envelope_frame(&sealed(&obs, X_SEED), 400).expect("tient");
+        receive_from(&mut engine, LinkId(9), id_of(X_SEED), frame, NOW).expect("obs");
+    }
+    let revocation = crate::support::revocation_op(&key(X_SEED), 0, 2_000, vec![]);
+    let frame = encode_envelope_frame(&sealed(&revocation, ADMIN_SEED), 400).expect("tient");
+    receive_from(&mut engine, LinkId(9), id_of(ADMIN_SEED), frame, NOW).expect("révocation");
+    assert_eq!(engine.awaiting_recalc(), 40);
+    // Chaque réponse du pair finit une session vaine, qui sans retrait double la période.
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
+
+    let opened = openings(&mut engine, &handles, 500, 20_000, true);
+
+    assert_eq!(engine.awaiting_recalc(), 0);
+    let widest = opened.windows(2).map(|pair| pair[1] - pair[0]).max();
+    assert!(widest <= Some(2_000), "{opened:?}");
 }

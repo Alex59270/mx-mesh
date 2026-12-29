@@ -322,6 +322,10 @@ impl CountingStore {
 }
 
 impl Store for CountingStore {
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.inner.remove_obs(entity)
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         self.inner.insert(op)
     }

@@ -72,10 +72,10 @@ without the revoked writes, and publishes what changed. A revoked remove makes t
 reappear; a revoked `obs` leaves the entity without a value, which the host learns through
 `Action::Retract` (D-156).
 
-One corner stays imperfect: the store keeps a single `obs` per entity and cannot delete, so an
-honest `obs` older than the revoked one is applied and published but not stored
-(`Ingestion::AppliedNotStored`, `L-16`). It is not relayed and is lost on restart, until the purge
-of slice 7a.
+The store keeps a single `obs` per entity. When a revocation invalidates it, the node removes it
+from the log (`Store::remove_obs`, D-235), so an older honest `obs` is stored, relayed and
+reconciled. An access rule can be cancelled, so it removes nothing: an `obs` older than the one it
+excludes is applied and published but not stored (`Ingestion::AppliedNotStored`, `L-16`).
 
 ## A bounded memory for small devices
 

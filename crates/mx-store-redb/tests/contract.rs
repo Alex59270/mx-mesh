@@ -18,6 +18,34 @@ fn the_contract_holds_on_an_open_journal() {
     contract::run_all(|| open(&scratch.path()));
 }
 
+/// La dernière ligne enlevée libère son numéro d'arrivée, que l'écriture suivante reprend.
+#[test]
+fn a_removed_observation_stays_removed_after_reopening() {
+    let scratch = Scratch::new();
+    let alice = contract::signer(1);
+    let at = |ms, entity: &str| contract::verified(&alice, entity, vec![], contract::hlc(ms), b"x");
+    let other = at(10, "/t1/c1/obs/pos/b");
+    let gone = at(20, "/t1/c1/obs/pos/a");
+    let path = scratch.path();
+    let mut store = open(&path);
+    store.insert(other.clone()).expect("autre");
+    store.insert(gone.clone()).expect("retirée");
+    store.remove_obs(gone.op().id()).expect("retrait");
+    drop(store);
+
+    let mut store = open(&path);
+    assert_eq!(store.latest_obs(gone.op().id()), Ok(None));
+    assert_eq!(store.get(&gone.id()), Ok(None));
+    assert_eq!(store.get(&other.id()), Ok(Some(other.clone())));
+    let older = at(5, "/t1/c1/obs/pos/a");
+    assert_eq!(store.insert(older.clone()), Ok(Inserted::New));
+    drop(store);
+
+    let store = open(&path);
+    assert_eq!(store.latest_obs(older.op().id()), Ok(Some(older)));
+    assert_eq!(store.get(&other.id()), Ok(Some(other)));
+}
+
 #[test]
 fn the_contract_holds_on_a_reopened_journal() {
     let scratch = Scratch::new();
@@ -67,6 +95,15 @@ impl Store for Reopened<'_> {
         }
         self.stale.set(true);
         self.store.get_mut().as_mut().expect("ouvert").insert(op)
+    }
+
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.stale.set(true);
+        self.store
+            .get_mut()
+            .as_mut()
+            .expect("ouvert")
+            .remove_obs(entity)
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {

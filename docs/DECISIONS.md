@@ -3523,7 +3523,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-156 : l'hôte apprend l'absence de valeur d'une entité par `Action::Retract`
 
-- **Statut** : acceptée (utilisateur, 2026-12-17) ; précise D-138
+- **Statut** : acceptée (utilisateur, 2026-12-17) ; précise D-138 ; amendée par D-235
 - **Contexte** : après une révocation à horizon, une entité `obs` peut n'avoir plus de valeur
   (D-138). `EntityUpdate` porte toujours une valeur, et le trait `Adapter` est gelé (D-051).
 - **Décision** : le moteur signale l'absence de valeur par `Action::Retract(nom)`. `Adapter` reste
@@ -6040,6 +6040,37 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   bloquants et 34 importants, dont 18 défauts de comportement ; 50 PR en un tour, 24 en deux, 3 en
   trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.
+
+## D-235 : le journal enlève l'observation retirée par une révocation
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-156 ; met à jour L-16 ;
+  ajout au port `Store` au titre de D-051
+- **Contexte** : le journal garde une `obs` par entité (D-007) et `Store` ne sait pas supprimer. Une
+  `obs` retirée par un horizon occupe la place : une observation honnête plus ancienne est affichée
+  mais pas rangée (`AppliedNotStored`), donc jamais redonnée. Simulé : 24 graines sur 30 finissent
+  en désaccord.
+- **Décision** :
+  - quand un horizon retire l'`obs` gardée d'une entité, le nœud l'enlève de son journal dès la
+    prise en compte de la révocation, sans attendre la purge (D-221) ;
+  - seules des `obs` sont enlevées : ni `state`, ni opération `_mx` ; le retrait par une règle
+    d'accès, qui peut être annulé, n'efface rien ;
+  - le port `Store` reçoit `remove_obs(entité)`, sans effet s'il n'y a rien à enlever et sans corps
+    par défaut, en mémoire et dans `redb` (schéma inchangé) ;
+  - une observation valide reçue ensuite est rangée, relayée et réconciliée comme les autres ;
+  - une observation enlevée n'est jamais reprise d'un voisin : le nœud la refuse toujours ;
+  - après une coupure entre la révocation rangée et le retrait, le nœud achève le retrait au
+    redémarrage.
+- **Alternatives écartées** : attendre la purge ; remplacer par une observation plus récente (il
+  faudrait la signer, et elle serait relayée) ; servir l'ancienne hors du journal (perdue au
+  redémarrage) ; un corps par défaut vide (l'`obs` resterait sans que rien ne le dise).
+- **Conséquences** :
+  - une observation que plus aucun nœud n'a reste perdue ;
+  - après la réautorisation d'une clé (L-33), une observation enlevée ne revient que d'un nœud qui
+    l'a encore ;
+  - `AppliedNotStored` reste pour le seul retrait par règle d'accès ;
+  - L-16 : le point 2 est levé, le point 1 reste.
+- **On y revient si** une graine de S3 finit avec des valeurs différentes alors qu'un nœud honnête a
+  encore l'observation valide, ou quand la purge du journal (D-221) est cadrée.
 
 ## D-237 : méthode des agents, un essai mesuré et des critères de retour
 

@@ -214,6 +214,11 @@ impl Failing {
 }
 
 impl Store for Failing {
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.read()?;
+        self.inner.remove_obs(entity)
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         let mut fault = self.faults.borrow_mut();
         match *fault {

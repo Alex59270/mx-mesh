@@ -73,6 +73,90 @@ pub(crate) fn run_all<S: Store>(make: impl Fn() -> S) {
     sync_digest_tracks_ranges_priorities_and_obs_replacement(make());
     max_local_hlc_ignores_other_authors_including_future_state_and_tracks_obs_replacement(make());
     indexed_methods_match_default_fallback(make());
+    remove_obs_erases_the_kept_obs_from_every_read(make());
+    remove_obs_leaves_everything_else(make());
+}
+
+pub(crate) fn remove_obs_erases_the_kept_obs_from_every_read<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let older = verified(&alice, OBS, vec![], hlc(10), b"older");
+    let kept = verified(&alice, OBS, vec![], hlc(20), b"kept");
+    store.insert(kept.clone()).unwrap();
+
+    store.remove_obs(&name(OBS)).unwrap();
+
+    let author = alice.public_key();
+    assert_eq!(store.get(&kept.id()).unwrap(), None);
+    assert_eq!(store.latest_obs(&name(OBS)).unwrap(), None);
+    assert!(store.entity_ops(&name(OBS)).unwrap().is_empty());
+    assert!(store.ops_by_prefix(kept.id().prefix()).unwrap().is_empty());
+    assert!(store.sync_keys(None, 10).unwrap().is_empty());
+    assert!(store
+        .sync_keys_by_priority(Priority::Routine, None, 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .sync_digest(SyncRange::ALL, Priority::Routine)
+            .unwrap(),
+        SyncDigest::EMPTY
+    );
+    assert!(store.entities_by_author(&author).unwrap().is_empty());
+    assert!(store
+        .entities_by_author_page(&author, None, 10)
+        .unwrap()
+        .is_empty());
+    assert_eq!(store.max_local_hlc(&author).unwrap(), None);
+
+    // Plus rien ne supplante : l'observation plus ancienne, comme la retirée, est neuve.
+    assert_eq!(store.insert(older.clone()).unwrap(), Inserted::New);
+    assert_eq!(store.latest_obs(&name(OBS)).unwrap(), Some(older));
+    assert_eq!(store.insert(kept.clone()).unwrap(), Inserted::New);
+    assert_eq!(store.latest_obs(&name(OBS)).unwrap(), Some(kept));
+}
+
+pub(crate) fn remove_obs_leaves_everything_else<S: Store>(mut store: S) {
+    let alice = signer(1);
+    let state = verified(&alice, STATE, vec![], hlc(5), b"state");
+    let registry = verified(&alice, "/t1/_mx/state/key/a", vec![], hlc(6), b"mx");
+    let gone = verified(&alice, OBS, vec![], hlc(20), b"gone");
+    let other = verified(&alice, "/t1/c1/obs/pos/b", vec![], hlc(20), b"other");
+    for op in [&state, &registry, &gone, &other] {
+        store.insert(op.clone()).unwrap();
+    }
+    let keys = store.sync_keys(None, 10).unwrap();
+
+    // Un nom inconnu, un `state` et un `_mx` : rien à enlever, aucune erreur.
+    for nothing in ["/t1/c1/obs/pos/unknown", STATE, "/t1/_mx/state/key/a"] {
+        store.remove_obs(&name(nothing)).unwrap();
+    }
+    assert_eq!(store.sync_keys(None, 10).unwrap(), keys);
+    assert_eq!(store.heads(&name(STATE)).unwrap(), vec![state.id()]);
+
+    store.remove_obs(&name(OBS)).unwrap();
+
+    assert_eq!(store.get(&gone.id()).unwrap(), None);
+    for kept in [&state, &registry, &other] {
+        assert_eq!(store.get(&kept.id()).unwrap().as_ref(), Some(kept));
+    }
+    let author = alice.public_key();
+    assert_eq!(
+        store.latest_obs(&name("/t1/c1/obs/pos/b")).unwrap(),
+        Some(other.clone())
+    );
+    assert_eq!(
+        store.entities_by_author(&author).unwrap(),
+        vec![
+            name("/t1/_mx/state/key/a"),
+            name("/t1/c1/obs/pos/b"),
+            name(STATE),
+        ]
+    );
+    // Même horodatage que la retirée : l'autre entité le retient encore.
+    assert_eq!(
+        store.max_local_hlc(&author).unwrap(),
+        Some(other.op().hlc())
+    );
 }
 
 pub(crate) fn insert_twice_is_already_present<S: Store>(mut store: S) {
@@ -342,6 +426,10 @@ impl<'a, S: Store> DefaultView<'a, S> {
 
 impl<S: Store> Store for DefaultView<'_, S> {
     fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
+        Err(StoreError::Backend("lecture seule".into()))
+    }
+
+    fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
         Err(StoreError::Backend("lecture seule".into()))
     }
 

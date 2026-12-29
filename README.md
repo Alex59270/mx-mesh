@@ -26,7 +26,7 @@ technologies et un parcours de lecture.
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, classe 0, rattrapage, scénarios simulés) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
-| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-36`), veille et audit |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-37`), veille et audit |
 
 ## Crates implémentés
 

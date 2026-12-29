@@ -58,6 +58,20 @@ impl BTreeStore {
         self.ops.is_empty()
     }
 
+    /// Retire des index l'`obs` `id` de `entity`, hors `latest_obs`.
+    fn forget_obs(&mut self, entity: &EntityName, id: OpId) {
+        let Some(forgotten) = self.ops.remove(&id) else {
+            return;
+        };
+        self.keys.remove(&SyncKey {
+            hlc: forgotten.op().hlc(),
+            id,
+        });
+        if let Some(entities) = self.author_entities.get_mut(&forgotten.op().author()) {
+            entities.remove(entity);
+        }
+    }
+
     fn obs_rank(&self, id: &OpId) -> Option<(Hlc, PublicKey, OpId)> {
         let op = self.ops.get(id)?.op();
         Some((op.hlc(), op.author(), *id))
@@ -81,16 +95,7 @@ impl Store for BTreeStore {
                 if self.obs_rank(&current).is_some_and(|latest| latest >= rank) {
                     return Ok(Inserted::AlreadyPresent);
                 }
-                if let Some(superseded) = self.ops.remove(&current) {
-                    self.keys.remove(&SyncKey {
-                        hlc: superseded.op().hlc(),
-                        id: current,
-                    });
-                    let prev_author = superseded.op().author();
-                    if let Some(entities) = self.author_entities.get_mut(&prev_author) {
-                        entities.remove(&entity);
-                    }
-                }
+                self.forget_obs(&entity, current);
             }
             self.latest_obs.insert(entity.clone(), id);
         }
@@ -143,6 +148,13 @@ impl Store for BTreeStore {
             .get(entity)
             .and_then(|id| self.ops.get(id))
             .cloned())
+    }
+
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        if let Some(current) = self.latest_obs.remove(entity) {
+            self.forget_obs(entity, current);
+        }
+        Ok(())
     }
 
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
@@ -321,6 +333,37 @@ mod tests {
         };
         assert_eq!(store.sync_keys(None, 2), Ok(vec![k1, k2]));
         assert_eq!(store.sync_keys(Some(&k1), 1), Ok(vec![k2]));
+    }
+
+    #[test]
+    fn remove_obs_drops_the_kept_obs_from_every_index_like_mem_store() {
+        let alice = PublicKey([1; 32]);
+        let entity: EntityName = "/t1/c1/obs/pos/0001".parse().expect("nom");
+        let state: EntityName = "/t1/c1/state/track/0001".parse().expect("nom");
+        let older = make_op(0x11, "/t1/c1/obs/pos/0001", vec![], alice, 10);
+        let kept = make_op(0x22, "/t1/c1/obs/pos/0001", vec![], alice, 20);
+        let other = make_op(0x33, "/t1/c1/state/track/0001", vec![], alice, 30);
+        let mut store = BTreeStore::new();
+        store.insert(kept.clone()).expect("obs");
+        store.insert(other.clone()).expect("state");
+
+        store.remove_obs(&state).expect("rien à enlever");
+        store.remove_obs(&entity).expect("retrait");
+
+        assert_eq!(store.get(&kept.id()), Ok(None));
+        assert_eq!(store.latest_obs(&entity), Ok(None));
+        assert_eq!(store.entity_ops(&entity), Ok(Vec::new()));
+        assert_eq!(store.ops_by_prefix(kept.id().prefix()), Ok(Vec::new()));
+        assert_eq!(store.entities_by_author(&alice), Ok(vec![state.clone()]));
+        assert_eq!(
+            store.sync_keys(None, 10),
+            Ok(vec![SyncKey {
+                hlc: other.op().hlc(),
+                id: other.id(),
+            }])
+        );
+        assert_eq!(store.len(), 1);
+        assert_eq!(store.insert(older), Ok(Inserted::New));
     }
 
     proptest! {

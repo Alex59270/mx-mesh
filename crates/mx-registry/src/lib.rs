@@ -1010,6 +1010,19 @@ impl Registry {
             })
     }
 
+    /// Vrai si ce sont les révocations qui écartent `key` à `hlc` : un de ses enrôlements la
+    /// couvrirait à cet instant, mais elle, ou l'auteur de cet enrôlement, est révoquée. Faux pour
+    /// une clé jamais enrôlée, donc pour une clé d'administration, et pour une simple expiration.
+    #[must_use]
+    pub fn is_cut_by_revocation(&self, key: &PublicKey, hlc: Hlc) -> bool {
+        !self.is_authorized(key, hlc)
+            && self.enrolments.get(key).is_some_and(|enrolments| {
+                enrolments
+                    .iter()
+                    .any(|(_, _, expires_at)| expires_at.is_none_or(|expires| hlc <= expires))
+            })
+    }
+
     /// Vrai si `key` est une clé d'administration de l'ancre : connue du registre, mais jamais
     /// autorisée à écrire hors de la cellule réservée.
     #[must_use]
