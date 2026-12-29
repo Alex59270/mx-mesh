@@ -1440,6 +1440,8 @@ rien seul. La clé à demander est celle du voisin configuré sur le lien.
 6. **Ce que le nœud révoqué garde** : dans tous les modes, ce qu'il a déjà reçu. En `noise`, rien
    de plus : il n'a pas les clés des sessions entre les autres nœuds. En clé partagée, la clé
    (point 5). En `external`, `mx` n'authentifie rien : son exclusion relève de la radio ou du VPN.
+   Tant qu'un autre voisin n'a pas appris la révocation, ou ne ferme pas ses liens (façade,
+   `mx-node`), le nœud révoqué continue de recevoir par lui.
 7. **Prix** : ce qui attendait pour ce voisin est jeté, et il peut ne pas apprendre sa révocation
    par ce lien. Si la révocation porte une date future, le lien ferme quand même aussitôt : ses
    écritures encore valables jusque-là ne passent plus par ce nœud.
