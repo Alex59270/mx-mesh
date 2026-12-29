@@ -1,6 +1,8 @@
+use mx_core::Hlc;
+
 use super::support::{
-    acl_grant, acl_retraction, authorized, enrolment, name, registry, revocation, Draft, ADMIN_A,
-    ADMIN_B, ADMIN_C, NODE, OTHER_NODE,
+    acl_grant, acl_retraction, authorized, enrolment, enrolment_expiring, name, registry,
+    revocation, revocation_of, Draft, Key, ADMIN_A, ADMIN_B, ADMIN_C, NODE, OTHER_NODE,
 };
 
 #[test]
@@ -210,4 +212,56 @@ fn only_a_well_formed_revocation_of_the_theatre_has_a_target() {
     for op in [enrolment, grant, retraction, elsewhere, unreadable] {
         assert_eq!(registry.revocation_target(&op), None, "{op:?}");
     }
+}
+
+/// Seules les révocations comptent : ni l'inconnu, ni l'expiration, ni la clé d'administration.
+#[test]
+fn a_key_is_cut_by_revocation_only_where_an_enrolment_would_otherwise_cover_it() {
+    let cut = |registry: &mx_registry::Registry, key: Key, hlc| {
+        registry.is_cut_by_revocation(&key.public(), Hlc::from_raw(hlc))
+    };
+    let mut registry = registry();
+    registry
+        .admit(&enrolment_expiring(NODE, 900).signed_by(ADMIN_A))
+        .expect("enrôlement expirant");
+    for hlc in [0, 900, 901] {
+        assert!(!cut(&registry, NODE, hlc), "sans révocation, {hlc}");
+    }
+    registry
+        .admit(&revocation(NODE, 500).signed_by(ADMIN_A))
+        .expect("révocation");
+    for (hlc, expected) in [(500, false), (501, true), (900, true), (901, false)] {
+        assert_eq!(cut(&registry, NODE, hlc), expected, "horizon, {hlc}");
+    }
+
+    registry
+        .admit(&revocation(OTHER_NODE, 0).signed_by(ADMIN_A))
+        .expect("révocation d'une clé jamais enrôlée");
+    assert!(!cut(&registry, OTHER_NODE, 1));
+    assert!(!cut(&registry, ADMIN_A, 1));
+}
+
+/// L'enrôlement signé par un administrateur révoqué avant lui ne vaut plus : sa clé est coupée
+/// par ce retrait, tant qu'aucun autre enrôlement ne la couvre.
+#[test]
+fn a_key_is_cut_by_the_revocation_of_the_administrator_who_enrolled_it() {
+    let cut = |registry: &mx_registry::Registry, hlc| {
+        registry.is_cut_by_revocation(&NODE.public(), Hlc::from_raw(hlc))
+    };
+    let mut registry = registry();
+    registry
+        .admit(&enrolment(NODE).at(1_000).signed_by(ADMIN_A))
+        .expect("enrôlement");
+    registry
+        .admit(&revocation_of(&ADMIN_A.public(), 2_000).at(3_000).signed_by(ADMIN_B))
+        .expect("retrait postérieur à l'enrôlement");
+    assert!(!cut(&registry, 1));
+    registry
+        .admit(&revocation_of(&ADMIN_A.public(), 999).at(3_001).signed_by(ADMIN_B))
+        .expect("retrait antérieur à l'enrôlement");
+    assert!(cut(&registry, 1));
+    registry
+        .admit(&enrolment(NODE).at(4_000).signed_by(ADMIN_B))
+        .expect("réenrôlement");
+    assert!(!cut(&registry, 1));
 }
