@@ -230,14 +230,21 @@ fn a_storage_failure_hands_back_the_retraction_whose_new_value_is_dropped() {
     let mut net = star(ADMIN, &[2], store);
     net.say(0, obs(OBS, b"de 2"));
     net.say(0, obs(OTHER, b"perdue"));
-    net.host.push(revoke(1));
+    let revocation = revoke(1);
+    net.host.push(revocation.clone());
     // La révocation et la première valeur sont enregistrées, pas la seconde.
     *faults.borrow_mut() = Fault::Inserts { after: 2 };
     assert_eq!(
         net.node.step(at(NOW)),
         Err(NodeError::Storage {
             error: disk_full(),
-            notices: vec![retract(OBS)],
+            notices: vec![
+                Notice::WriteRejected {
+                    write: revocation,
+                    error: EngineError::Store(disk_full()),
+                },
+                retract(OBS),
+            ],
         })
     );
     // Le tour est jeté : la valeur qu'il apportait n'est pas publiée, le retrait reste dû.

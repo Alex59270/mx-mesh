@@ -381,18 +381,22 @@ fn a_write_the_journal_cannot_record_stops_the_node() {
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
 }
 
-/// La validation d'un tour qui porte un `state` échoue : rien n'en sort.
+/// La validation d'un tour qui porte un `state` échoue : rien n'en sort, et l'écriture est nommée.
 #[test]
 fn a_local_write_the_journal_cannot_commit_is_neither_sent_nor_published() {
     let mut net = linked();
+    let lost = write(STATE, Priority::Flash, &set(b'a'));
     let sent = net.wire_a.sent.borrow().len();
     *net.faults.borrow_mut() = Fault::Commits;
-    net.host_a.push(write(STATE, Priority::Flash, &set(b'a')));
+    net.host_a.push(lost.clone());
     assert_eq!(
         net.a.step(at(net.now)),
         Err(NodeError::Storage {
             error: disk_full(),
-            notices: Vec::new(),
+            notices: vec![Notice::WriteRejected {
+                write: lost,
+                error: EngineError::Store(disk_full()),
+            }],
         })
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");

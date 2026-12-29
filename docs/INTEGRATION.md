@@ -745,12 +745,15 @@ de l'erreur.
 pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
 pendant ces écritures, `shutdown` rend `NodeError::Storage` et les suivantes restent chez l'hôte.
 
-**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend
-`NodeError::Storage`, qui porte la cause (`error`) et les notifications pas encore rendues
-(`notices`). Une écriture locale en échec y figure en `WriteRejected`. Le nœud est alors arrêté :
-il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau.
-Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
-écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend `NodeError::Storage`,
+qui porte la cause (`error`) et les notifications pas encore rendues (`notices`). Y figurent en
+`WriteRejected` : l'écriture locale sur laquelle le stockage a échoué, et les écritures acceptées
+dans le même tour à partir du premier `state` (`_mx` compris) de l'hôte pas encore validé, qui ne
+sont ni émises ni publiées. Chacune a pu être enregistrée, en tout ou partie. Une écriture déjà
+publiée n'y figure pas, même si la validation échoue. Le nœud est alors arrêté : il n'écrit, n'émet
+et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau. Tout appel suivant
+rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une écriture refusée pour
+un droit ou une taille reste un simple `WriteRejected`.
 
 - Aucun `state` que le journal n'a pas validé n'est émis ni publié. Une `obs` a pu l'être avant la
   validation, et n'est pas reprise. Les retraits pas encore rendus figurent dans `notices`.

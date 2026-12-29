@@ -63,11 +63,14 @@ enum Stop {
 pub enum Notice {
     /// Action du moteur autre que `Send` et `Publish`, qui sont traitées par le nœud.
     Action(Action),
-    /// Écriture retirée de l'adaptateur sur laquelle le moteur a échoué. Refusée, elle n'a rien
-    /// changé. Sur une panne du stockage, elle est rendue dans [`NodeError::Storage`] : ni émise
-    /// ni publiée, elle a pu être enregistrée en partie. Une écriture que le moteur a acceptée et
-    /// que la validation de son tour n'a pas pu garder n'est pas signalée ainsi, même déjà
-    /// publiée.
+    /// Écriture retirée de l'adaptateur que le nœud n'a pas pu faire. Refusée par le moteur, elle
+    /// n'a rien changé. Sur une panne du stockage, elle est rendue dans [`NodeError::Storage`],
+    /// avec les écritures que le moteur avait acceptées dans le même tour à partir du premier
+    /// `state` (`_mx` compris) pas encore validé, lui compris : aucune n'est émise ni publiée, mais
+    /// chacune a pu être enregistrée, en tout ou partie. Ces écritures gardent entre elles l'ordre
+    /// de l'adaptateur. Une écriture acceptée avant ce `state`, ou dans un tour sans `state`, est
+    /// déjà publiée : elle n'est pas signalée ainsi, même si la validation échoue ensuite et, avec
+    /// un `state`, que ses trames sont jetées.
     WriteRejected {
         write: LocalWrite,
         error: EngineError,
@@ -156,10 +159,13 @@ pub struct Node<A, T, S = MemStore> {
     queue_bytes: usize,
     /// Instant du dernier appel daté.
     last: Option<HostTime>,
-    /// Temps monotone de la fin du tour qui a laissé le plus ancien changement pas encore validé.
+    /// Temps monotone reçu par l'appel qui a laissé le plus ancien changement pas encore validé.
     uncommitted_since: Option<Millis>,
     /// Actions du tour en cours, pas encore sorties.
     held: Vec<Action>,
+    /// Écritures acceptées qui attendent la validation d'un `state`, dans l'ordre de l'adaptateur :
+    /// nommées à l'hôte si elle n'a pas lieu.
+    unsettled: Vec<LocalWrite>,
     stopped: Option<Stop>,
     notices: Notices,
 }
@@ -229,6 +235,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             last: None,
             uncommitted_since: None,
             held: Vec::new(),
+            unsettled: Vec::new(),
             stopped: None,
             notices: held,
         }
@@ -289,12 +296,14 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// actions du tour pas encore sorties sont jetées : ni trame, ni publication, ni avis qu'elles
     /// portaient, sauf les [`Action::Retract`], rendus dans l'erreur. Ce qui est sorti n'est pas
     /// repris : les publications faites après une écriture de l'hôte et, dans un tour sans `state`,
-    /// tout ce qui précède la validation. Ce que le tour avait retiré de l'adaptateur et du
-    /// transport peut être perdu ou enregistré, en tout ou partie, sans qu'un avis le dise.
+    /// tout ce qui précède la validation. Les écritures qu'un `state` retenait sont nommées dans
+    /// l'erreur ([`Notice::WriteRejected`]). Les trames que le tour avait retirées du transport
+    /// peuvent être perdues ou enregistrées sans qu'un avis le dise.
     /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien, une trame ou
     /// l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme ci-dessus, le
     /// nœud continue, et les notifications sont rendues par le prochain `step` ou `shutdown`
-    /// réussi.
+    /// réussi. Si la validation de ce tour échoue ensuite, seul [`NodeError::Storage`] est rendu :
+    /// l'erreur du moteur est perdue.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         self.last = Some(now);
@@ -368,6 +377,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     fn commit(&mut self) -> Result<(), NodeError> {
         self.engine.commit().map_err(|error| self.halt(error))?;
         self.uncommitted_since = None;
+        self.unsettled.clear();
         Ok(())
     }
 
@@ -375,7 +385,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// `poll_write` rende `None` (l'hôte doit donc avoir cessé d'en produire), valide ce qui ne
     /// l'est pas encore, `obs` comprises, puis refuse tout appel. L'arrêt est un tour, avec l'ordre
     /// de validation et d'émission de [`step`](Self::step). Aucune trame reçue n'est plus lue, et
-    /// celles qui attendaient sont perdues. Appelé avant tout `step`, il rend aussi ce que
+    /// celles qui attendaient sont perdues. Ce tour unique n'a pas de plafond propre : les actions
+    /// gardées, et les écritures qu'un `state` retient, suivent la file de l'adaptateur. Appelé
+    /// avant tout `step`, il rend aussi ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal.
     ///
     /// `Ok` ne dit pas que les voisins les ont reçues : une écriture `Routine` reste dans la file
@@ -387,7 +399,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`NodeError::Stopped`] si le nœud est déjà arrêté par `shutdown`. [`NodeError::Storage`]
     /// s'il l'a été par une panne du stockage, ou si une des écritures en attente ou la validation
     /// échoue sur le stockage : ce qui n'a pas été retiré de l'adaptateur reste chez l'hôte, et les
-    /// actions pas encore sorties sont jetées, sauf les [`Action::Retract`], rendus dans l'erreur.
+    /// actions pas encore sorties sont jetées, sauf les [`Action::Retract`], rendus dans l'erreur,
+    /// avec les écritures qu'un `state` retenait ([`Notice::WriteRejected`]).
     /// Ce qui est sorti avant, comme dans [`step`](Self::step), n'est pas repris. Une écriture
     /// refusée pour une autre raison n'est pas une erreur : c'est un [`Notice::WriteRejected`].
     pub fn shutdown(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
@@ -417,9 +430,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ;
     /// `0` pour tout de suite. Avec des voisins, au plus une période de réconciliation après le
     /// dernier appel. Tant qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard
-    /// 30 s après le tour du plus ancien ; cette durée se compte au temps monotone et s'annonce
-    /// depuis l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien n'attend sur un
-    /// nœud sans voisin.
+    /// 30 s après l'appel qui a fait le plus ancien ; cette durée se compte au temps monotone et
+    /// s'annonce depuis l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien
+    /// n'attend sur un nœud sans voisin.
     ///
     /// Tant qu'une trame différée attend un jeton (voir [`step`](Self::step)), l'instant annoncé
     /// n'est pas plus tardif que celui de ce jeton.
@@ -464,6 +477,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// pas encore émises, seuls les `Retract` restent : ils enlèvent, ne montrent rien.
     fn halt(&mut self, error: StoreError) -> NodeError {
         self.stopped = Some(Stop::Storage(error.clone()));
+        self.reject_unsettled(&error);
         for action in core::mem::take(&mut self.held) {
             if matches!(action, Action::Retract(_)) {
                 self.notices.push(Notice::Action(action));
@@ -472,6 +486,14 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         NodeError::Storage {
             error,
             notices: self.notices.take(),
+        }
+    }
+
+    /// Signale les écritures acceptées que la validation ne gardera pas.
+    fn reject_unsettled(&mut self, cause: &StoreError) {
+        for write in core::mem::take(&mut self.unsettled) {
+            let error = EngineError::Store(cause.clone());
+            self.notices.push(Notice::WriteRejected { write, error });
         }
     }
 
@@ -622,9 +644,16 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             Ok(output) => {
                 self.hold(output);
                 self.show_to_host();
+                if self.engine.uncommitted() == Uncommitted::State {
+                    self.unsettled.push(write);
+                }
             }
             Err(error) => {
                 let storage = storage_failure(&error).cloned();
+                if let Some(cause) = &storage {
+                    // Avant l'écriture en échec : l'ordre de l'adaptateur.
+                    self.reject_unsettled(cause);
+                }
                 self.notices.push(Notice::WriteRejected { write, error });
                 if let Some(cause) = storage {
                     return Err(self.halt(cause));
