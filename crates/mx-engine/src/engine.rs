@@ -1260,8 +1260,8 @@ impl<
         Ok(())
     }
 
-    /// Ce qui attend [`Engine::commit`], que l'événement qui l'a écrit ait réussi ou non. Le
-    /// moteur ne valide pas de lui-même.
+    /// Ce qui attend [`Engine::commit`], même après un événement en erreur, qui peut toutefois ne
+    /// pas compter ses retraits d'`obs`. Le moteur ne valide pas de lui-même.
     #[must_use]
     pub fn uncommitted(&self) -> Uncommitted {
         self.uncommitted
