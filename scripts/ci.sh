@@ -36,8 +36,7 @@ else
     step cargo test --workspace --exclude mx-transport-zenoh --all-features
 fi
 # Le banc d'insertion va au bout : une mesure par cas, temps non jugés.
-step env MX_RUNS=1 MX_MEASURES=1 MX_FORM3_MEASURES=1 \
-    cargo test --workspace --exclude mx-transport-zenoh --all-features --bench insertion
+step env MX_RUNS=1 MX_MEASURES=1 MX_FORM3_MEASURES=1 cargo test -p mx-sim --all-features --bench insertion
 step cargo run -p xtask -- check-deps
 step cargo run -p xtask -- check-core-lints
 step cargo run -p xtask -- check-hygiene
