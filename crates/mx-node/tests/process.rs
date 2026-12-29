@@ -493,37 +493,44 @@ fn frozen_reset(file: &Path) -> Frozen {
     panic!("jamais gelée avant la mise en place");
 }
 
-/// Gelée au milieu, la remise à zéro tient le verrou : un nœud ne démarre pas. Tuée là, elle
-/// laisse le journal à sa place et l'époque intacte, et se refait.
-#[test]
-fn a_node_cannot_start_during_a_reset_and_a_cut_reset_loses_nothing() {
-    for cut in [false, true] {
-        let (_, [file, _]) = essai();
-        stopped(launched(&file));
-        let journal = file.with_file_name("journal.redb");
-        let mut reset = frozen_reset(&file);
+/// Gelée au milieu, la remise à zéro tient le verrou : un nœud ne démarre pas. Tuée là (`cut`),
+/// elle laisse le journal à sa place et l'époque intacte, et se refait.
+fn frozen_reset_holds_the_node_back(cut: bool) {
+    let (_, [file, _]) = essai();
+    stopped(launched(&file));
+    let journal = file.with_file_name("journal.redb");
+    let mut reset = frozen_reset(&file);
 
-        refused(
-            &file,
-            &format!(
-                "journal {journal:?} déjà ouvert : arrêter l'autre mx-node qui emploie ce dossier"
-            ),
-        );
-        let before = epoch(&file);
-        if cut {
-            reset.0.kill().expect("coupure");
-            reset.0.wait().expect("fin");
-            assert_eq!(std::fs::read(&journal).expect("journal"), b"abime");
-            assert!(reset_journal(&file).status().expect("reprise").success());
-        } else {
-            kill_process(Pid::from_child(&reset.0), Signal::CONT).expect("dégel");
-            assert!(reset.0.wait().expect("fin").success());
-        }
-        assert_eq!(epoch(&file), before, "coupé {cut}");
-        let said = stopped(launched(&file));
-        assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
-        assert!(epoch(&file) > before);
+    refused(
+        &file,
+        &format!(
+            "journal {journal:?} déjà ouvert : arrêter l'autre mx-node qui emploie ce dossier"
+        ),
+    );
+    let before = epoch(&file);
+    if cut {
+        reset.0.kill().expect("coupure");
+        reset.0.wait().expect("fin");
+        assert_eq!(std::fs::read(&journal).expect("journal"), b"abime");
+        assert!(reset_journal(&file).status().expect("reprise").success());
+    } else {
+        kill_process(Pid::from_child(&reset.0), Signal::CONT).expect("dégel");
+        assert!(reset.0.wait().expect("fin").success());
     }
+    assert_eq!(epoch(&file), before, "coupé {cut}");
+    let said = stopped(launched(&file));
+    assert_eq!(said.matches("ATTENTION").count(), 1, "{said}");
+    assert!(epoch(&file) > before);
+}
+
+#[test]
+fn a_node_cannot_start_during_a_reset() {
+    frozen_reset_holds_the_node_back(false);
+}
+
+#[test]
+fn a_cut_reset_loses_nothing_and_can_be_run_again() {
+    frozen_reset_holds_the_node_back(true);
 }
 
 /// Relancée après la mise en place du neuf, avant ou après le démarrage qui confirme : la même

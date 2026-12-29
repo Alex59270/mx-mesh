@@ -128,38 +128,45 @@ fn the_old_journal_is_kept_named_and_the_epoch_only_goes_up() {
 
 /// Sans fichier d'époque utilisable, la remise à zéro ne fait pas repartir l'époque de 0 : le
 /// journal reste là, et le démarrage refuse toujours.
-#[test]
-fn a_lost_or_damaged_epoch_file_stays_as_it_is() {
-    for damaged in [false, true] {
-        let (dir, file, journal) = node();
-        start(&file).expect("premier démarrage");
-        let epoch_file = dir.join("link.epoch");
-        if damaged {
-            write(&epoch_file, "rien");
-        } else {
-            std::fs::remove_file(&epoch_file).expect("retrait");
-        }
-        write(&journal, DAMAGED);
-
-        let (code, _, stderr) = reset_journal(&file, &["--accept-loss"]);
-
-        assert_eq!(code, Some(0), "{stderr}");
-        assert_eq!(
-            std::fs::read(&epoch_file).ok(),
-            damaged.then(|| b"rien".to_vec())
-        );
-        let refused = start(&file).expect_err("refus");
-        assert!(
-            matches!(
-                refused,
-                LinkError::Epoch(EpochFileError::Missing { .. }) if !damaged
-            ) || matches!(
-                refused,
-                LinkError::Epoch(EpochFileError::Damaged { .. }) if damaged
-            ),
-            "{refused}"
-        );
+fn the_epoch_file_stays_as_it_is(damaged: bool) {
+    let (dir, file, journal) = node();
+    start(&file).expect("premier démarrage");
+    let epoch_file = dir.join("link.epoch");
+    if damaged {
+        write(&epoch_file, "rien");
+    } else {
+        std::fs::remove_file(&epoch_file).expect("retrait");
     }
+    write(&journal, DAMAGED);
+
+    let (code, _, stderr) = reset_journal(&file, &["--accept-loss"]);
+
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        std::fs::read(&epoch_file).ok(),
+        damaged.then(|| b"rien".to_vec())
+    );
+    let refused = start(&file).expect_err("refus");
+    assert!(
+        matches!(
+            refused,
+            LinkError::Epoch(EpochFileError::Missing { .. }) if !damaged
+        ) || matches!(
+            refused,
+            LinkError::Epoch(EpochFileError::Damaged { .. }) if damaged
+        ),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_lost_epoch_file_stays_lost() {
+    the_epoch_file_stays_as_it_is(false);
+}
+
+#[test]
+fn a_damaged_epoch_file_stays_damaged() {
+    the_epoch_file_stays_as_it_is(true);
 }
 
 #[test]
@@ -178,25 +185,34 @@ fn an_absent_journal_is_said_and_nothing_is_created() {
     assert_eq!(contents(&dir), before);
 }
 
+/// Un journal de `theatre` et du nœud `node_id`, non abîmé : refusé avec `said`.
+fn refused_and_not_touched(theatre: &str, node_id: u8, said: &str) {
+    let (dir, file, journal) = node();
+    drop(RedbStore::open(&journal, theatre, key(node_id)).expect("journal"));
+    let before = contents(&dir);
+
+    let (code, stdout, stderr) = reset_journal(&file, &["--accept-loss"]);
+
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains(said), "{said} : {stderr}");
+    assert!(stderr.contains("n'a pas été touché"), "{stderr}");
+    assert_eq!(contents(&dir), before);
+}
+
 #[test]
-fn a_journal_that_is_not_damaged_is_refused_and_not_touched() {
-    for (theatre, node_key, said) in [
-        ("t1", key(NODE_A), "journal sain : rien à remettre à zéro"),
-        ("t2", key(NODE_A), "journal d'un autre théâtre"),
-        ("t1", key(NODE_B), "journal d'un autre nœud"),
-    ] {
-        let (dir, file, journal) = node();
-        drop(RedbStore::open(&journal, theatre, node_key).expect("journal"));
-        let before = contents(&dir);
+fn a_healthy_journal_is_refused_and_not_touched() {
+    refused_and_not_touched("t1", NODE_A, "journal sain : rien à remettre à zéro");
+}
 
-        let (code, stdout, stderr) = reset_journal(&file, &["--accept-loss"]);
+#[test]
+fn the_journal_of_another_theatre_is_refused_and_not_touched() {
+    refused_and_not_touched("t2", NODE_A, "journal d'un autre théâtre");
+}
 
-        assert_eq!(code, Some(1), "{stderr}");
-        assert!(stdout.is_empty(), "{stdout}");
-        assert!(stderr.contains(said), "{said} : {stderr}");
-        assert!(stderr.contains("n'a pas été touché"), "{stderr}");
-        assert_eq!(contents(&dir), before);
-    }
+#[test]
+fn the_journal_of_another_node_is_refused_and_not_touched() {
+    refused_and_not_touched("t1", NODE_B, "journal d'un autre nœud");
 }
 
 /// Le verrou qu'un nœud en marche tient sur son journal.
@@ -432,42 +448,56 @@ fn the_owner_of_the_new_journal_and_lock_is_compared_with_the_old_one() {
 }
 
 /// Le compte du nœud écrit dans ce dossier : ce qu'il y pose après la remise à zéro ne doit pas
-/// faire donner un fichier d'ailleurs par la commande à taper.
+/// faire donner un fichier d'ailleurs par la commande à taper. `swapped` devient un lien, ou prend
+/// un second nom (`linked` faux) ; la commande ne nomme que `other`.
 #[cfg(unix)]
-#[test]
-fn a_link_or_a_second_name_is_never_given_to_chown() {
+fn never_given_to_chown(swapped: &str, other: &str, linked: bool) {
     if !rights_are_enforced(Path::new("/etc/shadow")) {
         return;
     }
-    let mut wrong = Vec::new();
-    for (swapped, other) in [
-        ("journal.redb.lock", "journal.redb"),
-        ("journal.redb", "journal.redb.lock"),
-    ] {
-        for linked in [true, false] {
-            let (dir, file, journal) = node();
-            write(&journal, DAMAGED);
-            let config = Config::from_file(&file).expect("configuration");
-            let report = config.reset_journal().expect("remise à zéro");
-            kept_journal_of_root(&report.preserved);
-            let swapped = dir.join(swapped);
-            if linked {
-                write(&dir.join("ailleurs"), DAMAGED);
-                std::fs::remove_file(&swapped).expect("retrait");
-                std::os::unix::fs::symlink("ailleurs", &swapped).expect("lien");
-            } else {
-                std::fs::hard_link(&swapped, dir.join("ailleurs")).expect("second nom");
-            }
-
-            let said = config.owner_warning(&report).expect("avis");
-
-            let wanted = format!("sudo chown -h 0 '{}'", dir.join(other).display());
-            if !said.ends_with(&wanted) || said.contains("ailleurs") {
-                wrong.push(format!("{swapped:?}, lien {linked} : {said}"));
-            }
-        }
+    let (dir, file, journal) = node();
+    write(&journal, DAMAGED);
+    let config = Config::from_file(&file).expect("configuration");
+    let report = config.reset_journal().expect("remise à zéro");
+    kept_journal_of_root(&report.preserved);
+    let swapped = dir.join(swapped);
+    if linked {
+        write(&dir.join("ailleurs"), DAMAGED);
+        std::fs::remove_file(&swapped).expect("retrait");
+        std::os::unix::fs::symlink("ailleurs", &swapped).expect("lien");
+    } else {
+        std::fs::hard_link(&swapped, dir.join("ailleurs")).expect("second nom");
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    let said = config.owner_warning(&report).expect("avis");
+
+    let wanted = format!("sudo chown -h 0 '{}'", dir.join(other).display());
+    assert!(said.ends_with(&wanted), "{said}");
+    assert!(!said.contains("ailleurs"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_turned_into_a_link_is_never_given_to_chown() {
+    never_given_to_chown("journal.redb.lock", "journal.redb", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_with_a_second_name_is_never_given_to_chown() {
+    never_given_to_chown("journal.redb.lock", "journal.redb", false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_turned_into_a_link_is_never_given_to_chown() {
+    never_given_to_chown("journal.redb", "journal.redb.lock", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_with_a_second_name_is_never_given_to_chown() {
+    never_given_to_chown("journal.redb", "journal.redb.lock", false);
 }
 
 /// La remise à zéro garde l'ancien fichier à côté de la cible du lien.
