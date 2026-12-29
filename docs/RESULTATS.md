@@ -5635,7 +5635,8 @@ des p50 de 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 et des maximums de 6 à 8 / 7,5 
 maximums montent pour **les deux binaires ensemble** (les quatre passages sur les alertes reçues, un
 passage de chaque sur l'alerte écrite ici) : ce n'est pas la fusion. La machine partagée est la
 cause probable, non prouvée. À passage égal, les p50 des deux binaires diffèrent d'au plus 0,8 ms,
-moins que deux passages d'un même binaire (0,9 ms). La série n'est pas refaite.
+sous le plus grand écart entre deux passages d'un même binaire (0,9 ms). La série n'est pas
+refaite.
 
 ### Mémoire d'un pas
 
