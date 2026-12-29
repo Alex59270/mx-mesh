@@ -56,9 +56,6 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 
 ## Ce qui distingue mx, d'après notre lecture
 
-- **Un auteur signé sur chaque donnée.** C'est une limite de l'API : le nœud vérifie l'auteur et
-  le droit d'écrire, même d'une donnée relayée ; l'application n'en reçoit pas le nom. D'autres
-  outils signent aussi les écritures.
 - **Le retrait du droit d'écrire d'un participant, et de ses écritures** à partir d'une date
   choisie, y compris celles déjà reçues. La formule exacte est « révocation garantie hors partition
   simultanée » : si un nœud était coupé pendant la révocation, il peut ne pas recevoir une écriture
@@ -71,6 +68,9 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 - Autres limites de ce retrait : le lien chiffré du participant retiré n'est pas fermé, la clé du
   lien est partagée, et une clé révoquée peut être acceptée de nouveau dans des cas précis (retrait
   d'une clé d'administration, remise à zéro d'un journal abîmé).
+- **La base technique : un auteur signé sur chaque donnée.** D'autres outils signent aussi les
+  écritures. Le nœud vérifie l'auteur et le droit d'écrire, même d'une donnée relayée ; c'est
+  une limite de l'API que l'application n'en reçoive pas le nom.
 
 Nous n'avons comparé ces points qu'en lisant des documentations : mx n'a été essayé face à aucun
 autre outil. Voir le [tableau des outils](recherche/concurrents-2026-12-29/README.md).
