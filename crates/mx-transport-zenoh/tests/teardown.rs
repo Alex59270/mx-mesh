@@ -6,7 +6,7 @@ use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
 use common::*;
-use mx_transport_zenoh::Endpoint;
+use mx_transport_zenoh::{Endpoint, Protocol};
 use zenoh::Wait;
 
 /// Threads nommés par l'adaptateur ; `None` hors de Linux.
@@ -22,9 +22,14 @@ fn adapter_threads() -> Option<usize> {
 
 #[test]
 fn dropping_a_link_stops_its_threads_and_closes_its_session_in_bounded_time() {
-    let address = free_address();
-    let peer = raw_peer(None, Some(address));
-    let listener = open(config(Endpoint::Listen(address), B));
+    let (address, peer, listener) = on_free_port(
+        Protocol::Udp,
+        |_| (),
+        |address, ()| {
+            let peer = raw_peer(None, Some(address));
+            try_open(config(Endpoint::Listen(address), B)).map(|listener| (address, peer, listener))
+        },
+    );
     let alone = open(config(Endpoint::Connect(free_address()), A));
     assert_ne!(adapter_threads(), Some(0));
     until("le pair joint", || peer.info().peers_zid().wait().next());
