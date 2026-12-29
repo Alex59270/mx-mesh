@@ -399,10 +399,9 @@ démarrage est refusé. Avec une clé partagée neuve sur tous les nœuds, faire
 (ci-dessous).
 
 **Dernière époque** (4 294 967 295) : le démarrage est refusé (« époques épuisées »). Changer de clé
-partagée sur tous les nœuds qui la partagent, **puis** supprimer le fichier d'époque
-(et lui seul),
-que `reset-epoch` tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire `reset-epoch` ; sinon le
-démarrage crée le fichier.
+partagée sur tous les nœuds qui la partagent, **puis** supprimer le fichier d'époque (et lui seul),
+que `reset-epoch` tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire
+`reset-epoch` ; sinon le démarrage crée le fichier.
 
 **Reprise.** Changer de clé partagée sur tous les nœuds qui la partagent, puis :
 
