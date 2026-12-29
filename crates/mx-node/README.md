@@ -45,9 +45,11 @@ le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les 
 l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
-lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Un tube
-déjà plein au démarrage, lui, bloque encore le nœud, et `SIGTERM` reste alors sans effet : lire la
-sortie, ou `kill -9`. Une ligne que la sortie refuse (tube fermé) est perdue sans être comptée.
+lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Il sort
+avant les lignes encore en attente (64 au plus), qui sont anciennes et sans date : un « reçu il y a
+3 s » lu alors ne décrit pas l'état présent. Un tube déjà plein au démarrage, lui, bloque encore le
+nœud, et `SIGTERM` reste alors sans effet : lire la sortie, ou `kill -9`. Une ligne que la sortie
+refuse (tube fermé) est perdue sans être comptée.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
 Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Une sortie
