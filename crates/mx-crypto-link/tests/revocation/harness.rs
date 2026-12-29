@@ -310,8 +310,8 @@ impl World {
         self.listen(side, peer);
     }
 
-    /// Ouvre le lien sans rien demander avant : la règle reprend à l'ouverture de session.
-    pub(crate) fn listen(&mut self, side: usize, peer: usize) {
+    /// Ouvre le lien sans la demande d'avant l'ouverture ; les suivantes s'appliquent.
+    fn listen(&mut self, side: usize, peer: usize) {
         let air = Air::default();
         let (seed, neighbor) = (self.seeds[side], node_of(self.seeds[peer]));
         let link = match self.mode {
