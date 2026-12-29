@@ -648,6 +648,7 @@ fn after_a_reset_a_node_takes_back_from_its_neighbor_revocation_included() {
     let journal_b = files[1].with_file_name("journal.redb");
     let mut at_b = RedbStore::open(journal_b, "t1", key(NODE_B)).expect("journal");
     at_b.insert(revoked.clone()).expect("insertion");
+    at_b.commit().expect("validation");
     drop(at_b);
     // `a` la reçoit de `b` : ainsi elle est dans son journal avant le dégât.
     let received = (0..5).any(|turn| {
