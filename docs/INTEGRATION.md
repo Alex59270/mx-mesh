@@ -1421,30 +1421,36 @@ link.poll(now)?;
 #### Fermer le lien d'un voisin révoqué (`Engine::is_revoked`)
 
 Pour un hôte qui pilote le moteur lui-même, quel que soit le chiffrement du lien. `mx` ne ferme
-rien seul. La clé à demander est celle du voisin configuré sur le lien.
+rien seul. La clé à demander est celle du voisin configuré sur le lien. La réponse est fausse tant
+qu'aucune révocation de cette clé ne compte, signatures insuffisantes et quota du signataire
+dépassé compris.
 
 1. **Quand demander** : avant d'ouvrir le lien, une fois le journal relu dans le registre ; en
    `noise`, au retrait de `Opened` ou de `Replaced`, avant `LinkUp` ; après **chaque** événement
    traité, `LocalWrite` et `Tick` compris, pour chaque voisin dont le lien est ouvert, poignée de
    main en cours comprise.
 2. **Dans quel ordre** : exécuter toutes les actions rendues, puis demander, puis `LinkDown`, puis
-   détruire le lien, sans attendre que sa file se vide.
+   détruire le lien, sans attendre que sa file se vide. Des actions rendues par l'événement qui
+   apprend la révocation peuvent donc encore partir vers ce voisin.
 3. **Ensuite** : ne plus donner au moteur aucune trame de ce voisin. `LinkDown` ne suffit pas :
    `FrameReceived` ne vérifie pas que le lien est ouvert. Les trames déjà données, mises de côté
-   faute de budget de vérification, sont encore traitées.
+   faute de budget de vérification, sont encore traitées et peuvent être publiées.
 4. **Rouvrir** : seulement si la réponse redevient fausse, ce qui arrive (administrateur
    signataire révoqué à une date antérieure, quota) ; redemander de temps en temps.
 5. **Clé partagée** : fermer arrête l'échange avec ce nœud, mais il garde la clé. Seul son retrait
    partout (`remove_key`) l'exclut : sinon il peut lire le trafic qu'il capte et se faire passer
    pour un voisin (D-197).
-6. **Ce que le nœud révoqué garde** : dans tous les modes, ce qu'il a déjà reçu. En `noise`, rien
-   de plus : il n'a pas les clés des sessions entre les autres nœuds. En clé partagée, la clé
-   (point 5). En `external`, `mx` n'authentifie rien : son exclusion relève de la radio ou du VPN.
+6. **Ce que le nœud révoqué garde** : dans tous les modes, ce qu'il a déjà reçu. En `noise`,
+   aucune clé ne lui ouvre les liens entre les autres nœuds : il n'a pas les clés de leurs
+   sessions. En clé partagée, il garde la clé (point 5). En `external`, `mx` n'authentifie rien :
+   son exclusion relève de la radio ou du VPN.
    Tant qu'un autre voisin n'a pas appris la révocation, ou ne ferme pas ses liens (façade,
    `mx-node`), le nœud révoqué continue de recevoir par lui.
 7. **Prix** : ce qui attendait pour ce voisin est jeté, et il peut ne pas apprendre sa révocation
-   par ce lien. Si la révocation porte une date future, le lien ferme quand même aussitôt : ses
-   écritures encore valables jusque-là ne passent plus par ce nœud.
+   par ce lien. Si la révocation porte une date future, le lien ferme quand même aussitôt : ce nœud
+   ne reçoit plus par ce lien les écritures que ce voisin peut encore faire valablement jusque-là.
+   Restent les trames déjà données au moteur (point 3) ; par un autre voisin, ces écritures peuvent
+   encore arriver.
 
 ### Stockage au repos (D-157)
 

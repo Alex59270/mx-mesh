@@ -177,10 +177,10 @@ impl<
     /// Vrai si le registre tient `key` pour révoquée : la question qu'un hôte pose sur son voisin
     /// pour décider de fermer le lien (`docs/INTEGRATION.md` §9).
     ///
-    /// Faux pour une clé que le registre ne connaît pas, et tant que les signatures ne suffisent
-    /// pas. Vrai dès que la révocation compte, même si son horizon est dans le futur : l'horloge
-    /// n'entre pas dans la réponse. Un enrôlement absent, expiré ou fait par un administrateur
-    /// révoqué n'est pas une révocation.
+    /// Faux tant qu'aucune révocation de cette clé ne compte, signatures insuffisantes et quota
+    /// du signataire dépassé compris. Vrai dès qu'une révocation compte, même si son horizon est
+    /// dans le futur : l'horloge n'entre pas dans la réponse. Un enrôlement absent, expiré ou fait
+    /// par un administrateur révoqué n'est pas une révocation.
     ///
     /// La réponse peut **redevenir fausse**, par exemple si le signataire est révoqué à une date
     /// antérieure ou si son quota de révocations seul écarte la clé : ne pas la retenir.
