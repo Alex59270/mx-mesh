@@ -614,7 +614,9 @@ fn a_queue_full_of_unknown_names_does_not_stop_the_reading_of_the_name_hint() {
     node.step(at(START_MS)).expect("b");
     assert!(host.published().is_empty(), "64 formes en attente d'un nom");
 
-    for now in START_MS + 1..START_MS + 20 {
+    // Les demandes en attente sont limitées par les jetons du lien : les 64 noms arrivent en une
+    // quarantaine de millisecondes.
+    for now in START_MS + 1..START_MS + 50 {
         let answers: Vec<_> = wire.outbox.borrow_mut().drain(..).collect();
         sender.inbox.borrow_mut().extend(answers);
         sender.node.step(at(now)).expect("a");

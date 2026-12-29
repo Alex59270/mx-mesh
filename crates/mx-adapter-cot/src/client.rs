@@ -301,7 +301,12 @@ fn tls_connector(
                 .write_all(event.as_bytes())
                 .map_err(|error| ClientFailure::Io(error.kind()))?;
         }
-        Ok(TlsLink::new(tls, socket))
+        let link = TlsLink::new(tls, socket);
+        Ok(if shared.publication.is_some() {
+            link.publishing()
+        } else {
+            link
+        })
     }
 }
 

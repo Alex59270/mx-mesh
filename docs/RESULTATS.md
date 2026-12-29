@@ -1924,6 +1924,9 @@ par opération sécurisée à `k = 2`.
   `cargo run --release -p mx-sim --example mesures_custody`, `MX_SEEDS=30` par défaut ;
   sortie `target/mesures/custody/resultats.txt`). Les mesures comptent des octets, pas une
   horloge : elles sont déterministes par graine, seul le binaire change avec le commit.
+  Depuis #490, l'exemple compte les octets d'accusés par les métriques du moteur, composites
+  comprises et sans l'en-tête de trame : son rejeu ne redonne plus ces valeurs (voir « Attente des
+  accusés de garde », #490).
 - Scénario : trois moteurs (`A` auteur, `G1` et `G2` gardiens) munis de `StaticPolicy`
   (`k = 2`, gardiens déclarés `[G1, G2]` pour l'auteur, `[G1, G2]` pour chaque gardien),
   registre du théâtre `t1` enrôlant les trois clés ; `A` écrit `100 + (graine mod 5)`
@@ -4872,6 +4875,12 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   le parent n'est plus redonné ni admis (D-028, D-138). `b` publie la dernière valeur d'avant
   l'horizon, sans accord jusqu'à la fin. Il apprend seulement qu'une trame attend des références.
   Défaut connu : L-32 (`docs/LIMITES.md`), suivi par `#521`.
+- **Depuis `#488`** (le tableau ci-dessus date d'avant) : les réveils du moteur ne tombent plus aux
+  mêmes instants, ce qui change ce que `a` a reçu à 130 s. 11 graines sur 30 convergent. Sur les
+  graines 1 à 300 : 103 contre 109 avant `#488` ; 65 réussissent avant seulement, 59 après
+  seulement (test des signes, p = 0,65 : écart compatible avec le hasard). Des deux côtés, les
+  600 exécutions échouent si et seulement si `a` a écrit sur une écriture retirée. Les autres
+  lignes du tableau n'ont pas été remesurées.
 - Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
   graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
   est couvert par `#521` (L-32).
@@ -5176,4 +5185,281 @@ En IPv6, les en-têtes IP coûtent 20 o de plus (calculé) ; non mesuré.
 ```sh
 cargo test --locked -p mx-transport-zenoh --test overhead -- --test-threads=1 --nocapture
 cargo test --locked -p mx-transport-zenoh --test quic
+```
+
+## Réconciliation bornée par unité de temps (#488, 2026-12-28)
+
+Avant : `6057b46` (`main`) ; après : `7d44726`. Même machine.
+
+**Rattrapage d'un écart de 2 000 opérations** (`mx-sim`, **temps simulé**, médiane des graines en
+secondes, formes `obs` / `state-10`) :
+
+| profil (graines) | avant | après |
+|---|---:|---:|
+| S1, 1 kbit/s, 200 o (5) | 4 507 / 5 527 | 4 510 / 5 038 |
+| S2, 9,6 kbit/s, pertes en rafales, 200 o (12) | 7 209 / 7 567 | 7 453 / 7 011 |
+| IP 10 Mbit/s, 200 o (5) | 10 / 10 | 10 / 10 |
+| IP 10 Mbit/s, 1 200 o (5) | 66 / 66 | 36 / 36 |
+
+Critère (au plus 10 % plus lent sur S1 et S2, en médiane) : tenu, au pire +3,4 % (S2, `obs`).
+Graine par graine, S2 (deux formes) va de −24 % à +22 %.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 418 056 | 421 648 | +3 592 |
+| pic de pile, `12×20` (o, plafond 24 Ko) | 21 028 | 21 428 | +400 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 308 | +120 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+Les chiffres **simulés** de D-241 et de L-27 sur la file d'envoi d'un lien sans crédit et sur
+l'attente d'une demande de parents viennent de sondes non publiées : aucune commande du dépôt ne
+les rejoue.
+
+**Corrections de relecture** (avant `251b7d5`, après `8db2d76`, mêmes commandes, arbres extraits à
+des chemins de même longueur) : Flash du moteur 422 072 → 422 308 o (+236 ; la base diffère de
+424 o de la ligne ci-dessus, mesurée à un autre chemin), pic de pile `12×20` 21 428 → 21 420 o,
+trame par trame 20 308 o et pic de tas 208 444 o inchangés. Le rattrapage n'a pas été remesuré.
+
+```sh
+# Rattrapage : à la base, l'exemple est copié dans un arbre extrait du commit.
+cargo run --release -p mx-sim --example mesures_ecart
+# Flash : dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+# Pile, pour chacun des deux commits :
+MX_SHA=$sha MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_SHA=$sha MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```
+
+## Attente des accusés de garde : S2 avec garde `k = 2` (#490, D-204, 2026-12-28)
+
+**Tout est simulé** (`mx-sim`, `S2-garde-k2-9k6-burst`). Code mesuré : `d5f0c1c`. À refaire après
+#489, qui change les demandes de parents.
+
+**Verdict.** Le défaut est **0** (choix de l'utilisateur, 2026-12-28) et le réglage
+`custody_ack_delay` reste. Contre une attente nulle, sur 30 graines et jusqu'à l'horizon du
+scénario, 1 s retire 25 % des signatures d'accusés et 19 % de leurs octets (30 graines sur 30), mais
+le délai médian avant `Secured` monte : écart apparié médian de +2,2 s (les médianes du tableau
+passent de 21,2 à 30,5 s), 22 graines sur 30, test des signes p = 0,016. D-204 attendait au plus
+1 s. Les octets totaux (−1,8 %, p = 0,10) et le pire délai (p = 0,59) ne sont pas tranchés. 100 ms
+ne regroupe rien ; 500 ms regroupe moins et retarde autant ou plus (écart apparié +4,1 s).
+
+**Retour après coupure sous 15 % de pertes** (**simulé**, banc non publié : aucune commande du
+dépôt ne le rejoue ; 20 graines de pertes, une durée de coupure, base `d5947f5`). Avec 1 s,
+`Routine` reçues sur 1 680 : médiane 431 → 419,5, moins bonne sur 15 graines (p = 0,041). Avec le
+défaut 0 : 431 → 429,5, écart apparié médian nul, 5 graines moins bonnes, 7 meilleures, 8 égales
+(p = 0,77). Les 16 `Flash` arrivent dans les trois cas. Une baisse plus petite n'est pas exclue.
+
+Chaque case : médiane / pire des graines. Délais : médiane et pire par opération, chez l'auteur,
+de l'écriture au premier `Secured`. Un accusé émis porte une signature.
+
+30 graines (1 à 30), jusqu'à l'horizon (30 min) :
+
+| attente | octets émis | octets d'accusés | signatures d'accusés | délai médian (s) | pire délai (s) | réémissions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 ms | 149 310 / 162 148 | 17 048 / 20 819 | 166 / 206 | 21,2 / 61,7 | 340 / 814 | 126 / 210 |
+| 100 ms | 151 493 / 187 721 | 17 227 / 21 153 | 168 / 208 | 21,3 / 104,7 | 358 / 658 | 130 / 215 |
+| 500 ms | 149 453 / 182 704 | 15 073 / 17 279 | 143 / 162 | 35,8 / 78,3 | 409 / 621 | 143 / 193 |
+| 1 000 ms | 147 242 / 165 609 | 13 744 / 16 142 | 125 / 150 | 30,5 / 80,6 | 329 / 579 | 139 / 198 |
+
+Les 62 écritures `state` finissent toutes `Secured`, à chaque graine et à chaque attente.
+
+5 graines du scénario (1 à 5), jusqu'à l'horizon :
+
+| attente | octets émis | octets d'accusés | signatures d'accusés | délai médian (s) | pire délai (s) | réémissions |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 ms | 149 371 / 154 290 | 16 930 / 19 122 | 165 / 188 | 20,0 / 33,5 | 319 / 658 | 127 / 137 |
+| 100 ms | 147 987 / 187 721 | 16 718 / 17 609 | 162 / 171 | 19,6 / 47,7 | 366 / 399 | 116 / 146 |
+| 500 ms | 143 223 / 148 517 | 15 177 / 17 279 | 143 / 162 | 40,1 / 43,5 | 447 / 621 | 134 / 146 |
+| 1 000 ms | 146 027 / 148 567 | 15 064 / 15 350 | 139 / 142 | 42,4 / 72,9 | 303 / 562 | 136 / 163 |
+
+Arrêtée 10 s après la convergence, la même simulation censure les délais (60 opérations sur 62
+sécurisées en médiane à 1 000 ms contre 61 à 0 ms, non tranché) ; sur 30 graines, les signatures
+d'accusés y baissent de 24 % et le délai médian apparié monte de 1,4 s (p = 0,043).
+
+La mesure 38 (`mesures_custody`) avance désormais son horloge de 100 ms par tour, sans perte ni
+délai de lien (30 graines, défaut 0) : 75,84 o d'accusés par opération sécurisée en groupes de 5,
+72,75 o en rafale ; tout est sécurisé en 2,1 s et en 1,0 s en médiane. Elle compte les octets
+d'accusés des métriques du moteur, qu'ils partent seuls ou dans une composite, sans l'en-tête de
+trame : ces valeurs ne se comparent pas octet pour octet aux 67,84 o de la tranche 5, qui viennent
+de trames entières et d'un harnais à horloge arrêtée.
+
+```sh
+cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored --nocapture
+MX_SEEDS=30 cargo test --release -p mx-sim --test custody measure_degraded_link -- --ignored \
+  --nocapture
+sh scripts/mesures-custody.sh
+```
+
+### Flash et pile de classe 0 (#490, avant `d5947f5`, après `e70c15d`)
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 422 456 | 423 716 | +1 260 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 420 | 21 556 | +136 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 308 | 20 372 | +64 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+```sh
+# Flash : dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+# Pile, dans chacun des deux arbres :
+MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```
+
+### Flash et pile de classe 0 de la chaîne (#488 et #490, avant `0ffe545`, après `63d6a63`)
+
+Avant : `main` ; après : la chaîne avec `main` reprise, code de D-251 compris. Mêmes commandes.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 418 440 | 423 692 | +5 252 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 028 | 21 572 | +544 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 188 | 20 372 | +184 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+## Fusion `state` après une coupure : parcours arrêté aux opérations tenues (#636, 2026-12-28)
+
+Avant : `46b0373` ; après : `e6460bb`. N : historique commun ; m : écritures de chaque côté pendant
+la coupure, en une chaîne par côté. Les écritures du pair sont intégrées après celles du nœud.
+
+**Lectures de parents** demandées par la fusion seule (`mx-crdt`, journal en mémoire) pour
+intégrer les écritures du pair. Comptes déterministes, hors lectures du reste du moteur.
+
+| Type, N, m nœud, m pair | Lectures avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 61 770 | 1 000 |
+| registre, 10 000, 60, 60 | 601 770 | 10 000 |
+| registre, 10 000, 1 000, 1 000 | 10 499 500 | 10 000 |
+| ensemble, 10 000, 60, 60 | 300 930 | 10 030 |
+| dictionnaire, 10 000, 60, 60 | 601 770 | 10 000 |
+| un seul côté : registre, 10 000, 0, 2 000 | 2 000 | 0 |
+| un seul côté : ensemble, 10 000, 0, 2 000 | 3 000 | 1 000 |
+| un seul côté : dictionnaire, 10 000, 0, 2 000 | 2 000 | 0 |
+
+Quand les deux côtés ont écrit, la première écriture du pair redescend l'historique commun
+(environ N lectures), avec ou sans la borne. Quand un seul côté écrit, le pair émet 2 001
+écritures (ce que l'outil affiche) et le tableau en compte 2 000 : la première charge l'état, hors
+mesure.
+
+**Flash de classe 0** (`scripts/mesure-taille-classe0.sh`, D-207, Windows, `rustc 1.101.0`) :
+418 040 o avant et après, écart nul.
+
+La CI (Linux) donne 418 368 o sur `46b0373`, sur `main` `0ffe545` et sur `777253f` : écart nul
+aussi.
+
+**Temps** entre la remise de la première écriture mesurée du pair et la publication d'une alerte
+`Flash` placée derrière elles, moteur complet, **journaux `redb` en mémoire (`/dev/shm`)** : le coût
+des écritures disque est exclu. 2026-12-28, Dell (Linux, 8 cœurs), 5 passages, avant et après
+alternés, `nice 19`, charge de la machine (1 min) de 4,4 à 5,9, et de 6,5 à 8,2 sur 5 et 15 min.
+Machine partagée, pas au calme. Médiane (min à max), en ms. Pas de p99 sur 5 passages.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 1 000, 60, 60 | 28,3 (25,1 à 30,5) | 10,5 (8,6 à 12,1) |
+| registre, 10 000, 60, 60 | 289 (254 à 342) | 17,1 (14,9 à 28,3) |
+| registre, 10 000, 1 000, 1 000 | 5 171 (4 320 à 5 348) | 177 (151 à 187) |
+| ensemble, 10 000, 60, 60 | 166 (153 à 175) | 18,1 (16,7 à 18,3) |
+| dictionnaire, 10 000, 60, 60 | 302 (297 à 344) | 17,0 (14,9 à 17,9) |
+
+Deux côtés : les plages avant et après ne se recouvrent pas.
+
+**Un seul côté qui écrit, machine au calme.** Même jour, même Dell, 21:30 à 21:32, 5 passages
+alternés, `nice 19`, charge (1 min) de 0,85 à 0,96, binaires construits sur `178a9ca` avec la
+vérification d'insertion, journaux en mémoire. Médiane (min à max), en ms.
+
+| Type, N, m nœud, m pair | avant | après |
+|---|---:|---:|
+| registre, 10 000, 0, 2 000 | 280 (276 à 288) | 275 (274 à 277) |
+| ensemble, 10 000, 0, 2 000 | 286 (282 à 299) | 278 (275 à 281) |
+| dictionnaire, 10 000, 0, 2 000 | 289 (278 à 297) | 281 (278 à 283) |
+
+Le rapport après sur avant, passage par passage, a une médiane de 0,97 à 0,98 et va de 0,94 à 1,02 :
+ce cas n'est pas ralenti. Un passage précédent sous charge donnait des plages trop dispersées pour
+le dire ; ses chiffres à un seul côté ne sont pas retenus.
+
+Les binaires des temps à deux côtés ne vérifiaient pas que chaque écriture du pair était
+insérée ; l'outil le vérifie désormais, et le passage sur PC ci-dessous, avec la vérification,
+est allé au bout.
+
+**Part du disque.** Un seul passage sur un PC Windows, journaux sur disque, après le changement
+seulement : ordre de grandeur, pas une mesure. « Insertions seules » : les mêmes écritures dans un
+journal identique, sans moteur.
+
+| Type, N, m nœud, m pair | Remise à alerte, ms | Insertions seules, ms |
+|---|---:|---:|
+| registre, 10 000, 1 000, 1 000 | 2 686 | 2 416 |
+| registre, 10 000, 60, 60 | 193 | 136 |
+| un seul côté : registre, 10 000, 0, 2 000 | 5 595 | 5 144 |
+
+Sur disque, les insertions font l'essentiel du temps : environ 2,4 ms par écriture ici. Les 57 à
+99 ms que #636 donne après remède pour (10 000, 1 000) viennent d'un essai non publié : son
+montage n'est pas connu et l'écart avec lui n'est pas expliqué.
+
+**Pile et Flash sur Renode** (`scripts/mesures-mcu.sh`, `12x20`, graine 1, `CountingSigner`,
+nRF52840 émulé, Dell) :
+
+| classe 0 (o) | `46b0373` | `178a9ca` | écart |
+|---|---:|---:|---:|
+| pic de pile, plafond 24 576 | 21 028 | 21 028 | 0 |
+| Flash, corpus compris | 430 072 | 429 960 | −112 |
+
+Le banc `MX_FEATURES=profondeur` (pic trame par trame) n'a pas été rejoué.
+
+```sh
+# Lectures seules ; sans la variable, la même commande mesure aussi les temps, sur des journaux
+# `redb` dans `MX_DIR`. « Avant » : l'outil n'existe pas sur la base ; garder cet arbre et y
+# remettre le parcours d'origine, puis le rétablir.
+#   git show 46b0373:crates/mx-crdt/src/causal.rs > crates/mx-crdt/src/causal.rs
+#   git checkout crates/mx-crdt/src/causal.rs
+MX_LECTURES_SEULES=1 cargo run --release --locked --manifest-path tools/mesure-alloc/Cargo.toml \
+  --bin mesure_coupure
+sh scripts/mesure-taille-classe0.sh
+MX_SHA=<sha> MX_RENODE_BIN=renode MX_CASES=12x20 sh scripts/mesures-mcu.sh target/mesures/mcu636/<sha>
+```
+
+## Sortie vers TAK : attente du fil avant d'écrire (#638, 2026-12-28)
+
+Un client qui publie attendait jusqu'à 250 ms sur la lecture avant de prendre un objet à écrire. Sur
+une session ouverte sans rien à écrire, il attend désormais 20 ms. **Il consomme plus au repos.**
+
+### Conditions
+
+- Ligne de base `0ffe545`, méthode `7050000`. Linux 7.0, Intel Xeon E3-1505M v6 (8 fils), rustc
+  1.101.0, profil `release`, `nice 19`. Portable de développement, charge non isolée : moyenne sur
+  1 min de 0,2 à 3,9 selon le passage (détail dans la synthèse du script).
+- Vrai client, serveur TLS sur la boucle locale. Le chronomètre va de `Adapter::publish` au
+  déchiffrement par le serveur : ni le moteur avant `publish`, ni le réseau.
+- Passages de 60 s, base et méthode en alternance : 3 et 3 pour `latence` (un événement isolé,
+  20 à 270 ms après le précédent), 2 et 2 pour `charge` (200 événements par seconde sur
+  64 entités) et `repos` (connecté, sans trafic). La graine des instants de `latence` est le numéro
+  du passage ; `charge` et `repos` ne tirent rien au hasard.
+- Processeur et réveils : ceux du seul fil `mx-cot-client` (`/proc`).
+- Un contrôle préalable, base contre elle-même (5 et 5 passages isolés), donne moins de 2 ms
+  d'écart sur la médiane et 0,5 ms sur le p99.
+
+### Résultats
+
+| série | version | n | médiane (ms) | p99 (ms) | max (ms) | processeur du fil (ms/s) | réveils/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| isolé | base | 659 | 121,11 | 256,51 | 257,77 | 0,61 à 1,02 | 7,5 |
+| isolé | méthode | 1 135 | 12,54 | 22,98 | 24,17 | 2,60 à 4,25 | 53 |
+| charge | base | 24 000 | 129,65 | 254,45 | 260,56 | 33,0 à 36,3 | 202 |
+| charge | méthode | 24 000 | 12,48 | 23,13 | 25,10 | 37,7 | 228 |
+| repos, publication | base | | | | | 0,21 à 0,24 | 3,9 |
+| repos, publication | méthode | | | | | 1,41 à 2,32 | 47 |
+| repos, sans publication | base | | | | | 0,13 à 0,19 | 3,9 |
+| repos, sans publication | méthode | | | | | 0,13 à 0,20 | 3,9 |
+
+Médiane divisée par environ 10. Au repos, un client qui publie passe d'environ 0,23 à 1,4 à 2,3 ms
+de processeur par seconde (0,14 à 0,23 % d'un cœur) et de 4 à 47 réveils. En charge, le surcoût de
+processeur est de l'ordre de la dispersion entre passages. Arrêt d'un client qui publie, au repos :
+177 ms dans les 2 passages de la base, 6 et 10 ms avec la méthode ; l'arrêt tombe toujours au même
+moment du cycle, ce n'est donc pas une valeur typique.
+
+**Non mesuré** : Raspberry Pi et appareils sur batterie (à revoir), Windows, un vrai serveur TAK,
+la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au pas supérieur).
+
+```sh
+PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
 ```

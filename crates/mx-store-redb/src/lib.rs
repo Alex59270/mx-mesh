@@ -18,6 +18,7 @@ use mx_core::{
 use mx_ports::{Inserted, Store, StoreError, SyncDigest, SyncKey, SyncRange};
 use mx_registry::RESERVED_CELL;
 use mx_store_mem::MemStore;
+use redb::backends::FileBackend;
 use redb::{
     Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError,
     WriteTransaction,
@@ -70,6 +71,14 @@ impl RedbStore {
     /// cellule `_mx` sont revérifiées. Un journal refusé à la lecture garde ses octets : rien n'y
     /// est écrit avant qu'il soit accepté. Un fichier `<path>.lock` est créé à côté.
     ///
+    /// Sous Unix, le journal et `<path>.lock` sont créés sans aucun droit pour le groupe ni pour
+    /// les autres : en 0600, ou moins si l'`umask` en retire au propriétaire. Un journal existant
+    /// garde ses droits et s'ouvre tel quel : s'il est plus ouvert, faire `chmod 600` sur lui et
+    /// sur les `<path>.damaged-N`. Un `<path>.lock` existant est ramené à 0600, sauf s'il est un
+    /// lien symbolique, s'il a un autre nom ou si le système le refuse ; `Ok` ne dit donc pas
+    /// qu'il est privé. Sous Windows, ces fichiers reçoivent les droits que leur donne leur
+    /// dossier, sans contrôle.
+    ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
     /// une ligne abîmée, pas une modification volontaire : qui écrit le fichier peut la
     /// recalculer, et une opération hors `_mx` est alors rendue telle qu'écrite, sans contrôle de
@@ -83,7 +92,9 @@ impl RedbStore {
     ///
     /// Une variante de [`RedbOpenError`] ; [`RedbOpenError::is_damaged`] dit si le journal est
     /// abîmé. Une erreur de lecture du support rend [`Io`](RedbOpenError::Io), jamais un journal
-    /// abîmé. Un dossier parent qui ne se force pas sur le disque est une erreur.
+    /// abîmé. Un dossier parent qui ne se force pas sur le disque est une erreur. Sous Unix, un
+    /// `<path>.lock` qui n'est pas un fichier ordinaire rend
+    /// [`LockNotAFile`](RedbOpenError::LockNotAFile).
     pub fn open(
         path: impl AsRef<Path>,
         theatre: &str,
@@ -117,6 +128,8 @@ impl RedbStore {
     /// transmette. Le journal neuf garde l'avertissement jusqu'à
     /// [`acknowledge_reset`](Self::acknowledge_reset).
     ///
+    /// Sous Unix, le journal neuf et l'ancien fichier conservé ont les droits de l'ancien journal.
+    ///
     /// `Ok` ne dit pas que toutes les opérations `_mx` ont été reprises, ni que le fichier abîmé
     /// était un journal de ce nœud. Seules les `_mx` dont le nom porte `theatre` sont reprises. Si
     /// le fichier est vide ou que `redb` ne l'ouvre pas, aucune ne l'est.
@@ -128,7 +141,8 @@ impl RedbStore {
     /// # Errors
     ///
     /// Une variante de [`RedbOpenError`]. Rien n'est conservé ni remplacé si le journal est sain
-    /// ([`NotDamaged`](RedbOpenError::NotDamaged)), absent, déjà ouvert ou inaccessible, si c'est
+    /// ([`NotDamaged`](RedbOpenError::NotDamaged)), absent, déjà ouvert ou inaccessible, si son
+    /// verrou est refusé comme par `open`, si c'est
     /// un fichier sain d'un autre théâtre, d'un autre nœud ou de version inconnue, ou une base
     /// `redb` sans les tables d'un journal, même vide. De même pour une erreur de lecture du
     /// support pendant le jugement ou la reprise ([`Io`](RedbOpenError::Io)). Une erreur de disque
@@ -314,7 +328,11 @@ fn blank_beside(
 ) -> Result<(PathBuf, Database), RedbOpenError> {
     let new = files::beside(path, ".new");
     files::discard(&new)?;
-    let database = Database::create(&new).map_err(redb::Error::from)?;
+    // Créé ici : `redb` laisserait à l'`umask` le choix de ses droits.
+    let file = files::create_private(&new)?;
+    let database = Database::builder()
+        .create_with_backend(FileBackend::new(file))
+        .map_err(redb::Error::from)?;
     initialise(&database, theatre, node)?;
     Ok((new, database))
 }
@@ -661,6 +679,24 @@ mod tests {
             assert_eq!(store.get(&new.id()), Ok(None));
             assert_eq!(store.latest_obs(old.op().id()), Ok(Some(old)));
         }
+    }
+
+    /// Le fichier mis en place par renommage garde les droits de sa création.
+    #[cfg(unix)]
+    #[test]
+    fn the_journal_prepared_beside_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = std::env::temp_dir().join(format!("mx-blank-{}", std::process::id()));
+        fs::create_dir_all(&directory).expect("dossier");
+
+        let prepared = blank_beside(&directory.join("journal"), "t1", PublicKey([7; 32]));
+        let (new, database) = prepared.expect("journal neuf");
+
+        let mode = fs::metadata(&new).expect("état").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        drop(database);
+        fs::remove_dir_all(directory).expect("retrait");
     }
 
     /// Dossier à soi qui porte le fichier neuf à mettre en place.

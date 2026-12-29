@@ -3738,9 +3738,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-164 : accusé de garde : préfixes de 16 o, HLC signé du gardien ; l'hôte apprend la sécurisation par une action
 
-- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme
-  et précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172 ;
-  amendée par D-204
+- **Statut** : acceptée (2026-12-19, cadrage de la tranche 5, choix de l'utilisateur) ; confirme et
+  précise D-159 ; complète D-028, D-051 et D-054 ; complétée par D-167, D-170 et D-172 ; amendée par
+  D-204 ; complétée par D-251
 - **Contexte** : D-159 oriente l'accusé de garde vers des préfixes d'`OpId` de 16 o et une
   empreinte de gardien de 4 o, à confirmer avant tout code `mx-custody`. Un accusé sans
   horodatage ne permet pas d'écarter les accusés forgés avec la clé volée d'un gardien révoqué.
@@ -4643,7 +4643,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-191 : file d'envoi et demandes de parents de la réconciliation, bornées par lien (#387)
 
 - **Statut** : acceptée (utilisateur, #387) pour le principe ; constantes mesurées ; précise D-181,
-  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202
+  D-189 et D-190 ; corrigée et complétée par D-192 ; amendée par D-202 ;
+  amendée par D-241
 - **Contexte** : le travail d'un lien était borné en messages reçus par fenêtre de `Tick`
   (`sync_messages_per_tick`), pas en ce que ces messages font émettre : un pair qui enchaîne des
   messages obtient, par message, autant d'opérations à envoyer et d'identifiants à demander que le
@@ -5144,7 +5145,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-202 : le travail du moteur est borné par unité de temps (L-27)
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193
+  l'utilisateur) ; amende D-131, D-190 et D-191 ; complète D-193 ;
+  amendée par D-241
 - **Contexte** : les plafonds sont remis à zéro à chaque `Tick`, et un travail en attente demande
   un `Tick` immédiat : ils ne bornent aucun débit. Sur un lien sans crédit, une réponse en file
   fait tourner le moteur à vide. Hors classe 0, le nombre de vérifications n'a aucun plafond,
@@ -5196,7 +5198,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-204 : accusés de garde regroupés, attente et garde plus robustes, `mx-sched` sur preuve
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 6b, choix de
-  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223
+  l'utilisateur) ; amende D-123, D-164 et D-170 ; complète D-141 et D-180 ; amendée par D-223 et
+  D-249 ; complétée par D-251
 - **Contexte** : un accusé de garde part dès sa première opération, donc rarement groupé : 13,2 %
   des octets émis en médiane, 15,7 % au plus, sur S2 avec garde (`#429`). À 9,6 kbit/s, une trame
   de 200 o prend environ 167 ms : une fenêtre de 50 à 150 ms ne regrouperait presque rien.
@@ -6115,6 +6118,53 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : `noise` est livré et relu (`#472` fermée), ou si le premier essai réel
   montre qu'un hôte a émis en clair faute d'avoir choisi un mode.
 
+## D-241 : réconciliation : dette d'octets, demandes fusionnées, lien sans crédit et file d'envoi
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur, #488) ; amende D-191 et D-202
+- **Contexte** : les plafonds de D-191 bornaient un `Tick`, pas un débit (L-27). D-202 écartait le
+  seau d'octets, le crédit s'en chargeant ; mais le crédit ne borne pas la file d'un lien qui en
+  reçoit plus qu'il n'en sort, et un lien sans crédit (D-193) n'a aucune autre borne. D-191 ne
+  traitait pas les doublons. Le moteur ne vide plus l'ordonnanceur à chaque événement : il ne le
+  vide que dans la limite du crédit du lien ; la file du transport lui reste invisible (D-190).
+- **Décision** :
+  - **seau d'octets** par lien, avec dette : les octets de corps des opérations que la
+    réconciliation envoie sont payés à ce seau, de rafale `sync_frames_per_tick` fois le budget du
+    lien, rempli en `sync_refill`. Un message part en entier : aucune opération n'est écartée faute
+    d'octets, et le seau peut finir endetté. Le message de réconciliation suivant du lien n'est
+    traité que quand la dette est payée et qu'une trame tient de nouveau. Une demande de parents
+    arrivée après lui sur ce lien passe après lui, sauf si elle rejoint une demande plus ancienne ;
+    elle n'attend pas la dette elle-même ;
+  - **reprise** : une opération n'étant plus écartée faute d'octets, seul un identifiant non
+    demandé, parmi ce qui est écarté, garde la session utile (D-189) et ramène la période à
+    `sync_period` (D-192) ;
+  - **demandes de parents** : celles qui attendent sur un même lien sont fusionnées, jusqu'à 8
+    références par demande ;
+  - **doublons** : une opération déjà en file d'un lien n'y est pas remise, ni une réponse (de
+    réconciliation ou de nom) ou une demande de parents de mêmes octets ; la priorité est relevée si
+    la nouvelle est plus haute, jamais abaissée. Limite : des réponses ou des demandes qui diffèrent
+    les unes des autres s'accumulent toujours dans la file d'un lien sans crédit ;
+  - **lien sans crédit** : les réponses de parents `Routine` ne sont plus versées dans la file
+    d'envoi ; la réconciliation continue, et rien de ce qui est déjà en file n'y est remis ;
+  - **limite acceptée pour le MVP** (choix de l'utilisateur, 2026-12-28, #488) : un voisin fautif
+    ou hostile qui annonce chaque fois des identifiants différents, pendant que notre lien ne peut
+    plus émettre, fait grossir la file (L-27 ; chiffres simulés). Une vraie limite de taille est
+    prévue après le MVP ; aucun seuil nouveau d'ici là.
+- **Alternatives écartées** : pas de seau d'octets, le crédit s'en chargeant (D-202) ; écarter,
+  faute d'octets, les opérations et leurs descendants, avec un plafond par classe de priorité
+  (D-191) ; laisser les doublons (D-191).
+- **Conséquences** : sur un lien au crédit désactivé (UDP sans débit déclaré, D-196), le seau
+  d'octets borne les opérations que la réconciliation envoie ; les réponses aux demandes de parents
+  ne le paient pas : elles sont bornées par le nombre de travaux par `sync_refill` (8 références au
+  plus par demande) et par la place de leur file, sans limite d'octets. Une demande de parents, donc
+  une alerte qui en dépend, peut attendre derrière un message que la dette retient : mesuré en
+  simulation au pire 0,18 s en rattrapage honnête à 1 200 o, et 2,8 s avec 16 messages rejoués
+  d'affilée ; quand aucune demande en attente n'a plus de place et que la file du lien contient déjà
+  `sync_messages_per_tick` travaux, ce qui ne tient pas est jeté et le voisin doit le redemander. Le
+  code ajouté compte dans les 450 Ko de Flash de D-194 (+3 592 o, mesuré sur émulateur).
+- **On y revient si** : la file d'envoi d'un lien met à court de mémoire un nœud dont tous les
+  voisins suivent le protocole, sur une carte ou en simulation ; ou le rattrapage S2 devient plus
+  lent de plus de 10 % en médiane qu'avant `#488`.
+
 ## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
 
 - **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
@@ -6146,7 +6196,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-243 : les tranches 6b, 7a, 8 et 9a sont conduites en parallèle
 
-- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133
+- **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-133 ;
+  amendée par D-257
 - **Contexte** : D-133 et `docs/PLAN.md` §1 donnent l'ordre `6b → (7a ∥ 8) → 9a`. Dans les faits,
   les quatre tranches avancent en même temps, chacune avec son PRD (`#483`, `#537`, `#467`,
   `#179`), sans décision qui le dise.
@@ -6205,6 +6256,34 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : S3 converge sur 30 graines après `#521`, ou une écriture d'après l'horizon
   reste visible dans un scénario.
 
+## D-249 : les accusés de garde ne sont plus retardés par défaut
+
+- **Statut** : acceptée (2026-12-28, `#490`, choix de l'utilisateur) ; amende D-204
+- **Contexte** : D-204 fait attendre un accusé de garde 1 s au plus pour le regrouper, valeur à
+  confirmer par une mesure. La mesure ne la confirme pas. Simulé sur S2 avec garde, à 9,6 kbit/s,
+  30 graines, 1 s contre 0 :
+  - 25 % de signatures d'accusés et 19 % de leurs octets en moins ;
+  - octets émis au total : −1,8 %, écart non prouvé (p = 0,10) ;
+  - délai médian avant « sécurisé » : 30,5 s contre 21,2 s, soit +2,2 s en écart apparié
+    (p = 0,016), alors que D-204 annonçait 1 s au plus.
+- **Décision** :
+  - `EngineConfig::custody_ack_delay` vaut 0 par défaut, dans les deux profils : un accusé part au
+    `Tick` suivant, et seuls ceux déjà en attente à ce `Tick` sont regroupés ;
+  - le réglage reste : un hôte qui veut économiser des signatures le met, par exemple, à 1 s ;
+  - le reste de D-204 ne change pas : un lot plein ou un accusé `Flash` part aussitôt, et un
+    `LinkUp` ne repousse plus une échéance déjà fixée.
+- **Alternatives écartées** : garder 1 s (gain sur les signatures, mais état « sécurisé » plus
+  tardif) ; 100 ms (ne regroupe rien) ; 500 ms (regroupe moins que 1 s et retarde autant ou plus) ;
+  retirer le réglage.
+- **Conséquences** : un gardien signe plus souvent qu'avec 1 s : 166 accusés contre 125 en médiane
+  sur 30 min simulées. Au retour d'une coupure sous 15 % de pertes, le regroupement à 1 s coûtait
+  2,7 % des écritures `Routine` reçues ; à 0, aucun écart n'est mesuré avec la version d'avant
+  (429,5 contre 431, écart apparié médian nul, p = 0,77 ; simulé, 20 graines, une seule durée de
+  coupure : ce n'est pas une preuve d'égalité).
+- **On y revient si** : la même mesure, refaite après `#489`, prouve à 1 s une baisse des octets
+  émis au total sans retarder l'état « sécurisé » ; ou un gardien réel sur petite carte montre que
+  les signatures d'accusés pèsent sur son énergie ou son temps de calcul.
+
 ## D-250 : la taille du moteur en classe 0 devient une alerte jusqu'à la mesure sur carte
 
 - **Statut** : acceptée (2026-12-28, validée par l'utilisateur le 2026-12-28) ; amende D-194
@@ -6217,3 +6296,34 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternative écartée** : garder le plafond bloquant.
 - **Conséquences** : une cure d'amaigrissement peut être nécessaire avant de viser la petite puce.
 - **On y revient si** : le moteur dépasse 480 000 o, ou un utilisateur demande la petite puce.
+
+## D-251 : le port de garde dit si une opération est arrêtée
+
+- **Statut** : acceptée (2026-12-28, `#490`, choix de l'utilisateur) ; complète D-164 et D-204
+- **Contexte** : D-204 interdit de réémettre à vide quand `k` est inatteignable. D-164 veut qu'un
+  envoi au-delà du budget attende la fenêtre suivante. Quand il reste moins de `k` gardiens valides,
+  certaines opérations peuvent encore atteindre `k` grâce à leurs accusés déjà comptés, d'autres non
+  ; le moteur ne pouvait pas les distinguer.
+- **Décision** : `CustodyPolicy` gagne `is_retransmit_stopped(op)`, faux par défaut, vrai quand `op`
+  ne peut plus atteindre `k`. Une opération arrêtée n'est pas réémise, envois déjà différés compris,
+  tant qu'elle le reste ; les autres gardent la fenêtre suivante de D-164.
+- **Alternatives écartées** : laisser partir les envois déjà différés (réémission à vide) ; les
+  faire tous attendre leur échéance (simulé, un cas : 153 s au lieu de 47 s pour 20 opérations, 624
+  s au lieu de 81 s pour 60).
+- **Conséquences** : une politique existante reste valable sans changement ; aucun octet du format
+  ne change.
+- **On y revient si** : une mesure montre qu'un gardien encore valide ne reçoit pas une opération
+  jugée arrêtée alors que son accusé l'aurait sécurisée, ou si #625 change la règle d'arrêt.
+
+## D-257 : trois agents de code sur la machine de calcul, deux sur le poste de travail
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-243
+- **Contexte** : D-243 fixe deux instances `dev-tdd` au maximum, sans dire si ce nombre vaut pour
+  chaque machine. Le travail est réparti entre une machine de calcul et un poste de travail.
+- **Décision** : trois agents de code au maximum sur la machine de calcul et deux sur le poste de
+  travail, avec une seule vérification lourde (ci.sh complet, mutation, mesure) à la fois sur chaque
+  machine. La règle des crates de D-178 ne change pas.
+- **Alternative écartée** : garder deux instances au maximum.
+- **Conséquences** : `CLAUDE.md` et `AGENTS.md` sont mis à jour.
+- **On y revient si** : une machine manque de mémoire, ou des vérifications attendent plus de
+  30 min, ou une machine s'ajoute.

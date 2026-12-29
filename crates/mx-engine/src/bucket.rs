@@ -23,6 +23,8 @@ pub(crate) struct ShareBucket {
     per_second: u64,
     /// Ce qu'aucune part ne contient.
     spare: u64,
+    /// Ce que [`Self::spend_owing`] a pris au-delà d'une part, à rembourser avant tout remplissage.
+    owed: u64,
     members: Vec<(Member, u64)>,
     refilled_at: Option<Millis>,
 }
@@ -36,6 +38,7 @@ impl ShareBucket {
             burst,
             per_second: u64::from(per_second),
             spare: burst,
+            owed: 0,
             members: Vec::new(),
             refilled_at: None,
         }
@@ -97,7 +100,10 @@ impl ShareBucket {
     pub(crate) fn refill(&mut self, now: Millis) {
         let since = self.refilled_at.map_or(0, |at| now.0.saturating_sub(at.0));
         self.refilled_at = Some(self.refilled_at.map_or(now, |at| at.max(now)));
-        self.share_out(since.saturating_mul(self.per_second));
+        let gain = since.saturating_mul(self.per_second);
+        let paid = gain.min(self.owed);
+        self.owed = self.owed.saturating_sub(paid);
+        self.share_out(gain.saturating_sub(paid));
     }
 
     fn share_out(&mut self, gain: u64) {
@@ -132,24 +138,57 @@ impl ShareBucket {
 
     /// Vrai si la part de `member` contient un jeton ; `member` entre s'il n'y était pas.
     pub(crate) fn ready(&mut self, member: Member) -> bool {
+        self.available(member) > 0
+    }
+
+    /// Jetons entiers de la part de `member` ; `member` entre s'il n'y était pas.
+    pub(crate) fn available(&mut self, member: Member) -> u64 {
         self.join(member);
-        self.level(member).is_some_and(|level| level >= TOKEN)
+        self.level(member)
+            .and_then(|level| level.checked_div(TOKEN))
+            .unwrap_or(0)
     }
 
     pub(crate) fn spend(&mut self, member: Member) {
+        self.spend_many(member, 1);
+    }
+
+    /// Retire `count` jetons à `member`, ou ce que sa part contient ; la part ainsi ouverte
+    /// reprend le reste.
+    pub(crate) fn spend_many(&mut self, member: Member, count: u64) {
+        let cost = count.saturating_mul(TOKEN);
         for (held, level) in &mut self.members {
             if *held == member {
-                *level = level.saturating_sub(TOKEN);
+                *level = level.saturating_sub(cost);
             }
         }
+        self.share_out(0);
+    }
+
+    /// Retire `count` jetons à `member` ; ce que sa part ne contient pas est dû, et les
+    /// remplissages le paient avant de rendre un jeton. La dette est celle du seau entier : n'a de
+    /// sens qu'avec un seul membre.
+    pub(crate) fn spend_owing(&mut self, member: Member, count: u64) {
+        self.join(member);
+        let cost = count.saturating_mul(TOKEN);
+        let held = self.level(member).unwrap_or(0);
+        self.owed = self.owed.saturating_add(cost.saturating_sub(held));
+        self.spend_many(member, count);
     }
 
     /// Temps à écouler après le dernier remplissage pour que la part de `member` contienne un
     /// jeton, si personne ne dépense d'ici là et si les membres ne changent pas. `member` entre
     /// s'il n'y était pas.
     pub(crate) fn wait(&mut self, member: Member) -> Millis {
+        self.wait_for(member, 1)
+    }
+
+    /// Comme [`Self::wait`], pour `count` jetons, au plus la contenance d'une part.
+    pub(crate) fn wait_for(&mut self, member: Member, count: u64) -> Millis {
         self.join(member);
-        let need = TOKEN.saturating_sub(self.level(member).unwrap_or(0));
+        let need = count
+            .saturating_mul(TOKEN)
+            .saturating_sub(self.level(member).unwrap_or(0));
         if need == 0 {
             return Millis(0);
         }
@@ -161,6 +200,7 @@ impl ShareBucket {
         });
         Millis(
             required
+                .saturating_add(self.owed)
                 .saturating_sub(self.spare)
                 .div_ceil(self.per_second.max(1)),
         )
@@ -217,6 +257,25 @@ mod tests {
     }
 
     #[test]
+    fn what_is_taken_beyond_a_share_is_repaid_before_a_token_comes_back() {
+        // Un jeton par milliseconde, deux d'avance.
+        let mut bucket = ShareBucket::new(2, 1_000);
+        bucket.join(A);
+        bucket.refill(Millis(0));
+
+        bucket.spend_owing(A, 2);
+        assert_eq!(bucket.wait(A), Millis(1), "la part suffit : rien n'est dû");
+
+        bucket.spend_owing(A, 3);
+        assert_eq!(bucket.wait(A), Millis(4));
+        assert_eq!(bucket.wait_for(A, 2), Millis(5));
+        bucket.refill(Millis(3));
+        assert!(!bucket.ready(A));
+        bucket.refill(Millis(4));
+        assert!(bucket.ready(A));
+    }
+
+    #[test]
     fn leaving_hands_the_share_back_to_the_others() {
         let mut bucket = ShareBucket::new(4, 1);
         bucket.join(A);
@@ -258,6 +317,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_share_left_short_of_a_token_never_announces_a_zero_wait() {
+        // 129 parts de 1 984 millièmes sur 256 000 : 64 millièmes ne tiennent dans aucune.
+        let mut bucket = ShareBucket::new(256, 1_000);
+        for rank in 0..129 {
+            bucket.join(member(rank));
+        }
+        bucket.refill(Millis(0));
+        bucket.refill(Millis(1_000_000));
+        assert_eq!(drain(&mut bucket, A, 1), 1);
+
+        let wait = bucket.wait(A);
+
+        assert_eq!(wait == Millis(0), bucket.ready(A));
+    }
+
     #[derive(Debug, Clone, Copy)]
     enum Step {
         Join(u32),
@@ -266,11 +341,13 @@ mod tests {
         Elapse(u64),
     }
 
+    const MEMBERS: u32 = 140;
+
     fn step() -> impl Strategy<Value = Step> {
         prop_oneof![
-            (0..5_u32).prop_map(Step::Join),
-            (0..5_u32).prop_map(Step::Leave),
-            (0..5_u32).prop_map(Step::Spend),
+            (0..MEMBERS).prop_map(Step::Join),
+            (0..MEMBERS).prop_map(Step::Leave),
+            (0..MEMBERS).prop_map(Step::Spend),
             (0..2_000_u64).prop_map(Step::Elapse),
         ]
     }
@@ -280,16 +357,52 @@ mod tests {
     }
 
     proptest! {
+        /// Une dette ne se prend qu'à un seau d'un seul membre.
         #[test]
-        fn the_bucket_never_creates_tokens_and_announces_each_wait_exactly(
+        fn a_debt_is_repaid_in_full_and_its_wait_is_exact(
             burst in 1_u32..10,
             rate in 1_u32..2_000,
+            steps in proptest::collection::vec((0_u64..30, 0_u64..2_000), 1..40),
+        ) {
+            let mut bucket = ShareBucket::new(burst, rate);
+            bucket.join(A);
+            bucket.refill(Millis(0));
+            let (mut millis, mut spent) = (0_u64, 0_u64);
+            for (cost, time) in steps {
+                millis += time;
+                bucket.refill(Millis(millis));
+                if bucket.ready(A) {
+                    bucket.spend_owing(A, cost);
+                    spent += cost;
+                }
+                prop_assert!(
+                    spent * TOKEN + bucket.available(A) * TOKEN
+                        <= u64::from(burst) * TOKEN + millis * u64::from(rate) + bucket.owed
+                );
+            }
+            let wait = bucket.wait(A).0;
+            if wait > 0 {
+                bucket.refill(Millis(millis + wait - 1));
+                prop_assert!(!bucket.ready(A));
+            }
+            bucket.refill(Millis(millis + wait));
+            prop_assert!(bucket.ready(A));
+        }
+
+        #[test]
+        fn the_bucket_never_creates_tokens_and_announces_each_wait_exactly(
+            burst in prop_oneof![1_u32..10, 250_u32..260],
+            rate in 1_u32..2_000,
+            joined in prop_oneof![0..5_u32, 120..MEMBERS],
             steps in proptest::collection::vec(step(), 1..60),
-            asked in 0..5_u32,
+            asked in 0..MEMBERS,
         ) {
             let mut bucket = ShareBucket::new(burst, rate);
             let (mut millis, mut spent) = (0_u64, 0_u64);
             bucket.refill(Millis(0));
+            for rank in 0..joined {
+                bucket.join(member(rank));
+            }
             for step in steps {
                 match step {
                     Step::Join(rank) => bucket.join(member(rank)),
@@ -303,7 +416,7 @@ mod tests {
                     }
                 }
                 let held: u64 = bucket.members.iter().map(|(_, level)| level).sum();
-                let reserve = u64::from(burst.max(5)) * TOKEN;
+                let reserve = u64::from(burst.max(MEMBERS)) * TOKEN;
                 prop_assert!(held + bucket.spare <= bucket.total_cap());
                 prop_assert!(
                     spent * TOKEN + held + bucket.spare <= reserve + millis * u64::from(rate)

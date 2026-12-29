@@ -327,6 +327,8 @@ pub(crate) fn admit_all(node: &mut Node, generator: &mut Generator, bounded: boo
     }
     drain(node, size);
     if bounded {
+        // La file de parents sort au débit du lien : le temps doit avancer avant ce `Tick`.
+        DRAINED_MS.fetch_add(1_000, Ordering::Relaxed);
         tick(node);
     }
 }
