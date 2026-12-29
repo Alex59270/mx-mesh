@@ -1,5 +1,7 @@
 //! Deux moteurs de classe 0 reliés par des liens `noise`, sur un fil simulé à temps simulé : ce
-//! que coûte et ce que sauve le relais d'un remplacement de session de lien.
+//! que coûte et ce que sauve le relais d'un remplacement de session de lien. Deux essais de
+//! synchronisation : mêmes valeurs finales après deux remplacements de suite, et une valeur perdue
+//! avec une trame de la session remplacée, rattrapée par le moteur.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};

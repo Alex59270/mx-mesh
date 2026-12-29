@@ -618,6 +618,7 @@ fn a_request_made_after_a_given_up_one_is_recovered_when_the_neighbor_cannot_dou
         assert_eq!(recovery.neighbor_wait, 3_600_000, "{recovery:?}");
         assert_eq!(recovery.neighbor_requests, 0, "{recovery:?}");
         let after = recovery.common_after.unwrap();
+        // Demi-heure : le voisin ne doute pas avant une heure, le retour vient donc du demandeur.
         assert!((case.lost_for..HOUR / 2).contains(&after), "{recovery:?}");
         assert!(recovery.unread > 0, "{recovery:?}");
     }

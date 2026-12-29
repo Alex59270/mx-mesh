@@ -128,7 +128,8 @@ que mx fait, ce qui est reporté.
   mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
 - **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
   atténué face aux observateurs et injecteurs externes, depuis la tranche 8, sur les seuls liens
-  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`, D-134).
+  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`,
+  `XChaChaPskLink` ou `NoiseLink`, D-134, D-226, D-227).
   Aucun mode n'est actif par défaut (D-240, D-256).
 - **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
 - **Statut.** Risque accepté en v1 (atténué en externe depuis T8 sur les seuls liens enveloppés par

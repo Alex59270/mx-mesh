@@ -6447,6 +6447,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : laisser ces deux points dans le code et ses tests seulement (un
   lecteur de D-228 croirait que le plus petit garde toujours sa demande, et que les chiffres valent
   pour tout lien).
+- **On y revient si** : une mesure montre deux nœuds qui ne se retrouvent pas après une demande
+  abandonnée, ou si la durée de garde d'une session remplacée change.
 
 ## D-256 : `noise` ne devient le mode par défaut qu'après un essai sur radio et sur petite carte
 
