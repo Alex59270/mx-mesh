@@ -1629,7 +1629,8 @@ cas de « Qui signe ». Un tel nœud ne peut pas être enrôlé
 (`AccessDenied`). **C'est déconseillé** : un nœud volé est alors une clé d'administration volée.
 Pour faire entrer dans le réseau une opération signée ailleurs :
 
-1. arrêtez un nœud (`shutdown`) ;
+1. arrêtez un nœud (`shutdown`), puis détruisez-le (`drop(node)`, ou fin du processus) : arrêté, il
+   tient encore le journal, et `RedbStore::open` rendrait `RedbOpenError::AlreadyOpen` ;
 2. rangez l'opération dans son journal (`load_revocation` ci-dessus) ; il faut un journal qui
    survit au processus, donc un nœud assemblé avec `mx-store-redb` (§10), qu'on rouvre par
    `RedbStore::open(chemin, "t1", cle_publique_du_noeud)` ;
@@ -1641,11 +1642,15 @@ Donner l'opération au seul `registry` de `NodeBuilder` la fait appliquer par ce
 transmettre. **La révocation ne voyage qu'avec la connectivité** : de l'autre côté d'une coupure,
 la clé révoquée reste acceptée jusqu'au retour du lien (`docs/LIMITES.md` L-3).
 
-**Vérifier qu'elle a pris effet** sur un nœud : aucun avis ne l'annonce en marche ; après
-`shutdown`, rouvrez son journal, vérifiez que `get` y trouve l'opération (`get` vient du trait
-`Store` : `use matrix::ports::Store;` ; identifiant :
-`open(Envelope::decode(&octets)?)?.id()`), puis assemblez-le de nouveau : le premier `step` ne doit
-pas rendre `Notice::RevocationIneffective` pour cette clé.
+**Vérifier qu'elle a pris effet** sur un nœud : aucun avis ne l'annonce en marche ; après `shutdown`
+et `drop(node)`, rouvrez son journal, vérifiez que `get` y trouve l'opération (`get` vient du trait
+`Store` : `use matrix::ports::Store;` ; identifiant : `open(Envelope::decode(&octets)?)?.id()`),
+puis assemblez-le de nouveau avec ce même journal (`.store`) : le premier `step` ne doit pas rendre
+`Notice::RevocationIneffective` pour cette clé. L'absence de cet avis prouve qu'une révocation de la
+clé compte, pas que le nouvel horizon s'applique (§7). `Node` ne rend pas son registre :
+`revocation_horizon(&cle)` le dit sur un `Registry` reconstruit comme le fait `build()`, soit celui
+donné à `NodeBuilder` plus les opérations `_mx` du journal signées par l'ancre (`Store::sync_keys`,
+`get`, puis `admit`), lues avant `.store`.
 
 ### Ce qu'elle ne fait pas
 
