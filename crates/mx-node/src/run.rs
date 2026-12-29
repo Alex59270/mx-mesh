@@ -20,6 +20,11 @@ pub const STEP_PERIOD: Millis = Millis(20);
 /// Intervalle le plus court entre deux lignes d'une même cause.
 const REPEAT: Millis = Millis(10_000);
 
+/// Le nœud ne nomme pas les `obs` qu'il a publiées : en garder la liste suivrait 30 s de trafic.
+const OBS_UNNAMED: &str = "observations écrites ici ou reçues depuis au plus 30 s : elles peuvent \
+                           manquer au journal, même déjà affichées ou envoyées ; leur entité n'est \
+                           pas nommée";
+
 /// Ce que la boucle demande à son hôte.
 pub trait Host {
     /// Les deux horloges, lues ensemble.
@@ -189,7 +194,8 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 /// `stop_client` et arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de sa sortie
 /// vers TAK. Les écritures refusées ou non confirmées, les trames non envoyées ou d'un émetteur non
 /// déclaré, les horloges suspectes, les opérations de registre sans effet et les erreurs du moteur
-/// sont écrites dans `report`, avec les lignes de `status`.
+/// sont écrites dans `report`, avec les lignes de `status`. Une panne du stockage y ajoute que des
+/// `obs` peuvent manquer au journal, sans les nommer.
 ///
 /// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
@@ -223,9 +229,12 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
                 }
             }
         };
-    let failed = |error| RunError::Storage {
-        journal: paths.journal.to_owned(),
-        error,
+    let failed = |error, report: &mut dyn Write| {
+        say(report, OBS_UNNAMED);
+        RunError::Storage {
+            journal: paths.journal.to_owned(),
+            error,
+        }
     };
     status.say(host.now().monotonic, report);
     while !host.stop_requested() {
@@ -238,7 +247,7 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
             Err(NodeError::Storage { error, notices }) => {
                 apply(notices, now.monotonic, &mut repeats, report);
                 stop_client();
-                return Err(failed(error));
+                return Err(failed(error, report));
             }
             // Sans attente, une erreur qui revient à chaque pas ferait tourner à vide.
             Err(error) => {
@@ -266,7 +275,7 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
     match node.shutdown(now) {
         Err(NodeError::Storage { error, notices }) => {
             apply(notices, now.monotonic, &mut repeats, report);
-            return Err(failed(error));
+            return Err(failed(error, report));
         }
         // Aucune autre erreur ici : le nœud n'a pas déjà été arrêté.
         other => apply(

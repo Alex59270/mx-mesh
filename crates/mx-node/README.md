@@ -141,6 +141,7 @@ cause, avec le nombre de fois.
 |---|---|
 | « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
+| « observations écrites ici ou reçues » | panne du journal : les dernières observations, même affichées ou envoyées, peuvent y manquer, et aucune n'est nommée |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |

@@ -69,8 +69,9 @@ pub enum Notice {
     /// `state` (`_mx` compris) pas encore validé, lui compris : aucune n'est émise ni publiée, mais
     /// chacune a pu être enregistrée, en tout ou partie. Ces écritures gardent entre elles l'ordre
     /// de l'adaptateur. Une écriture acceptée avant ce `state`, ou dans un tour sans `state`, est
-    /// déjà publiée : elle n'est pas signalée ainsi, même si la validation échoue ensuite et, avec
-    /// un `state`, que ses trames sont jetées.
+    /// déjà publiée : elle n'est pas signalée ainsi, même si la validation échoue ensuite. Aucun
+    /// avis ne nomme donc une `obs` déjà publiée que le journal ne garde pas, et ses trames peuvent
+    /// avoir été jetées : publiée mais pas émise.
     WriteRejected {
         write: LocalWrite,
         error: EngineError,
@@ -297,8 +298,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// portaient, sauf les [`Action::Retract`], rendus dans l'erreur. Ce qui est sorti n'est pas
     /// repris : les publications faites après une écriture de l'hôte et, dans un tour sans `state`,
     /// tout ce qui précède la validation. Les écritures qu'un `state` retenait sont nommées dans
-    /// l'erreur ([`Notice::WriteRejected`]). Les trames que le tour avait retirées du transport
-    /// peuvent être perdues ou enregistrées sans qu'un avis le dise.
+    /// l'erreur ([`Notice::WriteRejected`]). Une `obs` déjà publiée n'y est pas nommée, même si le
+    /// journal ne la garde pas. Les trames que le tour avait retirées du transport peuvent être
+    /// perdues ou enregistrées sans qu'un avis le dise.
     /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien, une trame ou
     /// l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme ci-dessus, le
     /// nœud continue, et les notifications sont rendues par le prochain `step` ou `shutdown`
@@ -401,8 +403,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// échoue sur le stockage : ce qui n'a pas été retiré de l'adaptateur reste chez l'hôte, et les
     /// actions pas encore sorties sont jetées, sauf les [`Action::Retract`], rendus dans l'erreur,
     /// avec les écritures qu'un `state` retenait ([`Notice::WriteRejected`]).
-    /// Ce qui est sorti avant, comme dans [`step`](Self::step), n'est pas repris. Une écriture
-    /// refusée pour une autre raison n'est pas une erreur : c'est un [`Notice::WriteRejected`].
+    /// Ce qui est sorti avant, comme dans [`step`](Self::step), n'est pas repris, et une `obs` déjà
+    /// publiée n'est pas nommée, même si le journal ne la garde pas. Une écriture refusée pour une
+    /// autre raison n'est pas une erreur : c'est un [`Notice::WriteRejected`].
     pub fn shutdown(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         while let Some(write) = self.adapter.poll_write() {
