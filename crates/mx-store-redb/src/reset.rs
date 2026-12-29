@@ -36,8 +36,8 @@ impl fmt::Display for ResetReport {
         write!(
             f,
             "journal remis à zéro : {recovered} Joindre un voisin avant d'écrire. Ancien fichier \
-             conservé : {}",
-            self.preserved.display()
+             conservé : {:?}",
+            self.preserved
         )
     }
 }

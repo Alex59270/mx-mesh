@@ -45,9 +45,9 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 Config::from_file(file).map(|config| config.public_key_text())
             };
             Some(format!(
-                "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
+                "Essai créé sous {:?} : donner `a` et `b` chacun à une machine, garder `admin` \
                  hors des deux.\nClés publiques :\na : {}\nb : {}",
-                Path::new(directory).display(),
+                Path::new(directory),
                 key("a")?,
                 key("b")?
             ))
@@ -68,11 +68,10 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 config.encryption(),
             ))
         }
-        [command, file] if command == "reset-epoch" => {
+        [command, _] if command == "reset-epoch" => {
             return Err(format!(
                 "rien n'est fait sans `--new-key` : {NEW_KEY} Après avoir changé de clé, \
-                 relancer `mx-node reset-epoch {} --new-key`.",
-                Path::new(file).display()
+                 relancer la même commande avec `--new-key`."
             )
             .into());
         }
@@ -82,11 +81,11 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             Config::from_file(file)?.reset_epoch()?;
             Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
         }
-        [command, file] if command == "reset-journal" => {
+        [command, _] if command == "reset-journal" => {
             return Err(format!(
                 "rien n'est fait sans `--accept-loss`. {RESET_LOSSES} L'ancien journal est gardé \
-                 à côté, rien n'est effacé. Arrêter le nœud, puis relancer `mx-node \
-                 reset-journal {file:?} --accept-loss`."
+                 à côté, rien n'est effacé. Arrêter le nœud, puis relancer la même commande avec \
+                 `--accept-loss`."
             )
             .into());
         }
@@ -94,12 +93,10 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             if command == "reset-journal" && confirmation == "--accept-loss" =>
         {
             let config = Config::from_file(file)?;
-            let mut report = config.reset_journal()?;
+            let report = config.reset_journal()?;
             let owner = config
                 .owner_warning(&report)
                 .map_or_else(String::new, |warning| format!("\n{warning}"));
-            // Son affichage écrit le chemin tel quel.
-            report.preserved = format!("{:?}", report.preserved).into();
             Some(format!("{report}\n{RESET_LOSSES}{owner}"))
         }
         _ => None,

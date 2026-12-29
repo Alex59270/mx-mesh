@@ -325,6 +325,56 @@ fn a_pending_reset_is_shown_then_acknowledged_before_the_node_gets_the_journal()
     assert!(!said.contains("ATTENTION"), "{said}");
 }
 
+/// Le nœud `a`, son dossier renommé `name`, redémarré après une remise à zéro : l'avertissement
+/// tient sur une ligne, sans caractère de contrôle, le nom écrit `escaped`.
+fn the_reset_warning_stays_one_line(name: &str, escaped: &str) {
+    let (dir, _) = essai();
+    let renamed = dir.join(name);
+    std::fs::rename(dir.join("a"), &renamed).expect("renommage");
+    let file = renamed.join("node.toml");
+    stopped(launched(&file));
+    let journal = renamed.join("journal.redb");
+    std::fs::write(&journal, b"abime").expect("écriture");
+    let (store, report) = RedbStore::reset(&journal, "t1", key(NODE_A)).expect("remise à zéro");
+    drop(store);
+
+    let said = stopped(launched(&file));
+
+    let warning = said
+        .split('\n')
+        .find(|line| line.starts_with("ATTENTION"))
+        .expect("avertissement");
+    let kept = format!("Ancien fichier conservé : {:?}", report.preserved);
+    assert!(warning.ends_with(&kept), "{said:?}");
+    assert!(warning.contains(escaped), "{said:?}");
+    assert!(
+        !said
+            .chars()
+            .any(|it| it != '\n' && (it.is_control() || it == '\u{202e}')),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_line_feed_does_not_split_the_reset_warning() {
+    the_reset_warning_stays_one_line("a\nb", r"a\nb");
+}
+
+#[test]
+fn a_carriage_return_is_escaped_in_the_reset_warning() {
+    the_reset_warning_stays_one_line("a\rb", r"a\rb");
+}
+
+#[test]
+fn a_terminal_escape_is_escaped_in_the_reset_warning() {
+    the_reset_warning_stays_one_line("a\u{1b}b", r"a\u{1b}b");
+}
+
+#[test]
+fn a_direction_override_is_escaped_in_the_reset_warning() {
+    the_reset_warning_stays_one_line("a\u{202e}b", r"a\u{202e}b");
+}
+
 #[test]
 fn a_journal_gone_while_the_epoch_file_stays_is_said_at_the_start() {
     let (_, [file, _]) = essai();

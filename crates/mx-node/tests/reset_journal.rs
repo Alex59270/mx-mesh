@@ -96,6 +96,21 @@ fn without_the_confirmation_the_losses_are_said_and_nothing_is_touched() {
 }
 
 #[test]
+fn without_the_confirmation_the_path_is_not_repeated() {
+    let (dir, file, journal) = node();
+    write(&journal, DAMAGED);
+    let before = contents(&dir);
+
+    let (code, _, stderr) = reset_journal(&file, &[]);
+
+    assert_eq!(code, Some(1), "{stderr}");
+    let gesture = "Arrêter le nœud, puis relancer la même commande avec `--accept-loss`.";
+    assert!(stderr.contains(gesture), "{stderr}");
+    assert!(!stderr.contains("node.toml"), "{stderr}");
+    assert_eq!(contents(&dir), before);
+}
+
+#[test]
 fn the_old_journal_is_kept_named_and_the_epoch_only_goes_up() {
     let (dir, file, journal) = node();
     start(&file).expect("premier démarrage");
