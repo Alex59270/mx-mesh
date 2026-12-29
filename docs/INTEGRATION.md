@@ -5,9 +5,14 @@
 > [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
 > sont dans la rustdoc de `mx-ports`.
 >
-> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
-> mémoire ou un `Store` fourni par lui. Le mode B, les fonctionnalités Cargo du §2 et les
-> transports de mx ne sont pas encore livrés.
+> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` donné à `NodeBuilder::transport`
+> et le journal en mémoire ou un `Store` fourni par l'hôte. Ce `Transport` est le vôtre, ou celui
+> d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
+> lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
+> chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
+> part, que l'hôte assemble. Le mode de chiffrement `noise` n'est pas encore employable par la
+> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
+> fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -20,26 +25,46 @@ Votre système garde : le sens des données, leur présentation, toute décision
 Hors périmètre, définitivement : la classe `order` (D-011). Une écriture sous un nom
 `/…/…/order/…/…` est refusée.
 
-Côté intégration, il y a trois choses à faire :
+Côté intégration, il y a six choses à faire :
 
-1. écrire un fichier de configuration TOML (§4) ;
-2. implémenter le trait `Adapter`, qui relie mx à votre système (§6) ;
-3. assembler le nœud avec `NodeBuilder` et le piloter (§5 et §7).
+1. donner à chaque nœud une clé (§9) ;
+2. construire le registre : qui est enrôlé, qui a le droit d'écrire quoi (§5) ;
+3. écrire un fichier de configuration TOML (§4) ;
+4. implémenter le trait `Transport`, qui porte les trames entre voisins (§5) ;
+5. implémenter le trait `Adapter`, qui relie mx à votre système (§6) ;
+6. assembler le nœud avec `NodeBuilder` et le piloter (§5 et §7).
+
+**Parcours le plus court** : copiez la dépendance (§2) et l'exemple complet (§5), qui relie deux
+nœuds en mémoire ; puis remplacez l'adaptateur par celui de TAK (§6). Pour exclure un nœud perdu,
+voir §11.
 
 ## 2. Dépendance et fonctionnalités
 
 ```toml
 [dependencies]
-matrix = { git = "<url du dépôt>", features = ["redb", "zenoh"] }
+matrix = { git = "https://github.com/Alex59270/mx-mesh" }
 ```
 
-| Fonctionnalité | Apporte | Sans elle |
+Selon ce que vous branchez, ajoutez des crates du même dépôt, avec la même source :
+`mx-store-mem` (journal en mémoire, à nommer pour l'adaptateur TAK), `mx-store-redb` (journal sur
+disque, §10), `mx-adapter-cot` (TAK, §6), `mx-transport-udp` ou `mx-transport-zenoh`, et
+`mx-crypto-link` (chiffrement de lien, §9). Il faut Rust 1.90 au moins. Par exemple, pour TAK :
+
+```toml
+mx-adapter-cot = { git = "https://github.com/Alex59270/mx-mesh" }
+mx-store-mem = { git = "https://github.com/Alex59270/mx-mesh" }
+```
+
+**Pas encore livré** : `matrix` n'a aucune fonctionnalité Cargo. Le tableau ci-dessous est la
+cible ; demander `features = ["redb", "zenoh"]` aujourd'hui est refusé par Cargo.
+
+| Fonctionnalité (cible) | Apporterait | Sans elle |
 |---|---|---|
 | `redb` | journal persistant sur disque (`mx-store-redb`) | journal en mémoire seulement, perdu à l'arrêt |
 | `zenoh` | transport Zenoh (`mx-transport-zenoh`) et boucle asynchrone (`tokio`) | vous fournissez votre propre `Transport` |
 | `fec` | correction d'erreurs RaptorQ sur le transport (`mx-fec`) ; seulement si la tranche 10 a lieu | pas de FEC |
 
-Sans aucune fonctionnalité, `matrix` ne tire ni `tokio`, ni Zenoh, ni base de données.
+Aujourd'hui, `matrix` ne tire ni `tokio`, ni Zenoh, ni base de données.
 
 ## 3. Deux façons d'intégrer
 
@@ -49,6 +74,7 @@ Sans aucune fonctionnalité, `matrix` ne tire ni `tokio`, ni Zenoh, ni base de d
 | Transport | le vôtre (`NodeBuilder::transport`) ou Zenoh | Zenoh |
 | Runtime asynchrone | aucun, sauf si vous choisissez Zenoh | `tokio` |
 | Pour | un hôte qui a déjà sa boucle d'événements, un système embarqué | un processus dédié, un plugin qui tourne à côté de l'hôte |
+| Livré | oui | **non** : ni `node.run()` ni Zenoh dans `matrix` |
 
 Dans les deux cas, le cœur reste le même : une machine à états synchrone, sans
 entrées-sorties, qui ne lit jamais l'horloge elle-même.
@@ -56,9 +82,8 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 ## 4. Configuration TOML
 
 `NodeConfig::from_file` lit et **valide** le fichier (`NodeConfig::from_toml` fait de même depuis un
-texte) : une clé inconnue, une valeur hors bornes ou une fonctionnalité Cargo manquante (par
-exemple `backend = "redb"` sans la fonctionnalité `redb`) est une erreur au démarrage, jamais une
-valeur ignorée.
+texte) : une clé inconnue ou une valeur hors bornes est une erreur au démarrage, jamais une valeur
+ignorée.
 
 **Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
 et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la cible et
@@ -66,11 +91,27 @@ est refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le jou
 `NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
 l'intégrateur de les poser.
 
+Un fichier accepté aujourd'hui :
+
 ```toml
 # mx.toml
+[node]
+identity = "/etc/mx/node.key"
+
+[transport]
+frame_bytes = 1200                 # 200 à 65535 ; absente, 200
+```
+
+Le théâtre n'est pas dans ce fichier : c'est celui de `Registry::new` (§5). La cellule est le
+2e segment des noms que vous écrivez (§8).
+
+**Cible, refusée aujourd'hui** (ne la copiez pas : `from_file` rend `ConfigError::Toml`) :
+
+```toml
+# mx.toml (cible)
 
 [node]
-theatre = "t1"                     # 1er segment des noms écrits par ce nœud
+theatre = "t1"                     # 1er segment des noms écrits par ce nœud, 8 octets au plus
 cell = "c42"                       # 2e segment
 identity = "/etc/mx/node.key"      # clé privée Ed25519 ; doit exister (voir §9)
 max_clock_drift_ms = 600000        # une obs datée au-delà de maintenant + dérive est rejetée (D-137)
@@ -107,7 +148,8 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 
 | Clé | Défaut | Bornes |
 |---|---|---|
-| `node.theatre`, `node.cell` | aucun : obligatoires | `[a-z0-9_-]{1,64}` (D-015) |
+| `node.theatre` (cible) | aucun | `[a-z0-9_-]{1,8}` (`docs/FORMAT.md` §9) |
+| `node.cell` (cible) | aucun | `[a-z0-9_-]{1,64}` (D-015), nom entier de 40 o au plus |
 | `node.identity` | aucun : obligatoire | fichier lisible par le seul utilisateur du service |
 | `node.max_clock_drift_ms` | 600000 (`obs` seulement, D-137) | 0 à 3 600 000 |
 | `node.max_clock_pull_ms` | 5000 (D-137) | 0 à 3 600 000 |
@@ -482,7 +524,7 @@ let config = NodeConfig::from_file("mx.toml")?;
 let mut node = NodeBuilder::new(config)
     .adapter(HostAdapter::new(writes_rx, updates_tx)) // §6
     .transport(my_link)                               // votre `Transport`
-    .registry(registry)                               // théâtre, ancre, enrôlements et octrois
+    .registry(registry)                               // voir « Construire le registre »
     .neighbor_over(peer_id, LinkKind::Ip)             // un appel par voisin
     .build()?;
 ```
@@ -509,6 +551,220 @@ par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
 droits d'une clé devenue clé d'administration (§7).
 
+### Construire le registre
+
+Le registre part d'un **théâtre** (1 à 8 octets) et d'une **ancre de confiance** : les clés
+publiques d'administration. Un registre vide n'accepte aucune écriture. Pour chaque nœud qui
+écrit, il faut deux opérations signées par une clé de l'ancre :
+
+- un **enrôlement** : `mx_registry::enrolment(theatre, &cle)` ;
+- un **octroi** : `mx_registry::acl_grant(theatre, &cle, &prefixe)`. Le préfixe est relatif au
+  théâtre : `""` couvre tout, `"c42/obs"` les observations de la cellule `c42`.
+
+Chacune rend un nom et un contenu. Vous en faites une `Operation` de priorité `Flash`, sans parent,
+signée avec `seal`, puis `registry.admit` après `open` (fonction `signed` de l'exemple). **Tous les
+nœuds doivent recevoir les opérations de tous les auteurs** : un nœud refuse l'écriture d'une clé
+que son registre ne connaît pas. La clé d'administration n'a rien à faire sur les nœuds : signez
+ailleurs, et transportez les octets de `seal(...)?.encode()`, que le nœud relit par
+`open(Envelope::decode(&octets)?)?`. Une opération donnée au seul `registry` n'est **pas**
+transmise aux voisins : seul ce qui est au journal l'est (§11).
+
+### Transport et `NodeId`
+
+```text
+fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError>;
+fn poll_recv(&mut self) -> Option<(NodeId, Frame)>;
+```
+
+- Le `NodeId` d'un nœud est sa clé publique : `NodeId(cle_publique.0)`. Vous la connaissez à la
+  provision ; c'est celle que vous enrôlez.
+- `poll_recv` rend le `NodeId` du **voisin qui a émis** la trame et ses octets tels quels, ou
+  `None` s'il n'y a rien. Il ne bloque pas. C'est à votre transport de savoir qui émet (adresse,
+  port, canal). Ce `NodeId` n'est pas une preuve d'identité (§9).
+- Une trame d'un `NodeId` non déclaré par `neighbor` est écartée (`Notice::UnknownPeer`).
+- `send` reçoit `Destination::Peer(id)` ; la façade n'émet pas vers d'autres que les voisins
+  déclarés.
+
+`Node` est générique (`Node<A, T, S = MemStore>`) : adaptateur, transport et journal font partie
+de son type, et `.store()` le change.
+
+### Exemple complet : deux nœuds en mémoire
+
+Un projet neuf : `cargo new relais`, puis ces dépendances et ce `src/main.rs`. `getrandom` tire les
+clés au hasard.
+
+```toml
+[dependencies]
+matrix = { git = "https://github.com/Alex59270/mx-mesh" }
+getrandom = { version = "0.3", features = ["std"] }
+```
+
+```rust
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::error::Error;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use matrix::mx_core::{
+    EntityName, EntityPrefix, Hlc, Millis, NodeId, Operation, Priority, UnixMillis, Value,
+    VerifiedOp,
+};
+use matrix::mx_crypto::{open, seal, Ed25519Signer};
+use matrix::mx_registry::{self, Registry};
+use matrix::ports::{
+    Adapter, Destination, EntityUpdate, Frame, LocalWrite, Signer, Transport, TransportError,
+};
+use matrix::{HostTime, NodeBuilder, NodeConfig};
+
+/// Le système hôte : deux canaux.
+struct HostAdapter {
+    writes: Receiver<LocalWrite>,
+    updates: Sender<EntityUpdate>,
+}
+
+impl Adapter for HostAdapter {
+    fn poll_write(&mut self) -> Option<LocalWrite> {
+        self.writes.try_recv().ok()
+    }
+
+    fn publish(&mut self, update: EntityUpdate) {
+        let _ = self.updates.send(update);
+    }
+}
+
+type Queue = Rc<RefCell<VecDeque<(NodeId, Frame)>>>;
+
+/// Transport en mémoire : ce que l'un émet, l'autre le reçoit.
+struct Wire {
+    me: NodeId,
+    inbox: Queue,
+    outbox: Queue,
+}
+
+impl Transport for Wire {
+    fn send(&mut self, _to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        // Deux nœuds seulement : le destinataire est l'autre bout.
+        self.outbox.borrow_mut().push_back((self.me, frame));
+        Ok(())
+    }
+
+    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        self.inbox.borrow_mut().pop_front()
+    }
+}
+
+/// Tire une clé, l'écrit dans `path` (32 octets bruts) et rend de quoi la désigner.
+fn new_identity(path: &Path) -> Result<Ed25519Signer, Box<dyn Error>> {
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed)?;
+    std::fs::write(path, seed)?; // en production : lisible par le seul service
+    Ok(Ed25519Signer::from_seed(seed))
+}
+
+/// Une opération de registre signée par la clé d'administration.
+fn signed(
+    (entity, payload): (EntityName, Vec<u8>),
+    admin: &Ed25519Signer,
+    now: Hlc,
+) -> Result<VerifiedOp, Box<dyn Error>> {
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        now,
+        admin.public_key(),
+        Priority::Flash,
+        payload,
+    )?;
+    Ok(open(seal(&op, admin)?)?)
+}
+
+fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let dir = std::env::temp_dir().join("mx-relais");
+    std::fs::create_dir_all(&dir)?;
+
+    // Clés : une d'administration (hors des nœuds), une par nœud.
+    let admin = new_identity(&dir.join("admin.key"))?;
+    let key_a = new_identity(&dir.join("a.key"))?.public_key();
+    let key_b = new_identity(&dir.join("b.key"))?.public_key();
+
+    // Registre : les deux nœuds enrôlés et autorisés à écrire sous tout le théâtre `t1`.
+    let now = Hlc::from_raw(unix_ms() << 16); // 48 bits de millisecondes, 16 de compteur
+    let everything: EntityPrefix = "".parse()?;
+    let mut registry = Registry::new("t1", [admin.public_key()])?;
+    for key in [key_a, key_b] {
+        for content in [
+            mx_registry::enrolment("t1", &key)?,
+            mx_registry::acl_grant("t1", &key, &everything)?,
+        ] {
+            registry.admit(&signed(content, &admin, now)?)?;
+        }
+    }
+
+    let config = |key: &str| {
+        let path = dir.join(key);
+        NodeConfig::from_toml(&format!(
+            "[node]\nidentity = {path:?}\n[transport]\nframe_bytes = 1200\n"
+        ))
+    };
+    let (id_a, id_b) = (NodeId(key_a.0), NodeId(key_b.0));
+    let (to_a, to_b) = (Queue::default(), Queue::default());
+
+    let (write_a, writes) = channel();
+    let (updates, _read_a) = channel();
+    let mut a = NodeBuilder::new(config("a.key")?)
+        .adapter(HostAdapter { writes, updates })
+        .transport(Wire { me: id_a, inbox: to_a.clone(), outbox: to_b.clone() })
+        .registry(registry.clone())
+        .neighbor(id_b)
+        .build()?;
+
+    let (_write_b, writes) = channel::<LocalWrite>();
+    let (updates, read_b) = channel();
+    let mut b = NodeBuilder::new(config("b.key")?)
+        .adapter(HostAdapter { writes, updates })
+        .transport(Wire { me: id_b, inbox: to_b, outbox: to_a })
+        .registry(registry)
+        .neighbor(id_a)
+        .build()?;
+
+    // Une écriture `state` sur A : `[0, octets]`, « poser la valeur » (§8).
+    let value = Value::Array(vec![Value::Unsigned(0), Value::Bytes(b"pret".to_vec())]);
+    write_a.send(LocalWrite {
+        entity: "/t1/c42/state/status/alpha".parse()?,
+        priority: Priority::Immediate,
+        payload: value.encode()?,
+    })?;
+
+    // La boucle : chacun son tour, jusqu'à ce que B publie.
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        let monotonic = u64::try_from(start.elapsed().as_millis())?;
+        let clock = HostTime::new(UnixMillis(unix_ms()), Millis(monotonic));
+        for notice in a.step(clock)?.into_iter().chain(b.step(clock)?) {
+            eprintln!("avis : {notice:?}");
+        }
+        if let Ok(update) = read_b.try_recv() {
+            println!("B lit {} = {:?}", update.entity.as_str(), update.value);
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err("B n'a rien reçu".into())
+}
+```
+
+`cargo run` affiche `B lit /t1/c42/state/status/alpha = [112, 114, 101, 116]` : les octets posés,
+sans leur enveloppe de mutation.
+
 ## 6. Implémenter `Adapter`
 
 C'est le seul trait que vous devez écrire. Le trait `Adapter`, ses méthodes, les types
@@ -524,6 +780,12 @@ use matrix::ports::{Adapter, EntityUpdate, LocalWrite};
 pub struct HostAdapter {
     writes: Receiver<LocalWrite>,     // votre système y envoie ses écritures
     updates: Sender<EntityUpdate>,    // votre système y lit l'état fusionné
+}
+
+impl HostAdapter {
+    pub fn new(writes: Receiver<LocalWrite>, updates: Sender<EntityUpdate>) -> Self {
+        Self { writes, updates }
+    }
 }
 
 impl Adapter for HostAdapter {
@@ -552,6 +814,8 @@ Un hôte qui publie vers TAK avec `mx-adapter-cot` **doit** passer chaque retrai
 l'adaptateur, sans quoi l'objet retiré est renvoyé à chaque connexion jusqu'à son `stale` :
 
 ```rust
+use matrix::{Action, Notice};
+
 let output = adapter.output(); // avant de confier l'adaptateur au nœud
 // …
 for notice in node.step(clock())? {
@@ -619,36 +883,118 @@ Elle tourne sans réseau externe : faux serveurs TLS sur `127.0.0.1`, certificat
 test, nœuds reliés en mémoire. Elle ne prouve rien d'un vrai serveur TAK ni d'un vrai lien radio.
 
 La **réception** est active dès que le client tourne. La **présentation**, que certains serveurs
-exigent avant d'envoyer quoi que ce soit, et la **publication** vers le serveur se règlent :
+exigent avant d'envoyer quoi que ce soit, et la **publication** vers le serveur se règlent sur le
+client.
+
+Montage d'un nœud relié à TAK. La configuration, le registre et le transport sont ceux du §5 ;
+seul l'adaptateur change. Ajoutez au `Cargo.toml` `mx-adapter-cot` et `mx-store-mem`. Réglez
+`transport.frame_bytes = 1200` (ci-dessous) et octroyez au nœud au moins le préfixe `c42/obs`
+(le `""` de l'exemple le couvre).
+
+Placez la fonction dans `src/tak.rs` et ajoutez `mod tak;` à `main.rs`. Dans `main`, gardez la
+construction du nœud B, supprimez celle du nœud A, son canal d'écriture et la boucle, et appelez
+`tak::run_tak_node` avec : `config("a.key")?`, `registry.clone()` (avant que B ne prenne
+`registry`), le `Wire` de A, `id_b`, le contenu du fichier PEM de l'autorité, puis deux fermetures.
+La seconde rend l'heure, calculée comme le `clock` de la boucle. La première dit s'il faut
+s'arrêter ; `run_tak_node` ne rend pas la main avant, et B n'avance que si on l'appelle : faites
+son `b.step(...)` dans cette première fermeture, puis rendez `false`.
 
 ```rust
-use mx_adapter_cot::{ConnectionId, CotAdapter, CotClient, CotClientConfig, CotLimits, EntityArea};
+use std::error::Error;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-let area = EntityArea::new("t1", "c42")?;
-let adapter = CotAdapter::new(area, unix_clock, CotLimits::default(), &store)?;
-let (input, output) = (adapter.input(), adapter.output()); // avant de le confier au nœud
-let config = CotClientConfig::new(
-    "tak.exemple:8089",
-    "tak.exemple",                // nom porté par le certificat du serveur
-    &authorities_pem,
-    None,                         // ou le certificat client, pour mTLS
-    ConnectionId::new("tak")?,    // désigne le serveur, le même sur tous ses nœuds
-)?
-.with_presentation("mx-poste-1")?
-.with_publication(output.clone())?; // exige la présentation
-let client = CotClient::start(config, input)?;
+use matrix::mx_core::{NodeId, UnixMillis};
+use matrix::mx_registry::Registry;
+use matrix::ports::Transport;
+use matrix::{Action, HostTime, LinkKind, NodeBuilder, NodeConfig, Notice};
+use mx_adapter_cot::{ConnectionId, CotAdapter, CotClient, CotClientConfig, CotLimits, EntityArea};
+use mx_store_mem::MemStore;
+
+fn unix_clock() -> UnixMillis {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    UnixMillis(since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)))
+}
+
+/// `authorities_pem` : l'autorité qui a signé le certificat du serveur TAK.
+pub fn run_tak_node<T: Transport>(
+    config: NodeConfig,
+    registry: Registry,
+    link: T,
+    peer: NodeId,
+    authorities_pem: &[u8],
+    mut stop_requested: impl FnMut() -> bool,
+    mut clock: impl FnMut() -> HostTime,
+) -> Result<(), Box<dyn Error>> {
+    // Les objets TAK sont nommés `/t1/c42/obs/cot/…` : théâtre et cellule, 5 octets à eux deux.
+    let area = EntityArea::new("t1", "c42")?;
+    // L'adaptateur relit le journal que le nœud recevra : avec `redb`, ouvrez-le avant.
+    let store = MemStore::new();
+    let adapter = CotAdapter::new(area, unix_clock, CotLimits::default(), &store)?;
+    let (input, output) = (adapter.input(), adapter.output()); // avant de le confier au nœud
+    let server = CotClientConfig::new(
+        "tak.exemple:8089",
+        "tak.exemple",                // nom porté par le certificat du serveur
+        authorities_pem,
+        None,                         // ou le certificat client, pour mTLS
+        ConnectionId::new("tak")?,    // désigne le serveur, le même sur tous ses nœuds
+    )?
+    .with_presentation("mx-poste-1")?
+    .with_publication(output.clone())?; // exige la présentation
+    let client = CotClient::start(server, input)?;
+
+    let mut node = NodeBuilder::new(config)
+        .adapter(adapter)
+        .transport(link)
+        .registry(registry)
+        .store(store)
+        .neighbor_over(peer, LinkKind::Ip)
+        .build()?;
+    while !stop_requested() {
+        for notice in node.step(clock())? {
+            if let Notice::Action(Action::Retract(name)) = &notice {
+                output.retract(name);
+            }
+            eprintln!("avis : {notice:?}"); // dont les objets refusés (`WriteRejected`)
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    client.stop(); // avant `shutdown`
+    for notice in node.shutdown(clock())? {
+        if let Notice::Action(Action::Retract(name)) = &notice {
+            output.retract(name);
+        }
+    }
+    Ok(())
+}
 ```
 
-L'`adapter` se donne ensuite à `NodeBuilder` (§5) et le nœud se pilote comme au §7. Arrêtez le
-client avant `node.shutdown`, et passez chaque `Retract` à `output` (ci-dessus). La rustdoc du
-crate détaille le client, la réception et la publication ; les limites connues de la publication
-sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus ancienne »).
+**Taille de trame.** Une écriture qui ne tient pas dans `transport.frame_bytes` est refusée par un
+avis `Notice::WriteRejected` : l'objet ne part pas. Le contenu d'un objet TAK fait jusqu'à 179 o,
+auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des objets TAK valides sont
+refusés**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des tests de l'adaptateur,
+identique sur tous les nœuds, si le lien la porte.
+
+**Un identifiant par serveur** : deux serveurs TAK différents demandent deux `ConnectionId` ; avec
+le même, rien ne passe de l'un à l'autre, sans avis (seul `status().publication.own_origin` monte
+sur le client). À la publication, le `how` d'origine n'est pas repris : l'événement envoyé porte
+`how="h-g-i-g-o"`.
+
+La rustdoc du crate détaille le client, la réception et la publication ; les limites connues de la
+publication sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus
+ancienne »). Le programme `mx-node` (`crates/mx-node/README.md`) fait ce montage sous Linux avec un
+lien UDP chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code à écrire.
 
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :
 
+`stop_requested`, `handle`, `alert`, `report`, `wait_until`, `unix_ms` et `monotonic_ms` sont vos
+fonctions.
+
 ```rust
+use matrix::mx_core::{Millis, UnixMillis};
+use matrix::{HostTime, NodeError};
+
 // Temps Unix et temps monotone, lus ensemble (voir ci-dessous).
 let clock = || HostTime::new(UnixMillis(unix_ms()), Millis(monotonic_ms()));
 while !stop_requested() {
@@ -740,9 +1086,10 @@ Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` 
   écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
 - Ce qui a été émis ou publié plus tôt dans le même appel l'était.
 
-**Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
+**Mode B, la boucle de mx** (fonctionnalité `zenoh`). **Pas encore livré** : `Node::run` n'existe
+pas, l'extrait suivant ne compile pas.
 
-```rust
+```text
 node.run().await?; // jusqu'à node.shutdown()
 ```
 
@@ -796,7 +1143,8 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
 ## 8. Noms et contenus
 
 - Un nom d'entité a exactement 5 segments : `/theatre/cell/class/type/id`, chacun en
-  `[a-z0-9_-]{1,64}`, par exemple `/t1/c42/state/track/7f3a` (D-015).
+  `[a-z0-9_-]{1,64}`, par exemple `/t1/c42/state/track/7f3a` (D-015). Le nom entier, `/` compris,
+  fait **40 octets au plus** (D-092), et le théâtre **8 au plus** (le registre le refuse au-delà).
 - La **classe** se lit dans le nom :
 
   | Classe | À utiliser pour | Comportement |
@@ -808,14 +1156,23 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
 - **Contenu `obs`** : vos octets, transmis tels quels. Un encodage déterministe (CBOR) est
   recommandé.
 - **Contenu `state`** : une mutation CBOR canonique (`docs/FORMAT.md` §9), refusée si elle est
-  mal formée.
+  mal formée. Le plus simple, pour un type de nom sans préfixe `set-`, `map-` ni `mapset-` : le
+  tableau `[0, octets]`, « poser la valeur ». Vos octets sont libres ; c'est eux que les nœuds
+  publient :
+
+  ```rust
+  use matrix::mx_core::Value;
+
+  let payload = Value::Array(vec![Value::Unsigned(0), Value::Bytes(b"pret".to_vec())]).encode()?;
+  ```
 - Gardez les contenus petits : une opération courante doit tenir dans une trame, et
   son enveloppe ne doit pas dépasser 196 octets (budget de trame de 200 o moins 4 o
   d'étiquette de trame, D-046, D-047 ; l'en-tête du transport vient en plus). L'en-tête
   d'opération et la signature en occupent déjà environ 142 pour une `obs` et 179 pour un
   `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1 dans
   PLAN.md). La cellule `_mx` est réservée au registre : une écriture de l'hôte sous `_mx`
-  est refusée.
+  est signée par la clé du nœud, et refusée sauf si cette clé est une clé d'administration de
+  l'ancre ; ce nœud ne peut alors rien écrire d'ordinaire, et c'est déconseillé (§11).
 
 ### Atomicité des données en v1 (D-154)
 
@@ -847,9 +1204,12 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
 
 ## 9. Identité et sécurité
 
-- Chaque nœud a sa propre clé Ed25519, générée une fois avec
-  `matrix::identity::generate("/etc/mx/node.key")`, lisible par le seul utilisateur du
-  service. mx ne crée jamais de clé en silence : une nouvelle clé est un nouveau nœud.
+- Chaque nœud a sa propre clé Ed25519 : un fichier de **32 octets bruts** tirés au hasard,
+  générés une fois et lisibles par le seul utilisateur du service, par exemple sous Unix
+  `(umask 077 && head -c 32 /dev/urandom > /etc/mx/node.key)`. mx ne crée jamais de clé : une
+  nouvelle clé est un nouveau nœud. **Pas encore livré** : `matrix` n'a pas de fonction pour
+  générer la clé ni pour lire sa clé publique ; en Rust,
+  `Ed25519Signer::from_seed(octets).public_key()` la donne (§5).
 - Ne copiez jamais une clé d'un nœud à l'autre.
 - Toute opération reçue est vérifiée (signature stricte) avant d'être stockée, fusionnée ou
   relayée. L'émetteur annoncé par le transport n'est pas une preuve d'identité.
@@ -930,36 +1290,131 @@ M-1).
   application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
   lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
-- **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
-  son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
-  façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
-- **Livré, à clé partagée** : `AeadPskLink`, AES-256-GCM avec une clé de 32 o que l'hôte fournit,
-  vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
-  `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
-  `transport.frame_bytes` au plus égal à ce budget).
+- **Aucun mode par défaut (D-240, D-256)** : `mx` ne chiffre un lien que si l'hôte enveloppe
+  lui-même son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à
+  la façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
+- **Livré, à clé partagée** : `AeadPskLink` (AES-256-GCM, 25 o ajoutés par trame) ou
+  `XChaChaPskLink` (XChaCha20-Poly1305, 41 o, pour un nœud sans stockage fiable), avec des clés de
+  32 o que l'hôte fournit, vers un seul voisin (la diffusion est refusée). Les deux ne se lisent
+  pas entre eux. Le moteur doit recevoir `link.budget()`, qui retire déjà le surcoût
+  (`Engine::set_link_frame_budget` ; avec la façade, `transport.frame_bytes` au plus égal à ce
+  budget).
+- **Rotation de la clé partagée (D-227)** : elle est dans la bibliothèque, sur `AeadPskLink` comme
+  sur `XChaChaPskLink`, qui gardent trois clés actives au plus. L'hôte ajoute la neuve sur chaque
+  nœud (`add_key`), puis retire l'ancienne (`remove_key`) quand tous l'ont reçue, sans rouvrir le
+  lien. Le programme `mx-node` ne la propose pas : il charge une seule clé, `link.key`. Une PSK
+  retirée ne se remet jamais. Un numéro ne se redonne qu'une fois l'ancienne PSK retirée de tous les
+  nœuds, sinon un sens du lien peut rester muet, même avec une clé commune : le voisin, qui lit nos
+  trames, n'en essaie pas d'autre.
 - **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
   autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
   `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
-  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un `AeadPskLink`
-  partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
+  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un lien à clé
+  partagée (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la bibliothèque ne journalise ni ne compte la raison ; le programme `mx-node`
   l'écrit sur la sortie d'erreur à chaque ouverture du lien.
-- **Pas livré** : le mode `noise`. Seule sa poignée de main existe (`Handshake`), sans trames de
-  données ni décorateur ; il n'est ni actif ni sélectionnable (`#472`). La section
-  `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
+- **Livré** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o exactement par trame de
+  données et s'emploie selon la règle ci-dessous ; l'hôte le branche lui-même. Il est essayé en
+  simulation et sur des sockets UDP locales, **ni sur radio ni sur petite carte** : il n'est donc
+  pas choisi par défaut (D-256). Une révocation ne ferme pas non plus un lien `noise` (`#473`). La
+  section `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé
+  inconnue.
 - **Limites du mode à clé partagée** :
-  - pas de rotation de la clé (`#471`) ;
   - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
   - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
     être acceptée une seconde fois ;
-  - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
-    clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
-    clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un fichier (mode d'emploi
-    dans `crates/mx-node/README.md`).
+  - en AES-256-GCM, l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se
+    répéter sous la même clé, sinon la confidentialité est perdue. Après la restauration d'une
+    sauvegarde, changer de clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un
+    fichier (mode d'emploi dans `crates/mx-node/README.md`) ;
+  - en XChaCha20-Poly1305, l'hôte fournit un aléa (`Entropy`) qui ne se répète jamais, redémarrage
+    compris, sinon la confidentialité est perdue. Au-delà de 68 ouvertures du voisin sous une même
+    clé, des trames enregistrées peuvent être acceptées de nouveau : changer de clé avant.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
+
+#### Mode `noise` : règle d'emploi (`NoiseLink`, D-226, D-228)
+
+**Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre
+`Ok`, aucun événement ne le signale.
+
+1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
+   retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
+   par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
+2. **Le lien interne compte aussi ce qu'il perd** dans `released`
+   (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
+
+**Avec la façade `matrix`**, `LinkUp` part au premier `step`, avant toute session de lien, et un
+remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n'y est pas
+applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
+appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
+(`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
+règle ni le `LinkUp` anticipé ni les remplacements.
+
+À chaque tour de boucle :
+
+1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;
+   s'arrêter plus tôt quand rien ne vient et que `more_to_read` est faux ;
+2. puis `poll`, le tour du moteur (`Tick`) et, en dernier, `release`, dont les octets vont au
+   moteur en `LinkReady` : les trames que `send` a refusées pendant le tour sont ainsi rendues dans
+   le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
+   suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
+
+`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+
+```rust
+fn relay(event: LinkEvent) {
+    match event {
+        LinkEvent::Opened(_) => { /* LinkUp */ }
+        LinkEvent::Replaced { .. } => { /* LinkDown, puis LinkUp */ }
+        LinkEvent::Closed(_) => { /* LinkDown */ }
+        _ => {}
+    }
+}
+
+for _ in 0..READS_PER_TURN {
+    while let Some(event) = link.poll_event() {
+        relay(event);
+    }
+    if let Some((peer, frame)) = link.poll_recv() {
+        // FrameReceived
+    } else if let Some(event) = link.poll_event() {
+        relay(event);
+    } else if !link.more_to_read() {
+        break;
+    }
+}
+while let Some(event) = link.poll_event() {
+    relay(event);
+}
+link.poll(now)?;
+// Tick du moteur, puis les octets de `link.release(now)` en LinkReady.
+```
+
+- **Choix de N** : quelques dizaines, 32 dans les essais du dépôt. Un appel rend au plus une trame
+  `mx` et traite au plus un message de poignée de main : N doit dépasser ce que le lien apporte en
+  un tour. Un appel fait au plus 64 ouvertures, donc un tour au plus 64 × N (2 048 pour 32) et N
+  messages de poignée de main. Leur coût sur la cible n'est pas mesuré.
+- **Lire avant `poll`, sauf au premier tour**, avant lequel rien n'est lu : sinon une preuve déjà
+  reçue peut arriver après l'abandon de la session qu'elle prouvait. La borne laisse ce cas
+  possible sous un afflux : une preuve encore dans la file arrive après l'abandon, et la session se
+  ferme.
+- **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
+  lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
+  garder de la marge (`docs/LIMITES.md` L-39).
+- **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 96,6 s et maximum 97,6 s
+  (SIMULÉ, mesuré au commit `01b4f31` : deux moteurs de classe 0, environ 10 kbit/s sans perte,
+  12 graines ; le voisin repart avec un lien neuf entre 2 et 69 s après les écritures).
+- **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
+  `NoiseLink::budget` le déduit.
+- **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
+  appel.
+- **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
+- **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
+  chaque remplacement (`docs/LIMITES.md` L-38).
 
 ### Stockage au repos (D-157)
 
@@ -1011,8 +1466,9 @@ restent `enabled: false` par défaut).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
-  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
-  l'hôte au redémarrage.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée est republiée
+  par le premier événement réussi (avec `matrix::Node`, le premier `step`), aux exceptions du
+  §6 près (« Au redémarrage, tout est republié »).
 - **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
   théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
@@ -1075,6 +1531,8 @@ restent `enabled: false` par défaut).
   sien ; les deux anciens fichiers restent.
 
   ```rust,ignore
+  use mx_store_redb::RedbStore;
+
   let mut journal = RedbStore::open(path, theatre, node)?;
   if let Some(report) = journal.pending_reset() {
       operator.warn(&report.to_string())?; // votre canal vers l'opérateur
@@ -1097,6 +1555,115 @@ restent `enabled: false` par défaut).
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
-  jusqu'à 30 s d'`obs` peuvent l'être (D-225).
+  jusqu'à 30 s d'`obs` peuvent l'être (D-225). Aujourd'hui, chaque opération insérée au journal est
+  validée sur disque avant que l'insertion rende la main ; la validation groupée de D-225 n'est pas
+  en place (`#544`). L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du
+  contrat de `redb`.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
+
+## 11. Révoquer un nœud
+
+Pour un nœud perdu ou capturé. La révocation est une opération `_mx` qui vise sa clé publique, avec
+un **horizon** : ses écritures datées (HLC) jusqu'à l'horizon restent valides, les suivantes sont
+rejetées, même déjà reçues (D-028).
+
+### Qui signe
+
+Une **clé d'administration de l'ancre de confiance**, jamais celle d'un nœud. Une seule suffit pour
+un nœud dont l'horizon est récent. Il en faut `k_admin` distinctes (2 dès 3 clés d'ancre, §9),
+chacune signant sa propre opération, pour :
+
+- un horizon **0** (coupure totale) ou antérieur de plus de 24 h à la date de la révocation ;
+- plus de 3 clés révoquées par un même administrateur dans la même tranche d'une heure ;
+- la révocation d'une clé d'administration.
+
+Trop peu de signatures : la clé n'est **pas** révoquée, et un nœud le signale au démarrage
+(`Notice::RevocationIneffective`, §7).
+
+```rust
+use std::error::Error;
+
+use matrix::mx_core::{Envelope, Hlc, Operation, Priority, PublicKey};
+use matrix::mx_crypto::{open, seal, Ed25519Signer};
+use matrix::mx_registry;
+use matrix::ports::{Signer, Store};
+
+/// Sur le poste d'administration. `last_trusted_ms` : dernier instant où le nœud était sûr,
+/// en millisecondes Unix ; `now_ms` : maintenant.
+pub fn revocation_bytes(
+    admin: &Ed25519Signer,
+    target: &PublicKey,
+    last_trusted_ms: u64,
+    now_ms: u64,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let horizon = Hlc::from_raw((last_trusted_ms << 16) | 0xffff);
+    let (entity, payload) = mx_registry::revocation("t1", target, horizon)?;
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(now_ms << 16),
+        admin.public_key(),
+        Priority::Flash,
+        payload,
+    )?;
+    Ok(seal(&op, admin)?.encode())
+}
+
+/// Sur un nœud arrêté : range l'opération dans son journal, avant `NodeBuilder::store`.
+pub fn load_revocation(journal: &mut impl Store, bytes: &[u8]) -> Result<(), Box<dyn Error>> {
+    journal.insert(open(Envelope::decode(bytes)?)?)?;
+    Ok(())
+}
+```
+
+### Comment elle arrive aux autres nœuds
+
+Un nœud en marche **reçoit** bien une révocation envoyée par un voisin : il l'applique, la range à
+son journal et la transmet. **Fonction absente** : l'hôte ne peut pas lui remettre une opération
+signée ailleurs, `matrix::Node` n'a pas de méthode pour la recevoir. Il ne peut révoquer en marche,
+par une écriture sous `_mx` en priorité `Flash`, que si la clé du nœud est elle-même une clé
+d'administration de l'ancre. Il signe alors seul : cette unique signature ne suffit que dans les
+cas de « Qui signe ». Un tel nœud ne peut pas être enrôlé
+(`RegistryError::AdministrationKey`) et ses écritures ordinaires, hors `_mx`, sont refusées
+(`AccessDenied`). **C'est déconseillé** : un nœud volé est alors une clé d'administration volée.
+Pour faire entrer dans le réseau une opération signée ailleurs :
+
+1. arrêtez un nœud (`shutdown`), puis détruisez-le (`drop(node)`, ou fin du processus) : arrêté, il
+   tient encore le journal, et `RedbStore::open` rendrait `RedbOpenError::AlreadyOpen` ;
+2. rangez l'opération dans son journal (`load_revocation` ci-dessus) ; il faut un journal qui
+   survit au processus, donc un nœud assemblé avec `mx-store-redb` (§10), qu'on rouvre par
+   `RedbStore::open(chemin, "t1", cle_publique_du_noeud)` ;
+3. assemblez-le de nouveau avec `.store(journal)` : `build()` la rejoue dans le registre ;
+4. il la transmet à ses voisins, à l'ouverture des liens ou à la comparaison de registres suivante
+   (toutes les 30 s), et elle avance de voisin en voisin (§4, « Propagation du registre »).
+
+Donner l'opération au seul `registry` de `NodeBuilder` la fait appliquer par ce nœud, sans la
+transmettre. **La révocation ne voyage qu'avec la connectivité** : de l'autre côté d'une coupure,
+la clé révoquée reste acceptée jusqu'au retour du lien (`docs/LIMITES.md` L-3).
+
+**Vérifier qu'elle a pris effet** sur un nœud : aucun avis ne l'annonce en marche ; après `shutdown`
+et `drop(node)`, rouvrez son journal, vérifiez que `get` y trouve l'opération (`get` vient du trait
+`Store` : `use matrix::ports::Store;` ; identifiant : `open(Envelope::decode(&octets)?)?.id()`),
+puis assemblez-le de nouveau avec ce même journal (`.store`) : le premier `step` ne doit pas rendre
+`Notice::RevocationIneffective` pour cette clé. L'absence de cet avis prouve qu'une révocation de la
+clé compte, pas que le nouvel horizon s'applique (§7). `Node` ne rend pas son registre :
+`revocation_horizon(&cle)` le dit sur un `Registry` reconstruit comme le fait `build()`, soit celui
+donné à `NodeBuilder` plus les opérations `_mx` du journal signées par l'ancre (`Store::sync_keys`,
+`get`, puis `admit`), lues avant `.store`.
+
+### Ce qu'elle ne fait pas
+
+- **Elle ne coupe pas la lecture.** Le contrôle d'accès porte sur l'écriture seule (D-174) : un
+  nœud révoqué qui est encore un voisin déclaré continue de recevoir les données.
+- **Elle ne ferme pas son lien** et ne lui reprend pas la clé de lien partagée (`#473`). Pour
+  l'écarter : assemblez ses voisins sans lui (`neighbor`), et changez la clé partagée sur tous les
+  nœuds qui la gardent (§9). Sans ce changement, il la détient toujours.
+- **Elle ne protège pas contre l'antidatage.** L'HLC est choisi par l'auteur : une écriture datée
+  sous l'horizon reste valide, même signée après la capture (D-028). Un horizon 0 la refuse, avec
+  tout l'historique du nœud, et demande `k_admin` signatures.
+- **Elle n'efface rien ailleurs** : ce que le nœud révoqué a reçu reste chez lui, et un objet déjà
+  publié vers TAK y reste jusqu'à son `stale` (§6).
+- Elle peut laisser une écriture honnête, posée sur une écriture retirée, hors d'atteinte d'un nœud
+  qui était coupé (`docs/LIMITES.md` L-32, `#521`). Elle peut aussi ne plus compter après un
+  changement d'ancre ou une remise à zéro du journal (L-33).
