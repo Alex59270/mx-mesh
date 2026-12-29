@@ -5476,7 +5476,10 @@ chemins de même longueur.
 | Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 424 656 | 427 692 | +3 036 |
 | pic de pile, `12×20` (o, plafond 24 576) | 21 572 | 21 668 | +96 |
 | pic de pile trame par trame, `8×1`, 160 cas (o) | 20 372 | 20 420 | +48 |
-| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+| pic de tas, `12×20` (o) | 208 444 | 208 488 | +44 |
+
+La passe jetable et les durées ci-dessous ont été mesurées avant les deux corrections de relecture
+(`obs` non stockée, attente du recalcul) et n'ont pas été refaites.
 
 **La passe `12×20` n'enlève aucune `obs`** : son corpus n'a que des `state`. Une passe jetable, non
 versée, remplace ses entités par des `obs` sans parent (12 entités, une graine). Un arrêt forcé dans
