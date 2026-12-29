@@ -2980,9 +2980,9 @@ complets de 32 o (+ 2 o d'en-tête CBOR chacun = 2 × 34 o), car un préfixe de 
 de clés : 62,4–62,7 / 71,3–71,5 / 82,2–83,0 ns en médiane pour 10 / 100 / 1 000 clés. Les écarts
 10→100 (8,8 à 9,1 ns) et 100→1 000 (10,7 à 11,5 ns) dépassent les écarts inter-séances des
 mêmes lignes (0,24 à 0,74 ns) dans les 3 séances ; le p99 suit (68,6–69,5 / 80,6–81,4 /
-88,0–88,6 ns). Le cas d'une clé révoquée reste à 118,3–121,5 ns : son évolution avec N est
+88,0–88,6 ns). Au commit mesuré, le cas d'une clé révoquée restait à 118,3–121,5 ns : son évolution avec N est
 **non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts inter-séances de
-2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il coûte 37 à 58 ns
+2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il coûtait 37 à 58 ns
 de plus que le cas autorisé, au-delà de l'écart inter-séances (≤2,50 ns). `can_write` croît
 avec le nombre de règles ACL portées par l'auteur : 1 083,9–1 092,2 / 8 059,0–8 097,0 /
 75 810–76 105 ns en médiane pour 10 / 100 / 1 000 règles (×7,4 puis ×9,4). Les écarts
@@ -2994,8 +2994,11 @@ inter-séances ≤295 ns), et entre ×30 et ×37 la ligne de base `AllowAll` à 
 Au commit mesuré, `can_write` balayait donc toutes les règles de l'auteur, refus compris.
 
 > Note du 2026-12-29 (#664) : ce balayage a été retiré par la PR #363 (fusion `6ebaea9b`). Les
-> valeurs `can_write` ci-dessus sont périmées ; les valeurs courantes sont sous le tableau
-> « Série 2 : latence de `is_authorized` et `can_write` ».
+> valeurs `can_write` et celles de `is_authorized` sur une clé révoquée ci-dessus sont périmées.
+> Une clé révoquée coûte désormais 55,1 à 56,7 ns en médiane pour 10 / 100 / 1 000 clés, donc moins
+> que le cas autorisé (64,1 à 83,9 ns dans la même séance, commit `63e6ea5d`). Les valeurs
+> courantes et leurs sources sont sous le tableau « Série 2 : latence de `is_authorized` et
+> `can_write` ».
 
 **Série 2 — recalcul de classe 0.** En `EngineConfig::class_0()`, `M_recalc` **reste borné
 indépendamment du nombre d'entités**, comme après #298 (D-168) : pour 64, 256 et 1 000
@@ -3114,8 +3117,9 @@ d'un `Tick` de recalcul, ms), `N_attente` (`Tick` d'étalement), `M_pic`, `M_sta
 
 ### Séances
 
-Note du 2026-12-29 (#664) : les lignes `can_write` à registre de ce tableau datent d'avant la
-PR #363 ; voir les valeurs courantes sous le tableau « Série 2 » plus bas.
+Note du 2026-12-29 (#664) : les lignes `can_write` à registre et `is_authorized` « révoquée » de
+ce tableau datent d'avant la PR #363 ; voir les valeurs courantes sous le tableau « Série 2 » plus
+bas.
 
 | mesure | méd S1 | méd S2 | méd S3 | écart méd | p99 S1 | p99 S2 | p99 S3 | écart p99 |
 |---|---|---|---|---|---|---|---|---|
@@ -3267,6 +3271,19 @@ Sources : description de la PR #363 (`mesures_5b`, 10 graines × 20 échantillon
 (`main` `930f2bb8` plus le banc d'insertion et `scripts/ci.sh`), Intel Core i7-14700HX, windows
 x86_64, `rustc 1.101.0`, graines 1 à 10. Le contrôle est une seule séance, sans épinglage, sur une
 machine partagée : il confirme l'ordre de grandeur, pas l'écart entre les deux colonnes.
+
+**Valeurs courantes de `is_authorized` sur une clé révoquée (note du 2026-12-29, #664).** La PR
+#363 les a aussi changées. Valeurs en ns, médiane / p99 :
+
+| mesure | PR #363, « après » | contrôle du 2026-12-29 |
+|---|---|---|
+| `is_authorized` 10 clés, révoquée | non donnée | 55.18 / 67.96 |
+| `is_authorized` 100 clés, révoquée | 58.58 / 86.86 | 55.12 / 99.44 |
+| `is_authorized` 1 000 clés, révoquée | 56.38 / 72.26 | 56.68 / 67.02 |
+
+Sources : description de la PR #363 ; contrôle par la même commande que ci-dessus, commit
+`63e6ea5d` (branche de #664 après fusion de `main` `8c782971`), même machine, même `rustc`, mêmes
+graines, une seule séance sans épinglage.
 
 ### Série 2 : recalcul de classe 0, retrait ACL et révocation d'administrateur
 
