@@ -20,10 +20,13 @@ pub const STEP_PERIOD: Millis = Millis(20);
 /// Intervalle le plus court entre deux lignes d'une même cause.
 const REPEAT: Millis = Millis(10_000);
 
-/// Le nœud ne nomme pas les `obs` qu'il a publiées : en garder la liste suivrait 30 s de trafic.
-const OBS_UNNAMED: &str = "observations écrites ici ou reçues depuis au plus 30 s : elles peuvent \
-                           manquer au journal, même déjà affichées ou envoyées ; leur entité n'est \
-                           pas nommée";
+/// Le nœud ne nomme pas les `obs` déjà publiées : en garder la liste suivrait tout le trafic pas
+/// encore validé. Aucune durée n'est dite : après une veille de la machine, ce trafic peut être
+/// plus ancien que l'échéance de validation.
+const OBS_UNNAMED: &str =
+    "observations récemment écrites ici ou reçues : elles peuvent manquer au \
+                           journal, même déjà affichées ou envoyées ; hors celles nommées par « \
+                           écriture non confirmée », les autres ne sont pas nommées";
 
 /// Ce que la boucle demande à son hôte.
 pub trait Host {
@@ -195,7 +198,7 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 /// vers TAK. Les écritures refusées ou non confirmées, les trames non envoyées ou d'un émetteur non
 /// déclaré, les horloges suspectes, les opérations de registre sans effet et les erreurs du moteur
 /// sont écrites dans `report`, avec les lignes de `status`. Une panne du stockage y ajoute que des
-/// `obs` peuvent manquer au journal, sans les nommer.
+/// `obs` peuvent manquer au journal, sans nommer celles déjà publiées.
 ///
 /// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///

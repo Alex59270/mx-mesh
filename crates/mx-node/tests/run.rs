@@ -222,6 +222,12 @@ fn failing_node_a() -> (Failed, Failing) {
     (running, handle)
 }
 
+/// Ce que le nœud dit, à toute panne du stockage, des observations qu'il ne nomme pas.
+const OBS_UNNAMED: &str =
+    "observations récemment écrites ici ou reçues : elles peuvent manquer au \
+                           journal, même déjà affichées ou envoyées ; hors celles nommées par « \
+                           écriture non confirmée », les autres ne sont pas nommées";
+
 /// Panne pendant un pas, puis pendant les dernières écritures de l'arrêt.
 #[test]
 fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
@@ -263,6 +269,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
         );
         // Ni « refusée », ni les droits des nœuds, ni l'heure.
         let report = String::from_utf8(report).expect("UTF-8");
+        assert_eq!(lines(&report, "observations"), [OBS_UNNAMED], "{report}");
         let written = lines(&report, "écriture");
         assert_eq!(written.len(), 1, "{report}");
         assert!(
@@ -318,12 +325,7 @@ fn a_failed_commit_says_once_that_observations_may_be_missing_from_the_journal()
              plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
         );
         let report = String::from_utf8(report).expect("UTF-8");
-        assert_eq!(
-            lines(&report, "observations"),
-            ["observations écrites ici ou reçues depuis au plus 30 s : elles peuvent manquer au \
-              journal, même déjà affichées ou envoyées ; leur entité n'est pas nommée"],
-            "{report}"
-        );
+        assert_eq!(lines(&report, "observations"), [OBS_UNNAMED], "{report}");
         assert!(lines(&report, "écriture").is_empty(), "{report}");
     }
 }

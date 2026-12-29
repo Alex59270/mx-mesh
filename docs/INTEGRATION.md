@@ -1097,11 +1097,12 @@ qui porte la cause (`error`) et les notifications pas encore rendues (`notices`)
 dans le même tour à partir du premier `state` (`_mx` compris) de l'hôte pas encore validé, qui ne
 sont ni émises ni publiées. Chacune a pu être enregistrée, en tout ou partie. Une écriture déjà
 publiée n'y figure pas, même si la validation échoue. Aucun avis ne nomme donc une `obs` déjà
-publiée que le journal ne garde pas, qu'elle soit de ce tour ou d'un tour des 30 s précédentes. Ses
-trames peuvent en outre avoir été jetées : elle est alors publiée mais pas émise. Le nœud est alors
-arrêté : il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de
-nouveau. Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend
-`None`. Une écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+publiée que le journal ne garde pas, qu'elle soit de ce tour ou d'un tour précédent pas encore
+validé. Ses trames peuvent en outre avoir été jetées : elle est alors publiée mais pas émise. Le
+nœud est alors arrêté : il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le
+stockage répond de nouveau. Tout appel suivant rend la même cause, avec `notices` vide, et
+`next_deadline` rend `None`. Une écriture refusée pour un droit ou une taille reste un simple
+`WriteRejected`.
 
 - Aucun `state` que le journal n'a pas validé n'est émis ni publié. Une `obs` a pu l'être avant la
   validation, et n'est pas reprise. Les retraits pas encore rendus figurent dans `notices`.
