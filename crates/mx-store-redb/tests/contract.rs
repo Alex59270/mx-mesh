@@ -31,6 +31,7 @@ fn a_removed_observation_stays_removed_after_reopening() {
     store.insert(other.clone()).expect("autre");
     store.insert(gone.clone()).expect("retirée");
     store.remove_obs(gone.op().id()).expect("retrait");
+    store.commit().expect("validation");
     drop(store);
 
     let mut store = open(&path);
@@ -39,6 +40,7 @@ fn a_removed_observation_stays_removed_after_reopening() {
     assert_eq!(store.get(&other.id()), Ok(Some(other.clone())));
     let older = at(5, "/t1/c1/obs/pos/a");
     assert_eq!(store.insert(older.clone()), Ok(Inserted::New));
+    store.commit().expect("validation");
     drop(store);
 
     let store = open(&path);
@@ -79,6 +81,11 @@ impl<'a> Reopened<'a> {
     fn read<T>(&self, query: impl FnOnce(&RedbStore) -> T) -> T {
         if self.stale.replace(false) && !self.forged.get() {
             let mut store = self.store.borrow_mut();
+            store
+                .as_mut()
+                .expect("ouvert")
+                .commit()
+                .expect("validation");
             // Le verrou du fichier tombe avec l'ancien `Store`.
             drop(store.take());
             *store = Some(open(&self.path));
@@ -89,6 +96,10 @@ impl<'a> Reopened<'a> {
 }
 
 impl Store for Reopened<'_> {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        self.store.get_mut().as_mut().expect("ouvert").commit()
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         if mx_crypto::open(op.to_envelope()).as_ref() != Ok(&op) {
             self.forged.set(true);

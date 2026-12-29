@@ -238,6 +238,7 @@ fn prepare(
             recovered = recovered.saturating_add(1);
         }
     }
+    store.flush()?;
     let number = preserve(path)?;
     record(&store, number, recovered)?;
     drop(store);

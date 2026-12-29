@@ -161,13 +161,19 @@ fn open_with(
     inner_budget: usize,
     entropy: &mut impl Entropy,
 ) -> (Result<XChaChaPskLink<Pipe>, OpenError>, Pipe) {
+    open_to(B, inner_budget, entropy)
+}
+
+/// Ouvre depuis A vers `neighbor`.
+fn open_to(
+    neighbor: NodeId,
+    inner_budget: usize,
+    entropy: &mut impl Entropy,
+) -> (Result<XChaChaPskLink<Pipe>, OpenError>, Pipe) {
     let pipe = Pipe::default();
     let link = XChaChaPskLink::open(
         pipe.clone(),
-        LinkPeers {
-            local: A,
-            neighbor: B,
-        },
+        LinkPeers { local: A, neighbor },
         id(1),
         &psk(1),
         LinkBudget(inner_budget),
@@ -192,6 +198,23 @@ impl Entropy for Counted {
             Ok(())
         }
     }
+}
+
+#[test]
+fn a_link_to_the_node_itself_is_refused_without_drawing_entropy_or_sending() {
+    let mut entropy = Counted::default();
+    let (refused, wire) = open_to(A, 1_232, &mut entropy);
+    assert_eq!(entropy.draws, Vec::<usize>::new());
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
+    assert_eq!(wire.take_sent(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_link_to_the_node_itself_is_refused_before_the_budget_is_judged() {
+    let mut entropy = Counted::default();
+    let (refused, _) = open_to(A, 240, &mut entropy);
+    assert_eq!(entropy.draws, Vec::<usize>::new());
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
 }
 
 #[test]

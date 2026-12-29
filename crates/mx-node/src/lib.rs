@@ -8,6 +8,7 @@ mod config;
 mod create;
 mod epoch;
 mod files;
+mod group;
 mod hex;
 mod link;
 mod node;

@@ -79,6 +79,12 @@ Aujourd'hui, `matrix` ne tire ni `tokio`, ni Zenoh, ni base de données.
 Dans les deux cas, le cœur reste le même : une machine à états synchrone, sans
 entrées-sorties, qui ne lit jamais l'horloge elle-même.
 
+Si vous employez `Engine` sans la façade `matrix` : le journal `redb` n'est écrit qu'à
+`Engine::commit` (ou `Store::commit`). Appelez-le après chaque `handle`, erreur comprise, avant
+d'envoyer, de publier ou de tenir pour durable quoi que ce soit ; s'il échoue, jetez les actions et
+arrêtez. Sans cet appel, rien de ce que le moteur a rangé n'est gardé au redémarrage. La façade
+valide elle-même, au plus une fois par tour (D-225, D-259 ; voir `Node::step`).
+
 ## 4. Configuration TOML
 
 `NodeConfig::from_file` lit et **valide** le fichier (`NodeConfig::from_toml` fait de même depuis un
@@ -831,7 +837,9 @@ serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas d
 
 **Observation retirée par une révocation** (D-235) : le nœud l'enlève de son journal, et range une
 `obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
-`remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
+`remove_obs` et `commit`, sans corps par défaut : sans eux, la compilation échoue. `commit` rend
+durable tout ce que `insert` et `remove_obs` ont rangé ; un journal en mémoire l'écrit vide, et un
+journal qui en enveloppe un autre transmet l'appel. Si le retrait échoue, les
 événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue ; de même au
 démarrage tant que le journal ne se lit pas ou que le retrait à achever échoue. Avec `Engine`, un
 `LinkDown` ainsi rejeté est à renvoyer. `matrix::Node` reste arrêté même si le support guérit :
@@ -1038,18 +1046,26 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
 - **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
   10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
   trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
-  jetterait. À un pas fixe de `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus
-  basse l'emporte :
+  jetterait. Un pas qui valide le journal dure au moins le temps de cette écriture : l'écart réel
+  `P` entre deux pas ne descend pas sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de
+  `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus basse l'emporte :
   - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
     émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
   - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
     **déclarés**, qu'ils émettent ou non (25 déclarés dont un seul parle, à 50 ms : environ 200
     par seconde).
 
-  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin.
+  À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin. Au-delà, elles baissent en
+  proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
+  par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 10 ms et
+  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée.
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
-  du même voisin : environ 75 ms derrière 1 000 trames s'il parle seul. Pour un voisin discret
-  pendant que les autres inondent, les pires cas essayés sont dans `docs/RESULTATS.md` (`#572`).
+  du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
+  rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 10 ms
+  sur SSD, 0,8 s à 100 ms ; calculé). Pour un voisin discret pendant que les autres inondent, les
+  pires cas essayés sont dans `docs/RESULTATS.md` (`#572`). Une alerte `Flash` écrite ici part à la
+  fin du pas, et non plus dès son écriture ; sans `state` ni `_mx` en attente, elle est publiée à
+  l'hôte dès son écriture. Retards des alertes sous charge : `docs/RESULTATS.md` (`#544`).
 - **Arrêt.** `shutdown` jette les trames en file.
 
 À chaque démarrage, le premier `step` signale aussi deux cas tirés du journal relu (le premier
@@ -1075,16 +1091,23 @@ de l'erreur.
 pas leur arrivée : une écriture `Routine` reste dans la file d'émission. Si le stockage échoue
 pendant ces écritures, `shutdown` rend `NodeError::Storage` et les suivantes restent chez l'hôte.
 
-**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend
-`NodeError::Storage`, qui porte la cause (`error`) et les notifications pas encore rendues
-(`notices`). Une écriture locale en échec y figure en `WriteRejected`. Le nœud est alors arrêté :
-il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stockage répond de nouveau.
-Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
-écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
+**Panne du stockage** (disque plein, support mort) : `step` ou `shutdown` rend `NodeError::Storage`,
+qui porte la cause (`error`) et les notifications pas encore rendues (`notices`). Y figurent en
+`WriteRejected` : l'écriture locale sur laquelle le stockage a échoué, et les écritures acceptées
+dans le même tour à partir du premier `state` (`_mx` compris) de l'hôte pas encore validé, qui ne
+sont ni émises ni publiées. Chacune a pu être enregistrée, en tout ou partie. Une écriture déjà
+publiée n'y figure pas, même si la validation échoue. Aucun avis ne nomme donc une `obs` déjà
+publiée que le journal ne garde pas, qu'elle soit de ce tour ou d'un tour précédent pas encore
+validé. Ses trames peuvent en outre avoir été jetées : elle est alors publiée mais pas émise. Le
+nœud est alors arrêté : il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le
+stockage répond de nouveau. Tout appel suivant rend la même cause, avec `notices` vide, et
+`next_deadline` rend `None`. Une écriture refusée pour un droit ou une taille reste un simple
+`WriteRejected`.
 
-- Rien de ce qui a échoué n'est émis ni publié. Ne concluez pas que rien n'est enregistré : une
-  écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
-- Ce qui a été émis ou publié plus tôt dans le même appel l'était.
+- Aucun `state` que le journal n'a pas validé n'est émis ni publié. Une `obs` a pu l'être avant la
+  validation, et n'est pas reprise. Les retraits pas encore rendus figurent dans `notices`.
+- Ne concluez pas que rien n'est enregistré : une écriture peut donner plusieurs opérations, dont
+  les premières sont déjà dans le journal.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`). **Pas encore livré** : `Node::run` n'existe
 pas, l'extrait suivant ne compile pas.
@@ -1552,13 +1575,19 @@ restent `enabled: false` par défaut).
   ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
   fichier ordinaire rend `RedbOpenError::LockNotAFile`.
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
-  0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
-  Non mesuré sur carte SD.
+  0,51 à 0,53 s ; chaque validation du journal (`commit`) en fait deux sur le disque, quel que soit
+  le nombre de lignes : une ligne seule, médiane 5,0 à 5,4 ms contre 2,6 à 2,9 ms avec une seule.
+  `matrix::Node` valide au plus une fois par pas, et aucune fois quand seules des `obs` non `Flash`
+  attendent depuis moins de 30 s : 40 Ko écrits pour une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`,
+  `#544`). Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
-  jusqu'à 30 s d'`obs` peuvent l'être (D-225). Aujourd'hui, chaque opération insérée au journal est
-  validée sur disque avant que l'insertion rende la main ; la validation groupée de D-225 n'est pas
-  en place (`#544`). L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du
-  contrat de `redb`.
+  jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
+  `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame
+  parte et avant la validation (D-259) : coupé entre les deux, le nœud ne l'a ni au journal ni
+  envoyée, et aucun voisin ne la reçoit, alors que l'hôte l'a vue. De même, après une validation en
+  panne, « aucune trame ne part » n'est vrai que dans un tour où un `state` ou un `_mx` attend :
+  sinon les `obs` sont émises avant la validation.
+  L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du contrat de `redb`.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
 
