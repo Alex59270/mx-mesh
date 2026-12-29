@@ -288,46 +288,53 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
 
 /// L'observation est prise, puis la validation échoue, à l'échéance de 30 s ou à l'arrêt : rien
 /// ne la nomme, une ligne le dit.
-#[test]
-fn a_failed_commit_says_once_that_observations_may_be_missing_from_the_journal() {
-    for at_shutdown in [false, true] {
-        let (mut running, store) = failing_node_a();
-        let input = running.input.clone();
-        let write = || {
-            store.unsynced.set(true);
-            input.offer(observation("perdu", START)).expect("file");
-        };
-        let mut report = Vec::new();
-        let mut host = Virtual::new(|waits: &[Duration]| {
-            if !at_shutdown && waits.len() == 1 {
+fn a_failed_commit_says_once_that_observations_may_be_missing(at_shutdown: bool) {
+    let (mut running, store) = failing_node_a();
+    let input = running.input.clone();
+    let write = || {
+        store.unsynced.set(true);
+        input.offer(observation("perdu", START)).expect("file");
+    };
+    let mut report = Vec::new();
+    let mut host = Virtual::new(|waits: &[Duration]| {
+        if !at_shutdown && waits.len() == 1 {
+            write();
+        }
+        at_shutdown
+    });
+    let failure = run(
+        &mut running,
+        || {
+            if at_shutdown {
                 write();
             }
-            at_shutdown
-        });
-        let failure = run(
-            &mut running,
-            || {
-                if at_shutdown {
-                    write();
-                }
-            },
-            &paths(),
-            &mut host,
-            &mut quiet_status(),
-            &mut report,
-        )
-        .expect_err("panne")
-        .to_string();
-        assert_eq!(host.elapsed >= 30_000, !at_shutdown, "{}", host.elapsed);
-        assert_eq!(
-            failure,
-            "journal \"journal.redb\" : écriture impossible, nœud arrêté (erreur du moteur de stockage : disque \
-             plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
-        );
-        let report = String::from_utf8(report).expect("UTF-8");
-        assert_eq!(lines(&report, "observations"), [OBS_UNNAMED], "{report}");
-        assert!(lines(&report, "écriture").is_empty(), "{report}");
-    }
+        },
+        &paths(),
+        &mut host,
+        &mut quiet_status(),
+        &mut report,
+    )
+    .expect_err("panne")
+    .to_string();
+    assert_eq!(host.elapsed >= 30_000, !at_shutdown, "{}", host.elapsed);
+    assert_eq!(
+        failure,
+        "journal \"journal.redb\" : écriture impossible, nœud arrêté (erreur du moteur de stockage : disque \
+         plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
+    );
+    let report = String::from_utf8(report).expect("UTF-8");
+    assert_eq!(lines(&report, "observations"), [OBS_UNNAMED], "{report}");
+    assert!(lines(&report, "écriture").is_empty(), "{report}");
+}
+
+#[test]
+fn a_failed_due_commit_says_once_that_observations_may_be_missing_from_the_journal() {
+    a_failed_commit_says_once_that_observations_may_be_missing(false);
+}
+
+#[test]
+fn a_failed_commit_at_shutdown_says_once_that_observations_may_be_missing_from_the_journal() {
+    a_failed_commit_says_once_that_observations_may_be_missing(true);
 }
 
 /// Transport qui refuse toute trame.

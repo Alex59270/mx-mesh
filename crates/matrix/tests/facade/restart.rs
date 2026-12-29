@@ -425,58 +425,65 @@ fn a_revocation_and_the_removal_it_causes_are_on_disk_after_their_turn() {
 /// Une coupure qui perd une `obs` déjà envoyée fait reculer l'horloge locale quand celle de l'hôte
 /// retarde : le voisin ignore la valeur écrite avant d'avoir rattrapé. Une `obs` `Flash`, elle au
 /// journal, garde l'horloge devant.
+fn a_cut_node_with_a_late_clock(priority: Priority, ignored: bool) {
+    let entity = "/t1/c42/obs/track/a";
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    let start = |journal| {
+        builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(journal)
+            .build()
+            .expect("nœud")
+    };
+    let mut now = {
+        let mut node = start(scratch.journal());
+        let now = run(&mut node, &mut peer, 0, 5);
+        host.push(write(entity, priority, b"avant"));
+        run(&mut node, &mut peer, now, 10)
+    };
+    let last = |host: &Host| host.published().pop().map(|p| p.1);
+    assert_eq!(last(&host_peer), Some(b"avant".to_vec()));
+
+    // L'hôte redémarre avec 10 s de retard.
+    let late = |ms: u64| HostTime::new(UnixMillis(START + ms - 10_000), Millis(ms));
+    let mut node = start(scratch.journal());
+    host.push(write(entity, Priority::Flash, b"apres"));
+    for _ in 0..5 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 100;
+    }
+    let expected: &[u8] = if ignored { b"avant" } else { b"apres" };
+    assert_eq!(last(&host_peer), Some(expected.to_vec()), "{priority:?}");
+    // Deux périodes de réconciliation, sans rien écrire : le voisin rend au nœud ce qu'il a
+    // perdu, qui remplace alors la valeur écrite depuis.
+    for _ in 0..70 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 1_000;
+    }
+    assert_eq!(last(&host), Some(expected.to_vec()), "{priority:?}");
+    host.push(write(entity, Priority::Flash, b"ensuite"));
+    for _ in 0..5 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 100;
+    }
+    assert_eq!(last(&host_peer), Some(b"ensuite".to_vec()), "{priority:?}");
+}
+
 #[test]
 fn a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost() {
-    let entity = "/t1/c42/obs/track/a";
-    for (priority, ignored) in [(Priority::Routine, true), (Priority::Flash, false)] {
-        let scratch = Scratch::new();
-        let (wire_peer, wire) = Wire::pair(2, 1);
-        let (host_peer, host) = (Host::default(), Host::default());
-        let mut peer = builder(2, &host_peer, &wire_peer)
-            .neighbor(neighbor(1))
-            .build()
-            .expect("voisin");
-        let start = |journal| {
-            builder(1, &host, &wire)
-                .neighbor(neighbor(2))
-                .store(journal)
-                .build()
-                .expect("nœud")
-        };
-        let mut now = {
-            let mut node = start(scratch.journal());
-            let now = run(&mut node, &mut peer, 0, 5);
-            host.push(write(entity, priority, b"avant"));
-            run(&mut node, &mut peer, now, 10)
-        };
-        let last = |host: &Host| host.published().pop().map(|p| p.1);
-        assert_eq!(last(&host_peer), Some(b"avant".to_vec()));
+    a_cut_node_with_a_late_clock(Priority::Routine, true);
+}
 
-        // L'hôte redémarre avec 10 s de retard.
-        let late = |ms: u64| HostTime::new(UnixMillis(START + ms - 10_000), Millis(ms));
-        let mut node = start(scratch.journal());
-        host.push(write(entity, Priority::Flash, b"apres"));
-        for _ in 0..5 {
-            node.step(late(now)).expect("pas");
-            peer.step(at(now)).expect("voisin");
-            now += 100;
-        }
-        let expected: &[u8] = if ignored { b"avant" } else { b"apres" };
-        assert_eq!(last(&host_peer), Some(expected.to_vec()), "{priority:?}");
-        // Deux périodes de réconciliation, sans rien écrire : le voisin rend au nœud ce qu'il a
-        // perdu, qui remplace alors la valeur écrite depuis.
-        for _ in 0..70 {
-            node.step(late(now)).expect("pas");
-            peer.step(at(now)).expect("voisin");
-            now += 1_000;
-        }
-        assert_eq!(last(&host), Some(expected.to_vec()), "{priority:?}");
-        host.push(write(entity, Priority::Flash, b"ensuite"));
-        for _ in 0..5 {
-            node.step(late(now)).expect("pas");
-            peer.step(at(now)).expect("voisin");
-            now += 100;
-        }
-        assert_eq!(last(&host_peer), Some(b"ensuite".to_vec()), "{priority:?}");
-    }
+#[test]
+fn a_cut_node_with_a_late_clock_is_heard_at_once_when_the_lost_write_was_flash() {
+    a_cut_node_with_a_late_clock(Priority::Flash, false);
 }

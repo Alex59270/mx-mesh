@@ -672,30 +672,37 @@ fn the_row_of_the_retained_observation_is_the_one_a_newer_one_removes() {
 
 /// Arrêt brutal ou fermeture : sans `commit`, rien de ce qui a suivi la dernière validation n'est
 /// dans le fichier, qui s'ouvre.
-#[test]
-fn what_was_not_committed_is_not_in_the_file() {
+fn what_was_not_committed_is_not_in_the_file(killed: bool) {
     let scratch = Scratch::new();
     let [kept, lost_obs, lost_state] = [verified(OBS, 10), verified(OBS, 20), verified(STATE, 21)];
-    for killed in [true, false] {
-        let path = scratch.path();
-        let mut store = open(&path);
-        store.insert(kept.clone()).expect("gardée");
-        store.commit().expect("validation");
-        store.insert(lost_obs.clone()).expect("obs");
-        store.insert(lost_state.clone()).expect("state");
-        assert_eq!(store.get(&lost_state.id()), Ok(Some(lost_state.clone())));
-        if killed {
-            kill(store);
-        } else {
-            drop(store);
-        }
-
-        assert_eq!(rows(&path), [(0, framed(0, &kept.to_envelope().encode()))]);
-        assert_eq!(
-            open(&path).latest_obs(kept.op().id()),
-            Ok(Some(kept.clone()))
-        );
+    let path = scratch.path();
+    let mut store = open(&path);
+    store.insert(kept.clone()).expect("gardée");
+    store.commit().expect("validation");
+    store.insert(lost_obs.clone()).expect("obs");
+    store.insert(lost_state.clone()).expect("state");
+    assert_eq!(store.get(&lost_state.id()), Ok(Some(lost_state.clone())));
+    if killed {
+        kill(store);
+    } else {
+        drop(store);
     }
+
+    assert_eq!(rows(&path), [(0, framed(0, &kept.to_envelope().encode()))]);
+    assert_eq!(
+        open(&path).latest_obs(kept.op().id()),
+        Ok(Some(kept.clone()))
+    );
+}
+
+#[test]
+fn what_was_not_committed_is_not_in_the_file_of_a_killed_process() {
+    what_was_not_committed_is_not_in_the_file(true);
+}
+
+#[test]
+fn what_was_not_committed_is_not_in_the_file_of_a_closed_journal() {
+    what_was_not_committed_is_not_in_the_file(false);
 }
 
 #[test]
@@ -716,33 +723,40 @@ fn what_was_committed_survives_a_killed_process() {
 
 /// Le retrait et le remplacement d'une ligne déjà écrite attendent eux aussi la validation : tué
 /// avant, le fichier garde les anciennes ; tué après, il n'a que les nouvelles.
-#[test]
-fn a_removal_or_a_replacement_waits_for_the_commit() {
+fn a_removal_or_a_replacement_waits_for_the_commit(committed: bool) {
     let scratch = Scratch::new();
     let gone = verified(OBS, 10);
     let old = verified("/t1/c1/obs/pos/b", 11);
     let new = verified("/t1/c1/obs/pos/b", 12);
-    for committed in [false, true] {
-        let path = scratch.path();
-        written(&path, &[&gone, &old]);
-        let mut store = open(&path);
-        store.remove_obs(gone.op().id()).expect("retrait");
-        store.insert(new.clone()).expect("nouvelle");
-        assert_eq!(store.latest_obs(gone.op().id()), Ok(None));
-        assert_eq!(store.latest_obs(new.op().id()), Ok(Some(new.clone())));
-        if committed {
-            store.commit().expect("validation");
-        }
-        kill(store);
-
-        let expected = if committed {
-            vec![(2, framed(2, &new.to_envelope().encode()))]
-        } else {
-            vec![
-                (0, framed(0, &gone.to_envelope().encode())),
-                (1, framed(1, &old.to_envelope().encode())),
-            ]
-        };
-        assert_eq!(rows(&path), expected, "validé : {committed}");
+    let path = scratch.path();
+    written(&path, &[&gone, &old]);
+    let mut store = open(&path);
+    store.remove_obs(gone.op().id()).expect("retrait");
+    store.insert(new.clone()).expect("nouvelle");
+    assert_eq!(store.latest_obs(gone.op().id()), Ok(None));
+    assert_eq!(store.latest_obs(new.op().id()), Ok(Some(new.clone())));
+    if committed {
+        store.commit().expect("validation");
     }
+    kill(store);
+
+    let expected = if committed {
+        vec![(2, framed(2, &new.to_envelope().encode()))]
+    } else {
+        vec![
+            (0, framed(0, &gone.to_envelope().encode())),
+            (1, framed(1, &old.to_envelope().encode())),
+        ]
+    };
+    assert_eq!(rows(&path), expected, "validé : {committed}");
+}
+
+#[test]
+fn a_removal_or_a_replacement_is_not_in_the_file_before_the_commit() {
+    a_removal_or_a_replacement_waits_for_the_commit(false);
+}
+
+#[test]
+fn a_committed_removal_or_replacement_is_in_the_file() {
+    a_removal_or_a_replacement_waits_for_the_commit(true);
 }

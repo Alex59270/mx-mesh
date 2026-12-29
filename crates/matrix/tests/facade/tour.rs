@@ -497,20 +497,27 @@ impl Alone {
     }
 }
 
+fn an_observation_alone(priority: Priority) {
+    let mut alone = alone();
+    alone.write_and_step("obs", priority, 0);
+    assert_eq!(alone.node.next_deadline(), Some(at(30_000).unix));
+    alone.write_and_step("obs", priority, 10_000);
+    assert_eq!(alone.node.next_deadline(), Some(at(30_000).unix));
+    alone.node.step(at(29_999)).expect("pas");
+    assert_eq!(alone.commits(), 0);
+    alone.node.step(at(30_000)).expect("pas");
+    assert_eq!(alone.commits(), 1);
+    assert_eq!(alone.node.next_deadline(), None);
+}
+
 #[test]
-fn an_observation_alone_is_committed_thirty_seconds_after_the_oldest_one() {
-    for priority in [Priority::Routine, Priority::Immediate] {
-        let mut alone = alone();
-        alone.write_and_step("obs", priority, 0);
-        assert_eq!(alone.node.next_deadline(), Some(at(30_000).unix));
-        alone.write_and_step("obs", priority, 10_000);
-        assert_eq!(alone.node.next_deadline(), Some(at(30_000).unix));
-        alone.node.step(at(29_999)).expect("pas");
-        assert_eq!(alone.commits(), 0);
-        alone.node.step(at(30_000)).expect("pas");
-        assert_eq!(alone.commits(), 1);
-        assert_eq!(alone.node.next_deadline(), None);
-    }
+fn a_routine_observation_alone_is_committed_thirty_seconds_after_the_oldest_one() {
+    an_observation_alone(Priority::Routine);
+}
+
+#[test]
+fn an_immediate_observation_alone_is_committed_thirty_seconds_after_the_oldest_one() {
+    an_observation_alone(Priority::Immediate);
 }
 
 #[test]
@@ -553,25 +560,32 @@ fn the_deadline_of_the_observations_comes_before_the_reconciliation() {
 }
 
 /// Sans `state`, l'échéance et l'arrêt n'y changent rien : le tour émet, puis valide.
-#[test]
-fn a_turn_without_a_state_emits_before_its_due_or_final_commit() {
-    for stopping in [false, true] {
-        let mut net = settled();
-        net.host_a.push(write(OBS, Priority::Routine, b"v"));
-        net.a.step(at(net.now)).expect("a");
-        let before = out(&net.wire_a, &net.host_a);
-        // `Immediate` : une `Routine` resterait en file à l'arrêt.
-        net.host_a
-            .push(write(&entity("obs", 1), Priority::Immediate, b"w"));
-        if stopping {
-            net.a.shutdown(at(net.now + 10)).expect("arrêt");
-        } else {
-            net.a.step(at(net.now + 30_000)).expect("échéance");
-        }
-        let after = out(&net.wire_a, &net.host_a);
-        assert!(after.0 > before.0, "parties");
-        assert_eq!(*net.commits.borrow(), [after], "arrêt : {stopping}");
+fn a_turn_without_a_state_emits_before_its_commit(stopping: bool) {
+    let mut net = settled();
+    net.host_a.push(write(OBS, Priority::Routine, b"v"));
+    net.a.step(at(net.now)).expect("a");
+    let before = out(&net.wire_a, &net.host_a);
+    // `Immediate` : une `Routine` resterait en file à l'arrêt.
+    net.host_a
+        .push(write(&entity("obs", 1), Priority::Immediate, b"w"));
+    if stopping {
+        net.a.shutdown(at(net.now + 10)).expect("arrêt");
+    } else {
+        net.a.step(at(net.now + 30_000)).expect("échéance");
     }
+    let after = out(&net.wire_a, &net.host_a);
+    assert!(after.0 > before.0, "parties");
+    assert_eq!(*net.commits.borrow(), [after], "arrêt : {stopping}");
+}
+
+#[test]
+fn a_turn_without_a_state_emits_before_its_due_commit() {
+    a_turn_without_a_state_emits_before_its_commit(false);
+}
+
+#[test]
+fn a_turn_without_a_state_emits_before_its_final_commit() {
+    a_turn_without_a_state_emits_before_its_commit(true);
 }
 
 #[test]
