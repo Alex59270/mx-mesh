@@ -180,7 +180,7 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 ///
 /// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
-/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
+/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`matrix::Node::shutdown`]). Les
 /// autres avis du nœud sont ignorés, et un refus chez le voisin n'est pas connu ici.
 ///
 /// # Errors
