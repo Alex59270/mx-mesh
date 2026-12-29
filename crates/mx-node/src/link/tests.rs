@@ -273,6 +273,8 @@ fn a_taken_socket_takes_no_epoch_and_leaves_the_file_free() {
         assert_eq!(refused, Err(LinkError::Socket(io::ErrorKind::AddrInUse)));
         assert_eq!(fs::read(node.epoch_file()).ok(), before);
         drop(taken);
+        // Un port neuf : un test en parallèle peut avoir pris celui qui vient d'être rendu.
+        neighbors.addresses[2].listen.set_port(0);
         neighbors.open(&node).expect("liens");
     }
 }
@@ -295,9 +297,17 @@ fn the_links_hold_the_epoch_file_until_they_are_dropped() {
 fn several_external_links_warn_once() {
     let (node, neighbors) = (Node::new(true), Neighbors::new());
     let mut warnings = Vec::new();
-    node.config
+    let mut link = node
+        .config
         .open_all(&neighbors.addresses, neighbors.listening(), &mut warnings)
         .expect("liens");
+    for (address, socket) in neighbors.addresses.iter().zip(&neighbors.sockets) {
+        let to = Destination::Peer(address.neighbor);
+        link.send(&to, Frame { bytes: vec![7] }).expect("envoi");
+        let mut frame = [0; 64];
+        let length = socket.recv(&mut frame).expect("trame");
+        assert_eq!(frame.get(..length), Some(&[7][..]));
+    }
     let warnings = String::from_utf8(warnings).expect("texte");
     assert_eq!(warnings.lines().count(), 1, "{warnings}");
     assert!(!node.epoch_file().exists());

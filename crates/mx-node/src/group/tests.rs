@@ -68,15 +68,16 @@ fn a_link_that_is_always_full_does_not_hold_back_the_others() {
         endless: Some((A, 1)),
         ..Mem::default()
     };
-    // Le tour part de chacun des trois rangs.
-    for offset in 0..3 {
-        let mut group = group(endless(), Mem::default(), holding(C, &[9]));
-        for _ in 0..offset {
-            group.poll_recv();
-            group.links[2].1.incoming = [(C, 9)].into();
-        }
+    for rank in 0..3 {
+        let mut group = group(Mem::default(), Mem::default(), Mem::default());
+        // Une trame lue sur le lien d'avant amène le tour à `rank`.
+        group.links[(rank + 2) % 3].1.incoming = [(B, 0)].into();
+        assert_eq!(received(&mut group), Some((B, 0)));
+        assert_eq!(group.next, rank, "départ");
+        group.links[0].1 = endless();
+        group.links[2].1 = holding(C, &[9]);
         let got: Vec<_> = (0..3).map(|_| received(&mut group)).collect();
-        assert!(got.contains(&Some((C, 9))), "rang {offset} : {got:?}");
+        assert!(got.contains(&Some((C, 9))), "départ au rang {rank} : {got:?}");
     }
 }
 
