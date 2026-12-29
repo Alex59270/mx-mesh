@@ -595,6 +595,22 @@ redémarrage à l'autre, pour que deux trames ne soient jamais chiffrées de la 
 objet quand le nœud n'a pas de stockage fiable (D-197).
 _À éviter_ : HLC, version de clé
 
+**Ouverture de lien** :
+Ce qui va d'un `open` d'un lien à clé partagée à sa destruction, chez un émetteur. Ses trames se
+distinguent de celles de ses autres ouvertures par l'époque d'émission (AES-256-GCM) ou par le
+préfixe d'ouverture (XChaCha20-Poly1305) (D-227).
+_À éviter_ : session de lien (elle suit une poignée de main)
+
+**Préfixe d'ouverture** :
+16 octets tirés au hasard à une ouverture de lien XChaCha20-Poly1305 et portés en clair par chacune
+de ses trames ; ils ne doivent jamais se répéter sous la même PSK (D-197, D-227).
+_À éviter_ : préfixe seul (préfixe d'entité, préfixe de parent), époque
+
+**Annonce de clé** :
+Numéro de la clé la plus récente de l'émetteur, porté par chaque trame d'un lien à clé partagée. Le
+voisin qui la suit émet avec cette clé s'il la possède (D-227).
+_À éviter_ : annonce seule, négociation
+
 **Étiquette de trame** :
 Octets que mx place en tête de chaque trame pour que le récepteur sache ce qu'elle
 contient (enveloppe, message de réconciliation, acquittement…). Format fixé aux tranches 3

@@ -5,9 +5,9 @@ use mx_core::NodeId;
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
-/// Valeur de l'algorithme dans la dérivation : AES-256-GCM. `0x02` est réservé à
-/// XChaCha20-Poly1305, `0x00` reste inutilisé.
+/// Valeurs de l'algorithme dans la dérivation ; `0x00` reste inutilisé.
 pub(crate) const ALGORITHM_AES_256_GCM: u8 = 0x01;
+pub(crate) const ALGORITHM_XCHACHA20_POLY1305: u8 = 0x02;
 
 const DERIVATION_CONTEXT: &[u8] = b"mx/v1/link-psk";
 
@@ -70,9 +70,9 @@ pub(crate) fn decode_key_octet(octet: u8) -> (KeyId, KeyId) {
 }
 
 /// `None` si HKDF refuse la longueur demandée, ce qu'il ne fait pas pour 32 octets.
-pub(crate) fn subkey(psk: &Psk, sender: NodeId) -> Option<Zeroizing<[u8; 32]>> {
+pub(crate) fn subkey_for(algorithm: u8, psk: &Psk, sender: NodeId) -> Option<Zeroizing<[u8; 32]>> {
     let mut key = Zeroizing::new([0; 32]);
-    let info: [&[u8]; 3] = [DERIVATION_CONTEXT, &[ALGORITHM_AES_256_GCM], &sender.0];
+    let info: [&[u8]; 3] = [DERIVATION_CONTEXT, &[algorithm], &sender.0];
     Hkdf::<Sha256>::new(None, psk.0.as_slice())
         .expand_multi_info(&info, key.as_mut_slice())
         .ok()?;
@@ -84,6 +84,11 @@ mod tests {
     use alloc::format;
 
     use super::*;
+
+    /// La sous-clé du mode AES-256-GCM.
+    fn subkey(psk: &Psk, sender: NodeId) -> Option<Zeroizing<[u8; 32]>> {
+        subkey_for(ALGORITHM_AES_256_GCM, psk, sender)
+    }
 
     fn id(number: u8) -> KeyId {
         KeyId::try_from(number).unwrap()

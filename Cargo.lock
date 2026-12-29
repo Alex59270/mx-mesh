@@ -322,8 +322,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
+ "cipher 0.5.3",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+ "zeroize",
+]
+
+[[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead",
+ "chacha20",
+ "cipher 0.5.3",
+ "poly1305",
+ "zeroize",
 ]
 
 [[package]]
@@ -1576,6 +1591,7 @@ name = "mx-crypto-link"
 version = "0.0.1"
 dependencies = [
  "aes-gcm",
+ "chacha20poly1305",
  "hkdf",
  "mx-core",
  "mx-crypto",
@@ -1698,6 +1714,7 @@ dependencies = [
  "mx-core",
  "mx-crdt",
  "mx-crypto",
+ "mx-crypto-link",
  "mx-custody",
  "mx-engine",
  "mx-metrics",
@@ -2089,6 +2106,16 @@ checksum = "7d4643d3d4db6b08741050c2f3afa9a892c4244c085a72fcda93c9c2c9a00f4b"
 dependencies = [
  "libc",
  "winapi",
+]
+
+[[package]]
+name = "poly1305"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "universal-hash",
 ]
 
 [[package]]

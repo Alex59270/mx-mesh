@@ -70,9 +70,9 @@ paquet pour lui. Les stockages répliqués de Zenoh, eux, recouvrent une partie 
   antérieure au départ de la mission ou du vol.
 - **Ce retrait ne l'empêche pas de lire** : il porte sur ce qu'il écrit. Tant que son lien reste
   ouvert, le participant retiré continue de recevoir les données, et il garde celles qu'il a déjà.
-- Autres limites de ce retrait : le lien chiffré du participant retiré n'est pas fermé, la clé du
-  lien est partagée, et une clé révoquée peut être acceptée de nouveau dans des cas précis (retrait
-  d'une clé d'administration, remise à zéro d'un journal abîmé).
+- Autres limites de ce retrait : le lien chiffré du participant retiré n'est pas fermé, en mode à
+  clé partagée il garde la clé du lien, et une clé révoquée peut être acceptée de nouveau dans des
+  cas précis (retrait d'une clé d'administration, remise à zéro d'un journal abîmé).
 - **La base technique : un auteur signé sur chaque donnée.** D'autres outils signent aussi les
   écritures. Le nœud vérifie l'auteur et le droit d'écrire, même d'une donnée relayée ; c'est
   une limite de l'API que l'application n'en reçoive pas le nom.
