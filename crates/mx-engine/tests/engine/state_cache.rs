@@ -1,7 +1,7 @@
 use mx_ports::AllowAll;
 use std::num::NonZeroUsize;
 
-use mx_core::{Hlc, Priority, UnixMillis};
+use mx_core::{Hlc, Priority, PublicKey, UnixMillis};
 use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
 use mx_engine::{encode_envelope_frame, Action, Engine, EngineConfig, Event, LinkId, Output};
@@ -10,11 +10,24 @@ use mx_registry::Registry;
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op_by, host, name, obs_at, registry_enrolling, revocation_op, revocation_op_by,
-    sealed, set, signer, state_at, verified, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    acl_retraction_op, enrolment_op_by, host, name, obs_at, registry_enrolling,
+    registry_with_grants, revocation_op, revocation_op_by, sealed, set, signer, state_at, verified,
+    ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+
+/// Moteur à la politique d'accès du registre, chacun de `keys` autorisé à écrire dans `c42` : un
+/// retrait ACL y exclut une `obs` sans rien enlever du journal.
+type AclEngine = Engine<MemStore, Ed25519Signer>;
+
+fn granted(keys: &[PublicKey]) -> Registry {
+    let grants: Vec<_> = keys
+        .iter()
+        .flat_map(|key| [(*key, "c42/obs"), (*key, "c42/state")])
+        .collect();
+    registry_with_grants(keys, &grants)
+}
 
 const REGISTER: &str = "/t1/c42/state/track/7f3a";
 const SET: &str = "/t1/c42/state/set-tags/7f3a";
@@ -138,7 +151,8 @@ enum Step {
     Revoke(u64),
 }
 
-/// Rejoue `steps` sur un moteur dont `OBS` porte une `obs` révoquée à `REFERENCE_HLC + 300`.
+/// Rejoue `steps` sur un moteur dont `OBS` porte une `obs` à `REFERENCE_HLC + 300`, que les pas
+/// `Revoke` excluent par un retrait ACL à leur horizon.
 fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
     let keys = [
         signer(REFERENCE_SEED).public_key(),
@@ -146,13 +160,12 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
     ];
     let mut config = EngineConfig::default();
     config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
-    let mut engine = Engine::with_access(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer([0x09; 32]),
-        registry_enrolling(&keys),
+        granted(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
-        AllowAll,
     );
     let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
         let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
@@ -192,7 +205,7 @@ fn replay_obs(capacity: Option<usize>, steps: &[Step]) -> Vec<Output> {
                 } else {
                     REFERENCE_HLC + horizon
                 };
-                let op = revocation_op(&target, horizon, 2_000 + index, Vec::new());
+                let op = acl_retraction_op(&target, "c42/obs", horizon, 2_000 + index);
                 receive(&op, ADMIN_SEED)
             }
         });
@@ -223,6 +236,55 @@ fn an_obs_applied_but_not_stored_survives_the_eviction_of_its_entity() {
     let bounded = replay_obs(Some(1), &steps);
     assert_eq!(bounded, unbounded);
     assert!(!published(&bounded[3]));
+}
+
+/// Retirée par une révocation, l'`obs` la plus récente quitte le journal : l'`obs` plus ancienne y
+/// est rangée, et l'entité rechargée après éviction en repart.
+#[test]
+fn an_older_obs_stored_after_a_revocation_survives_the_eviction_of_its_entity() {
+    let keys = [
+        signer(REFERENCE_SEED).public_key(),
+        signer(OTHER_SEED).public_key(),
+    ];
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry_enrolling(&keys),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+    };
+    let newer = obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]);
+    receive(&newer, REFERENCE_SEED);
+    receive(&revocation_op(&keys[0], 0, 2_000, Vec::new()), ADMIN_SEED);
+    let older = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 200, vec![0xb0]);
+    assert!(matches!(
+        receive(&older, OTHER_SEED).ingestions.as_slice(),
+        [mx_engine::Ingestion::Inserted(_)]
+    ));
+    let elsewhere = state_at(
+        OTHER_SEED,
+        REGISTER,
+        REFERENCE_HLC + 50,
+        vec![],
+        b"x".to_vec(),
+    );
+    receive(&elsewhere, OTHER_SEED);
+    let oldest = obs_at(OTHER_SEED, OBS, REFERENCE_HLC + 100, vec![0xb1]);
+    assert!(!published(&receive(&oldest, OTHER_SEED)));
 }
 
 #[test]
@@ -416,13 +478,12 @@ fn unstored_obs_is_retracted_when_its_author_is_revoked_and_preserved_on_other_a
         ];
         let mut config = EngineConfig::default();
         config.state_cache_capacity = capacity.and_then(NonZeroUsize::new);
-        let mut engine = Engine::with_access(
+        let mut engine = Engine::new(
             MemStore::new(),
             signer([0x09; 32]),
-            registry_enrolling(&keys),
+            granted(&keys),
             config,
             mx_custody::StaticPolicy::unsecured(),
-            AllowAll,
         );
         let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
             let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
@@ -442,7 +503,7 @@ fn unstored_obs_is_retracted_when_its_author_is_revoked_and_preserved_on_other_a
             &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xa0]),
             REFERENCE_SEED,
         );
-        let first_revoke = revocation_op(&target, REFERENCE_HLC + 250, 2_000, Vec::new());
+        let first_revoke = acl_retraction_op(&target, "c42/obs", REFERENCE_HLC + 250, 2_000);
         assert_eq!(
             receive(&first_revoke, ADMIN_SEED).actions,
             vec![Action::Retract(name(OBS))]
@@ -457,7 +518,7 @@ fn unstored_obs_is_retracted_when_its_author_is_revoked_and_preserved_on_other_a
         assert!(published(&kept_out));
 
         // Recalcul d'un autre auteur (target) : l'obs unstored de OTHER_SEED doit être préservée.
-        let lower_revoke = revocation_op(&target, 0, 2_001, Vec::new());
+        let lower_revoke = acl_retraction_op(&target, "c42/obs", 0, 2_001);
         let other_recalc = receive(&lower_revoke, ADMIN_SEED);
         assert!(
             !other_recalc
@@ -506,13 +567,12 @@ fn stored_received_obs_clears_previous_unstored_obs() {
     ];
     let mut config = EngineConfig::default();
     config.state_cache_capacity = NonZeroUsize::new(1);
-    let mut engine = Engine::with_access(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer([0x09; 32]),
-        registry_enrolling(&keys),
+        granted(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
-        AllowAll,
     );
     let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
         let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
@@ -529,12 +589,12 @@ fn stored_received_obs_clears_previous_unstored_obs() {
     let c_key = signer(REFERENCE_SEED).public_key();
     let b_key = signer(THIRD_SEED).public_key();
 
-    // C écrit +300 puis est révoqué : son obs reste en tête du store.
+    // C écrit +300 puis perd son droit : son obs reste en tête du store.
     receive(
         &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xc0]),
         REFERENCE_SEED,
     );
-    receive(&revocation_op(&c_key, 0, 2_000, Vec::new()), ADMIN_SEED);
+    receive(&acl_retraction_op(&c_key, "c42/obs", 0, 2_000), ADMIN_SEED);
 
     // A écrit +200 : retenue dans unstored car +300 domine dans le store.
     let kept = receive(
@@ -580,15 +640,14 @@ fn stored_local_obs_clears_previous_unstored_obs() {
     ];
     let mut config = EngineConfig::default();
     config.state_cache_capacity = NonZeroUsize::new(1);
-    let mut engine = Engine::with_access(
+    let mut engine = Engine::new(
         MemStore::new(),
         signer(THIRD_SEED),
-        registry_enrolling(&keys),
+        granted(&keys),
         config,
         mx_custody::StaticPolicy::unsecured(),
-        AllowAll,
     );
-    let receive = |engine: &mut TestEngine, op: &mx_core::Operation, seed: [u8; 32]| {
+    let receive = |engine: &mut AclEngine, op: &mx_core::Operation, seed: [u8; 32]| {
         let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
         engine
             .handle(Event::FrameReceived {
@@ -603,7 +662,7 @@ fn stored_local_obs_clears_previous_unstored_obs() {
     let c_key = signer(REFERENCE_SEED).public_key();
     let b_key = signer(THIRD_SEED).public_key();
 
-    // C écrit +300 puis est révoqué.
+    // C écrit +300 puis perd son droit.
     receive(
         &mut engine,
         &obs_at(REFERENCE_SEED, OBS, REFERENCE_HLC + 300, vec![0xc0]),
@@ -611,7 +670,7 @@ fn stored_local_obs_clears_previous_unstored_obs() {
     );
     receive(
         &mut engine,
-        &revocation_op(&c_key, 0, 2_000, Vec::new()),
+        &acl_retraction_op(&c_key, "c42/obs", 0, 2_000),
         ADMIN_SEED,
     );
 

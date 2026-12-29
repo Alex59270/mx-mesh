@@ -12,12 +12,15 @@ use mx_engine::{
     encode_envelope_frame, encode_parents_request_frame, Action, Engine, EngineConfig, EngineError,
     Event, Ingestion, LinkId, Output, ParentsRequest,
 };
-use mx_ports::{EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, SyncKey};
+use mx_ports::{
+    AccessPolicy, EntityUpdate, Inserted, LocalWrite, Signer, Store, StoreError, SyncKey,
+};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    enrolment_op, host, name, obs_at, registry_enrolling, revocation_op, sealed, set, signer,
-    state_at, CountingStore, ADMIN_SEED, REFERENCE_HLC, REFERENCE_SEED,
+    acl_retraction_op, enrolment_op, host, name, obs_at, registry_enrolling, registry_with_grants,
+    revocation_op, sealed, set, signer, state_at, CountingStore, FlakyStore, ADMIN_SEED,
+    REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -57,8 +60,8 @@ fn budgeted_with<S: Store>(store: S, budget: Option<usize>) -> Engine<S, Ed25519
     )
 }
 
-fn receive<S: Store>(
-    engine: &mut Engine<S, Ed25519Signer, AllowAll>,
+fn receive<S: Store, A: AccessPolicy>(
+    engine: &mut Engine<S, Ed25519Signer, A>,
     op: &Operation,
     seed: [u8; 32],
 ) -> Output {
@@ -73,7 +76,7 @@ fn receive<S: Store>(
         .expect("réception")
 }
 
-fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
+fn tick<S: Store, A: AccessPolicy>(engine: &mut Engine<S, Ed25519Signer, A>) -> Output {
     engine.handle(Event::Tick { now: host(NOW) }).expect("tick")
 }
 
@@ -95,6 +98,10 @@ fn update(entity: &str, hlc: u64, value: &[u8]) -> Action {
         hlc: Hlc::from_raw(hlc),
         value: value.to_vec(),
     })
+}
+
+fn track_obs(index: usize) -> String {
+    format!("/t1/c42/obs/track/{index:04x}")
 }
 
 fn track(index: usize) -> String {
@@ -797,15 +804,157 @@ fn local_revocation_with_recalc_budget_arms_next_deadline() {
     assert_eq!(engine.next_deadline(), Some(NOW));
 }
 
+fn write_obs<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>, entity: &str) {
+    let obs = obs_at(REFERENCE_SEED, entity, BASE + 300, vec![0xa0]);
+    id_of(&receive(engine, &obs, REFERENCE_SEED));
+}
+
+fn older_obs(entity: &str) -> Operation {
+    obs_at(OTHER_SEED, entity, BASE + 200, vec![0xb0])
+}
+
+fn kept_obs<S: Store>(store: &S, entity: &str) -> Option<Vec<u8>> {
+    let held = store.latest_obs(&name(entity)).expect("journal");
+    held.map(|op| op.op().payload().to_vec())
+}
+
+/// Le retrait accompagne le recalcul : la retirée quitte le journal au `Tick` qui l'atteint.
+#[test]
+fn with_a_budget_each_revoked_obs_leaves_the_journal_with_its_recalculation() {
+    let entities = [track_obs(1), track_obs(2)];
+    let mut engine = budgeted(Some(1));
+    for entity in &entities {
+        write_obs(&mut engine, entity);
+    }
+    revoke(&mut engine, BASE + 250);
+    for entity in &entities {
+        assert_eq!(kept_obs(engine.store(), entity), Some(vec![0xa0]));
+    }
+    for (done, entity) in entities.iter().enumerate() {
+        assert_eq!(
+            tick(&mut engine).actions,
+            vec![Action::Retract(name(entity))]
+        );
+        assert_eq!(engine.awaiting_recalc(), 1 - done);
+        assert_eq!(kept_obs(engine.store(), entity), None);
+    }
+}
+
+/// Deux entités en attente reçoivent une `obs` plus ancienne avant leur `Tick`, plus que le
+/// budget : chacune est rangée et quitte l'attente, qui retombe à zéro.
+#[test]
+fn a_pending_obs_entity_stores_an_older_obs_and_leaves_the_waiting_list() {
+    let entities = [track_obs(1), track_obs(2), track_obs(3)];
+    let mut engine = budgeted(Some(1));
+    for entity in &entities {
+        write_obs(&mut engine, entity);
+    }
+    revoke(&mut engine, BASE + 250);
+    assert_eq!(engine.awaiting_recalc(), 3);
+
+    for (index, entity) in entities.iter().enumerate().skip(1) {
+        let output = receive(&mut engine, &older_obs(entity), OTHER_SEED);
+        assert_eq!(
+            output.actions,
+            vec![
+                Action::Retract(name(entity)),
+                update(entity, BASE + 200, &[0xb0])
+            ]
+        );
+        id_of(&output);
+        assert_eq!(kept_obs(engine.store(), entity), Some(vec![0xb0]));
+        assert_eq!(engine.awaiting_recalc(), 3 - index);
+    }
+
+    assert_eq!(
+        tick(&mut engine).actions,
+        vec![Action::Retract(name(&entities[0]))]
+    );
+    assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn a_failed_removal_while_loading_a_pending_entity_leaves_it_pending() {
+    let store = FlakyStore::new(Rc::default());
+    let fail_remove = store.fail_remove.clone();
+    let mut engine = budgeted_with(store, Some(1));
+    write_obs(&mut engine, OBS);
+    revoke(&mut engine, BASE + 250);
+    fail_remove.set(true);
+    let older = older_obs(OBS);
+    let event = || Event::FrameReceived {
+        peer: mx_core::NodeId([0; 32]),
+        from: FROM,
+        frame: encode_envelope_frame(&sealed(&older, OTHER_SEED), 400).expect("tient"),
+        now: host(NOW),
+    };
+
+    let refused = engine.handle(event());
+    assert!(matches!(refused, Err(EngineError::Store(_))), "{refused:?}");
+    assert_eq!(engine.awaiting_recalc(), 1);
+    assert_eq!(kept_obs(engine.store().inner(), OBS), Some(vec![0xa0]));
+
+    fail_remove.set(false);
+    let output = engine.handle(event()).expect("reprise");
+    assert_eq!(
+        output.actions,
+        vec![Action::Retract(name(OBS)), update(OBS, BASE + 200, &[0xb0])]
+    );
+    assert_eq!(kept_obs(engine.store().inner(), OBS), Some(vec![0xb0]));
+    assert_eq!(engine.awaiting_recalc(), 0);
+}
+
+#[test]
+fn a_failed_removal_at_a_tick_is_reported_by_the_next_event_and_retried() {
+    let store = FlakyStore::new(Rc::default());
+    let fail_remove = store.fail_remove.clone();
+    let mut engine = budgeted_with(store, Some(1));
+    write_obs(&mut engine, OBS);
+    revoke(&mut engine, BASE + 250);
+    fail_remove.set(true);
+
+    assert_eq!(tick(&mut engine).actions, vec![Action::Retract(name(OBS))]);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    let refused = engine.handle(Event::Tick { now: host(NOW) });
+    assert!(matches!(refused, Err(EngineError::Store(_))), "{refused:?}");
+    assert_eq!(kept_obs(engine.store().inner(), OBS), Some(vec![0xa0]));
+
+    fail_remove.set(false);
+    assert_eq!(tick(&mut engine).actions, Vec::new());
+    assert_eq!(kept_obs(engine.store().inner(), OBS), None);
+}
+
+/// Moteur à la politique d'accès du registre : un retrait ACL y exclut une `obs` sans rien enlever
+/// du journal, ce qui laisse la plus ancienne appliquée sans être stockée.
+fn granted_with_budget(budget: usize) -> Engine<MemStore, Ed25519Signer> {
+    let keys = [writer(), signer(OTHER_SEED).public_key()];
+    let grants = keys.map(|key| (key, "c42/obs"));
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = NonZeroUsize::new(budget);
+    Engine::new(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_with_grants(&keys, &grants),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+    )
+}
+
+fn retract_obs_of_writer(engine: &mut Engine<MemStore, Ed25519Signer>, horizon: u64) {
+    let op = acl_retraction_op(&writer(), "c42/obs", horizon, 2_000);
+    receive(engine, &op, ADMIN_SEED);
+}
+
 #[test]
 fn deferred_recalc_retracts_unstored_obs_of_revoked_author() {
-    let mut engine = budgeted(Some(1));
+    let mut engine = granted_with_budget(1);
     receive(
         &mut engine,
         &obs_at(REFERENCE_SEED, OBS, BASE + 300, vec![0xa0]),
         REFERENCE_SEED,
     );
-    revoke(&mut engine, BASE + 250);
+    retract_obs_of_writer(&mut engine, BASE + 250);
     tick(&mut engine);
     assert_eq!(engine.awaiting_recalc(), 0);
 
@@ -830,7 +979,7 @@ fn deferred_recalc_retracts_unstored_obs_of_revoked_author() {
 #[test]
 fn deferred_recalc_respects_budget_across_multiple_unstored_obs() {
     const OBS2: &str = "/t1/c42/obs/track/0002";
-    let mut engine = budgeted(Some(1));
+    let mut engine = granted_with_budget(1);
     for entity in [OBS, OBS2] {
         receive(
             &mut engine,
@@ -838,7 +987,7 @@ fn deferred_recalc_respects_budget_across_multiple_unstored_obs() {
             REFERENCE_SEED,
         );
     }
-    revoke(&mut engine, BASE + 250);
+    retract_obs_of_writer(&mut engine, BASE + 250);
     tick(&mut engine);
     tick(&mut engine);
     assert_eq!(engine.awaiting_recalc(), 0);

@@ -40,6 +40,8 @@ pub(crate) struct Merged {
     tick: Tick,
     unstored: BTreeMap<EntityName, VerifiedOp>,
     awaiting: BTreeMap<PublicKey, RecalcCursor>,
+    /// Entités recalculées dont l'`obs` retenue reste à enlever du journal.
+    withdrawn: BTreeSet<EntityName>,
 }
 
 /// Empreinte compacte du dernier snapshot connu d'une entité hors cache, pour éviter les
@@ -112,6 +114,8 @@ struct PendingRecalc {
     entity: EntityName,
     update: RecalcUpdate,
     drop_unstored: bool,
+    /// Une révocation écarte l'`obs` retenue par le journal.
+    withdraw: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -146,6 +150,7 @@ impl Merged {
             tick: Tick(0),
             unstored: BTreeMap::new(),
             awaiting: BTreeMap::new(),
+            withdrawn: BTreeSet::new(),
         }
     }
 
@@ -220,21 +225,31 @@ impl Merged {
 
     /// Charge l'état de `entity` depuis le journal s'il n'est pas en mémoire. À appeler avant
     /// d'insérer une opération de `entity`. Une entité en attente de recalcul est d'abord
-    /// recalculée, hors budget : l'action à publier, s'il y en a une, est rendue.
+    /// recalculée, hors budget : l'action à publier, s'il y en a une, est rendue. Une `obs`
+    /// retenue qu'une révocation écarte est enlevée du journal avant : sinon elle ferait écarter
+    /// une `obs` plus ancienne.
     pub(crate) fn load<S: Store, A: AccessPolicy>(
         &mut self,
-        store: &S,
+        store: &mut S,
         registry: &Registry,
         access: Option<&A>,
         entity: &EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let recalculated = if let Some(author) = self.awaits_recalc(store, entity)? {
-            let action = self.recompute_entity(store, registry, access, entity.clone())?;
-            self.mark_recalculated(&author, entity);
-            action
-        } else {
-            None
-        };
+        let awaited = self.awaits_recalc(store, entity)?;
+        let mut recalculated = None;
+        // Sans parcours en attente, une `obs` écartée reste au journal après un retrait en échec,
+        // ou retiré plus tôt dans le même événement : le cache est alors recalculé avec.
+        if awaited.is_some() || holds_withdrawn_obs(store, registry, entity)? {
+            let (action, recalc) = self.preview_recompute(store, registry, access, entity)?;
+            // Avant d'appliquer : une erreur laisse l'entité telle quelle et l'action à venir.
+            let removed = withdraw(store, registry, entity)?;
+            self.commit_recompute(recalc);
+            self.withdrawn.remove(entity);
+            if let Some(author) = awaited {
+                self.mark_recalculated(&author, entity, removed);
+            }
+            recalculated = action;
+        }
         self.load_state(store, registry, access, entity)?;
         Ok(recalculated)
     }
@@ -270,9 +285,11 @@ impl Merged {
         Ok(None)
     }
 
-    fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName) {
+    /// Retire `entity` des attentes du parcours de `author`. `removed` : son `obs` n'est plus au
+    /// journal, donc le parcours ne l'énumérera plus et n'a pas à la sauter.
+    fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName, removed: bool) {
         if let Some(cursor) = self.awaiting.get_mut(author) {
-            if cursor.unstored.remove(entity) {
+            if cursor.unstored.remove(entity) || removed {
                 cursor.remaining = cursor.remaining.saturating_sub(1);
                 return;
             }
@@ -451,14 +468,10 @@ impl Merged {
                     continue;
                 }
                 if is_merged(&entity) {
-                    let (action, update, drop_unstored) =
+                    let (action, recalc) =
                         self.preview_recompute(store, registry, access, &entity)?;
                     actions.extend(action);
-                    pending.push(PendingRecalc {
-                        entity: entity.clone(),
-                        update,
-                        drop_unstored,
-                    });
+                    pending.push(recalc);
                     cursor.remaining = cursor.remaining.saturating_sub(1);
                     remaining_budget = remaining_budget.saturating_sub(1);
                 }
@@ -468,14 +481,9 @@ impl Merged {
                 let Some(entity) = cursor.unstored.pop_first() else {
                     break;
                 };
-                let (action, update, drop_unstored) =
-                    self.preview_recompute(store, registry, access, &entity)?;
+                let (action, recalc) = self.preview_recompute(store, registry, access, &entity)?;
                 actions.extend(action);
-                pending.push(PendingRecalc {
-                    entity,
-                    update,
-                    drop_unstored,
-                });
+                pending.push(recalc);
                 cursor.remaining = cursor.remaining.saturating_sub(1);
                 remaining_budget = remaining_budget.saturating_sub(1);
             }
@@ -490,7 +498,7 @@ impl Merged {
             cursors.push((author, more.then_some(cursor)));
         }
         for recalc in pending {
-            self.commit_recompute(&recalc.entity, recalc.update, recalc.drop_unstored);
+            self.commit_recompute(recalc);
         }
         for (author, cursor) in cursors {
             match cursor {
@@ -511,11 +519,13 @@ impl Merged {
         registry: &Registry,
         access: Option<&A>,
         entity: &EntityName,
-    ) -> Result<(Option<Action>, RecalcUpdate, bool), EngineError> {
+    ) -> Result<(Option<Action>, PendingRecalc), EngineError> {
         let cached = self.states.get(entity);
         let mut state = rebuild_state(store, registry, access, entity)?;
         let mut drop_unstored = false;
+        let mut withdraw = false;
         if entity.class() == DataClass::Obs {
+            withdraw = holds_withdrawn_obs(store, registry, entity)?;
             if let Some(op) = self.unstored.get(entity) {
                 if is_op_allowed(registry, access, op) {
                     state.apply(&Entry::of(op), &JournalCausality(store))?;
@@ -548,23 +558,52 @@ impl Merged {
                 (action, RecalcUpdate::Evicted(after_digest))
             }
         };
-        Ok((action, update, drop_unstored))
+        let recalc = PendingRecalc {
+            entity: entity.clone(),
+            update,
+            drop_unstored,
+            withdraw,
+        };
+        Ok((action, recalc))
     }
 
-    fn commit_recompute(&mut self, entity: &EntityName, update: RecalcUpdate, drop_unstored: bool) {
-        if drop_unstored {
-            self.unstored.remove(entity);
+    fn commit_recompute(&mut self, recalc: PendingRecalc) {
+        let entity = recalc.entity;
+        if recalc.drop_unstored {
+            self.unstored.remove(&entity);
         }
-        match update {
+        if recalc.withdraw {
+            self.withdrawn.insert(entity.clone());
+        }
+        match recalc.update {
             RecalcUpdate::Cached(state) => {
-                if let Some(cached) = self.states.get_mut(entity) {
+                if let Some(cached) = self.states.get_mut(&entity) {
                     cached.state = state;
                 }
             }
             RecalcUpdate::Evicted(digest) => {
-                self.record_evicted_digest(entity.clone(), digest);
+                self.record_evicted_digest(entity, digest);
             }
         }
+    }
+
+    /// Vrai s'il reste des `obs` notées à enlever.
+    pub(crate) fn has_withdrawn(&self) -> bool {
+        !self.withdrawn.is_empty()
+    }
+
+    /// Enlève du journal les `obs` notées par les recalculs. À appeler hors de tout parcours du
+    /// journal par auteur en cours. Une erreur garde les noms non enlevés pour l'appel suivant.
+    pub(crate) fn remove_withdrawn<S: Store>(
+        &mut self,
+        store: &mut S,
+        registry: &Registry,
+    ) -> Result<(), StoreError> {
+        while let Some(entity) = self.withdrawn.first() {
+            withdraw(store, registry, entity)?;
+            self.withdrawn.pop_first();
+        }
+        Ok(())
     }
 
     fn recompute_entity<S: Store, A: AccessPolicy>(
@@ -574,9 +613,8 @@ impl Merged {
         access: Option<&A>,
         entity: EntityName,
     ) -> Result<Option<Action>, EngineError> {
-        let (action, update, drop_unstored) =
-            self.preview_recompute(store, registry, access, &entity)?;
-        self.commit_recompute(&entity, update, drop_unstored);
+        let (action, recalc) = self.preview_recompute(store, registry, access, &entity)?;
+        self.commit_recompute(recalc);
         Ok(action)
     }
 
@@ -606,6 +644,31 @@ impl Merged {
             _ => None,
         })
     }
+}
+
+/// Vrai si une révocation écarte l'`obs` que le journal retient pour `entity`. Une règle d'accès,
+/// qui peut être annulée, ne compte pas.
+fn holds_withdrawn_obs<S: Store>(
+    store: &S,
+    registry: &Registry,
+    entity: &EntityName,
+) -> Result<bool, StoreError> {
+    Ok(store
+        .latest_obs(entity)?
+        .is_some_and(|held| registry.is_cut_by_revocation(&held.op().author(), held.op().hlc())))
+}
+
+/// Enlève du journal l'`obs` de `entity` qu'une révocation écarte ; vrai si elle l'a été.
+pub(crate) fn withdraw<S: Store>(
+    store: &mut S,
+    registry: &Registry,
+    entity: &EntityName,
+) -> Result<bool, StoreError> {
+    let withdrawn = holds_withdrawn_obs(store, registry, entity)?;
+    if withdrawn {
+        store.remove_obs(entity)?;
+    }
+    Ok(withdrawn)
 }
 
 fn is_op_allowed<A: AccessPolicy>(

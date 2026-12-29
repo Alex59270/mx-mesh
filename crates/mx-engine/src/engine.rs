@@ -1246,7 +1246,13 @@ impl<
             self.refill_verifs(now.monotonic);
             self.syncs.refill(now.monotonic);
         }
+        // Reprend un retrait en échec avant que l'événement n'écrive : une `obs` écartée encore au
+        // journal ferait écarter une plus ancienne.
+        self.remove_withdrawn()?;
         let dispatched = self.dispatch(event);
+        // Après tous les parcours de l'événement. Une erreur laisse les noms notés : l'événement
+        // suivant la rend avant tout traitement, alors que la rendre ici perdrait les actions.
+        let _ = self.remove_withdrawn();
         // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
         if let Some(now) = now {
             self.arm_verifs(now.unix);
@@ -1259,6 +1265,17 @@ impl<
             .actions
             .splice(0..0, due.into_iter().map(Action::ClockFault));
         Ok(output)
+    }
+
+    /// Enlève du journal les `obs` que les recalculs ont trouvées écartées par une révocation, et
+    /// relance alors la réconciliation : une `obs` plus ancienne d'un voisin peut être reprise.
+    fn remove_withdrawn(&mut self) -> Result<(), EngineError> {
+        if self.merged.has_withdrawn() {
+            self.syncs.restart(self.config.sync_period);
+            self.merged
+                .remove_withdrawn(&mut self.store, &self.registry)?;
+        }
+        Ok(())
     }
 
     /// Amorce l'horloge locale à `max(date de construction, plus grand HLC des opérations de ce
@@ -1748,7 +1765,7 @@ impl<
         let mut recalculated = None;
         if merging {
             recalculated = self.merged.load(
-                &self.store,
+                &mut self.store,
                 &self.registry,
                 self.access.as_deref(),
                 &write.entity,
@@ -3037,7 +3054,7 @@ impl<
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(
-                &self.store,
+                &mut self.store,
                 &self.registry,
                 self.access.as_deref(),
                 &entity,
@@ -3320,9 +3337,10 @@ impl<
         }
     }
 
-    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qu'un horizon de
-    /// révocation ou un retrait ACL exclut : il ne sait pas retirer cette dernière, qui ne compte
-    /// plus. Sans `obs` dans le journal, ou pour une `obs` plus récente encore autorisée, rend faux.
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qui ne compte plus, gardée
+    /// parce que seule une règle d'accès, ou une expiration, l'exclut : celle qu'une révocation
+    /// écarte est enlevée avant l'insertion. Sans `obs` dans le journal, ou pour une `obs` plus
+    /// récente encore autorisée, rend faux.
     fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
             let author = held.op().author();

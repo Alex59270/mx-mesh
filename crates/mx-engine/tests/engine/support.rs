@@ -366,6 +366,8 @@ pub(crate) struct FlakyStore {
     pub(crate) fail: Rc<Cell<bool>>,
     pub(crate) fail_scan: Rc<Cell<bool>>,
     pub(crate) fail_get: Rc<Cell<bool>>,
+    /// Seul le retrait d'une `obs` échoue tant que ce drapeau vaut vrai.
+    pub(crate) fail_remove: Rc<Cell<bool>>,
 }
 
 impl FlakyStore {
@@ -375,6 +377,7 @@ impl FlakyStore {
             fail,
             fail_scan: Rc::new(Cell::new(false)),
             fail_get: Rc::new(Cell::new(false)),
+            fail_remove: Rc::new(Cell::new(false)),
         }
     }
 
@@ -386,7 +389,7 @@ impl FlakyStore {
 
 impl Store for FlakyStore {
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
-        if self.fail.get() {
+        if self.fail.get() || self.fail_remove.get() {
             return Err(StoreError::Corrupted);
         }
         self.inner.remove_obs(entity)

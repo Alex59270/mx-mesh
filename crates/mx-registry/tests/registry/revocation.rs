@@ -253,11 +253,19 @@ fn a_key_is_cut_by_the_revocation_of_the_administrator_who_enrolled_it() {
         .admit(&enrolment(NODE).at(1_000).signed_by(ADMIN_A))
         .expect("enrôlement");
     registry
-        .admit(&revocation_of(&ADMIN_A.public(), 2_000).at(3_000).signed_by(ADMIN_B))
+        .admit(
+            &revocation_of(&ADMIN_A.public(), 2_000)
+                .at(3_000)
+                .signed_by(ADMIN_B),
+        )
         .expect("retrait postérieur à l'enrôlement");
     assert!(!cut(&registry, 1));
     registry
-        .admit(&revocation_of(&ADMIN_A.public(), 999).at(3_001).signed_by(ADMIN_B))
+        .admit(
+            &revocation_of(&ADMIN_A.public(), 999)
+                .at(3_001)
+                .signed_by(ADMIN_B),
+        )
         .expect("retrait antérieur à l'enrôlement");
     assert!(cut(&registry, 1));
     registry

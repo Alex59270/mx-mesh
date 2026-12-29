@@ -476,6 +476,9 @@ fn an_older_honest_obs_becomes_the_value_when_the_latest_obs_was_acl_retracted()
         applied.ingestions.as_slice(),
         [Ingestion::AppliedNotStored(_)]
     ));
+    // Une règle d'accès peut être annulée : elle n'enlève rien du journal.
+    let held = engine.store().latest_obs(&name(OBS_A)).expect("journal");
+    assert_eq!(held.map(|op| op.op().payload().to_vec()), Some(vec![1]));
 }
 
 #[test]
