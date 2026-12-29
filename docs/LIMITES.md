@@ -977,8 +977,8 @@ acceptée.**
 
 Une `obs` que plus aucun nœud n'a reste perdue (D-235).
 
-Un arrêt entre la révocation rangée et le retrait laisse l'`obs` au journal : rien ne l'enlève au
-démarrage. Une écriture sur la même entité le fait (`#592` y ajoute le démarrage).
+Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
+traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162.
 
 ---
 

@@ -568,8 +568,8 @@ serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas d
 `obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
 `remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
 événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue. Après un
-arrêt entre la révocation et le retrait, l'`obs` reste au journal jusqu'à une écriture sur la même
-entité : rien ne l'enlève au démarrage. Aucun effacement des octets sur le support n'est promis.
+arrêt entre la révocation et le retrait, le premier événement l'achève, après avoir parcouru toutes
+les entités des clés révoquées. Aucun effacement des octets sur le support n'est promis.
 
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
 #591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
