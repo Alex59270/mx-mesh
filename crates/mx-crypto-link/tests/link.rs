@@ -102,19 +102,54 @@ fn stats(set: impl FnOnce(&mut LinkStats)) -> LinkStats {
 }
 
 fn open_with(inner_budget: usize, epochs: &mut Epochs) -> (Result<Link, OpenError>, Pipe) {
+    open_to(B, inner_budget, epochs)
+}
+
+/// Ouvre depuis A vers `neighbor`.
+fn open_to(
+    neighbor: NodeId,
+    inner_budget: usize,
+    epochs: &mut Epochs,
+) -> (Result<Link, OpenError>, Pipe) {
     let pipe = Pipe::default();
     let link = AeadPskLink::open(
         pipe.clone(),
-        LinkPeers {
-            local: A,
-            neighbor: B,
-        },
+        LinkPeers { local: A, neighbor },
         key(5),
         &psk(),
         LinkBudget(inner_budget),
         epochs,
     );
     (link, pipe)
+}
+
+#[test]
+fn a_link_to_the_node_itself_is_refused_and_sends_nothing() {
+    let (refused, wire) = open_to(A, 1_232, &mut Epochs::default());
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
+    assert_eq!(wire.take_sent(), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_link_to_the_node_itself_takes_no_epoch() {
+    let epochs = &mut Epochs::default();
+    let (refused, _) = open_to(A, 1_232, epochs);
+    assert_eq!(epochs.0.borrow().written, 0);
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
+}
+
+#[test]
+fn a_link_to_the_node_itself_is_refused_before_the_epoch_store_is_asked() {
+    let epochs = &mut Epochs::default();
+    epochs.0.borrow_mut().failing = true;
+    let (refused, _) = open_to(A, 1_232, epochs);
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
+}
+
+#[test]
+fn a_link_to_the_node_itself_is_refused_before_the_budget_is_judged() {
+    let (refused, _) = open_to(A, 224, &mut Epochs::default());
+    assert_eq!(refused.err(), Some(OpenError::SelfNeighbor));
 }
 
 #[test]
