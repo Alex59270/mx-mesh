@@ -23,8 +23,9 @@ lance le nœud : un lien par voisin, journal, serveur TAK, jusqu'à un arrêt de
   tous les nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
 - L'objet d'un auteur révoqué peut repartir vers TAK après un redémarrage, jusqu'à son `stale`
   (#591). Rien n'est supprimé sur un serveur TAK avant ce `stale`, retrait compris.
-- Chaque opération est écrite sur disque avant d'être envoyée, une par une (#544) : un gros
-  rattrapage retient la boucle et use le support.
+- Le journal est validé sur disque au plus une fois par tour (#544). Un `state` l'est avant d'être
+  envoyé ; une `obs` peut être envoyée avant, puis manquer au journal après un arrêt brutal (D-225,
+  D-259).
 - Clé partagée posée à la main : `mx-node` ne propose pas la rotation, et révoquer un nœud ne
   ferme pas son lien (#473). Effacer ou restaurer un nœud impose de changer la clé sur tous les
   nœuds qui la partagent (ci-dessous).
@@ -62,9 +63,10 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 **Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
 cours de route (le nœud s'arrête et dit quoi faire).
 
-**Au redémarrage**, le nœud retrouve son journal. Si un autre programme a remis le journal à zéro,
-une ligne `ATTENTION` le dit une fois : joindre les voisins avant d'écrire. Elle est tenue pour lue
-dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la verra.
+**Au redémarrage**, le nœud retrouve son journal. Après une remise à zéro (`reset-journal`, ou un
+autre programme), une ligne `ATTENTION` le dit une fois : joindre les voisins avant d'écrire. Elle
+est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
+verra.
 
 **Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
@@ -74,7 +76,7 @@ invisible (#607).
 est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
 
 **Journal abîmé** : `mx-node` refuse de démarrer et n'y touche pas. Le copier à l'abri, puis voir
-`docs/INTEGRATION.md` §10. `mx-node` n'a pas de commande de remise à zéro.
+« Remettre à zéro un journal abîmé ».
 
 **Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
 fichier sur toutes les autres qui la partagent, puis `chmod 600 link.key` sur chacune, tous ces
@@ -86,6 +88,54 @@ s'il est plus ouvert, faire `chmod 600` sur lui et sur les `journal.redb.damaged
 là est ramené à 0600, sauf si c'est un lien, s'il a un autre nom ou si le système le refuse ; s'il
 n'est pas un fichier ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en
 mode 0700.
+
+## Remettre à zéro un journal abîmé
+
+Jamais automatique. Nœud arrêté :
+
+```sh
+mx-node reset-journal a/node.toml                # dit ce qui sera perdu, ne touche à rien, code 1
+mx-node reset-journal a/node.toml --accept-loss  # remet à zéro
+```
+
+`--accept-loss` confirme que la perte est acceptée :
+
+- le nœud perd les données que ses voisins n'ont pas ;
+- **des révocations peuvent manquer**, voire toutes : seules les opérations `_mx` du théâtre,
+  lisibles et à la signature valide, sont reprises ;
+- **joindre un voisin avant d'écrire**.
+
+L'ancien journal est gardé entier à côté, sous `<journal>.damaged-N`, et la commande affiche son
+nom ; elle n'efface rien. Elle ne lit ni n'écrit le fichier d'époque : la clé partagée reste la
+même. Si le fichier d'époque est lui aussi perdu ou abîmé, le démarrage le refuse encore : changer
+de clé partagée puis `reset-epoch` (« Reprise »). En `external`, il n'y a pas d'époque et la
+commande est la même.
+
+Au démarrage suivant, une ligne `ATTENTION` redit l'avertissement, une fois.
+
+Lancer la commande **sous le compte du nœud**. Sous un autre compte (root), le journal neuf et
+`<journal>.lock` peuvent rester à ce compte et le nœud ne plus démarrer, et une commande finie en
+refus, en échec ou en « journal sain » peut y laisser le verrou sans le dire : nœud arrêté, vérifier
+leur propriétaire et les rendre au compte du nœud. Sous Unix, une remise à zéro réussie nomme ceux à
+rendre, sans changer de propriétaire ni signaler un lien, un second nom ou un autre objet qu'un
+fichier : ne rendre que des fichiers ordinaires à un seul nom.
+
+Refus, code 1, sans toucher au journal : journal sain (ci-dessous) ; journal d'un autre théâtre,
+d'un autre nœud ou de version inconnue ; base qui n'est pas un journal mx ; journal absent (rien
+n'est créé) ; nœud en marche (« déjà ouvert ») ; sous Unix, `<journal>.lock` qui n'est pas un
+fichier ordinaire (il est nommé : le mettre de côté).
+
+**Journal sain.** Relancée après une coupure, la commande ne sait pas dire si la remise à zéro a
+abouti : elle dit le journal sain, non touché, et qu'après une remise à zéro interrompue le prochain
+démarrage affichera `ATTENTION`. Elle nomme le `<journal>.damaged-N` du plus grand `N`, s'il y en a,
+qui peut venir d'une remise à zéro plus ancienne. Elle ne confirme pas l'avertissement.
+
+Un disque qui refuse laisse à la place du journal l'ancien ou le neuf, complet : relancer la
+commande. Un support sans liens physiques (FAT, exFAT) ne convient pas. Sur une erreur de lecture
+du support, voir `docs/INTEGRATION.md` §10.
+Si la sortie standard est un tube fermé, la commande rend le code 1 alors que la remise à zéro a pu
+être faite ; fermée par `>&-`, elle rend 0 et le texte est perdu. Sur un journal très abîmé, une
+ligne « panicked » peut s'afficher avant un succès (`docs/INTEGRATION.md` §10).
 
 ## Lire l'état
 
@@ -149,6 +199,7 @@ cause, avec le nombre de fois.
 |---|---|
 | « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
+| « observations récemment écrites ici ou reçues » | panne du journal : des observations récentes, même affichées ou envoyées, peuvent y manquer ; hors celles nommées par « écriture non confirmée », les autres ne sont pas nommées |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
@@ -164,6 +215,7 @@ mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
 mx-node run <configuration>                    lance le nœud (Linux seulement)
 ```
 
@@ -374,7 +426,7 @@ Les opérations, elles, restent signées.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
-`check` et `reset-epoch` refusent qu'un de ces fichiers :
+`check`, `reset-epoch` et `reset-journal` refusent qu'un de ces fichiers :
 
 - soit un autre d'entre eux, ou un autre fichier désigné par la configuration (identité, clé
   partagée, droits, fichiers TAK, ou la configuration elle-même) ;

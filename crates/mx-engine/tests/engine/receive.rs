@@ -5,6 +5,7 @@ use mx_engine::{
     Output, Refusal,
 };
 use mx_ports::AllowAll;
+use mx_ports::StoreError;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -320,6 +321,22 @@ fn a_refused_frame_does_not_move_the_local_clock() {
         output.actions.first(),
         Some(Action::Publish(update)) if update.hlc == Hlc::from_raw(REFERENCE_HLC)
     ));
+}
+
+#[test]
+fn a_commit_is_asked_of_the_store_and_its_failure_is_returned() {
+    let fail = Rc::new(Cell::new(false));
+    let mut engine = Engine::with_access(
+        FlakyStore::new(Rc::clone(&fail)),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[]),
+        EngineConfig::default(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    assert_eq!(engine.commit(), Ok(()));
+    fail.set(true);
+    assert_eq!(engine.commit(), Err(StoreError::Corrupted));
 }
 
 #[test]

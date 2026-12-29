@@ -11,6 +11,7 @@ description = "Mesure du tas du moteur en profil de classe 0 (#241) ; hors works
 [workspace]
 
 [dependencies]
+matrix = { path = "../../crates/matrix" }
 mx-core = { path = "../../crates/mx-core" }
 mx-crdt = { path = "../../crates/mx-crdt" }
 mx-crypto = { path = "../../crates/mx-crypto" }

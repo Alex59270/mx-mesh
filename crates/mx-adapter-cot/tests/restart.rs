@@ -403,6 +403,10 @@ fn after_a_restart_an_intruder_stored_after_the_valid_reference_leaves_no_refere
 struct KeepsAll(Vec<VerifiedOp>);
 
 impl Store for KeepsAll {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Err(StoreError::Corrupted)
+    }
+
     fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
         Err(StoreError::Corrupted)
     }

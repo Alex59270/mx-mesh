@@ -1,5 +1,5 @@
 //! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
-//! configuration, reprend une époque perdue, lance un nœud.
+//! configuration, reprend une époque perdue, remet à zéro un journal abîmé, lance un nœud.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use mx_node::{create, system_entropy, Config, Rights};
+use mx_node::{create, system_entropy, Config, Rights, RESET_LOSSES};
 #[cfg(target_os = "linux")]
 use mx_node::{start, Report, SystemHost};
 
@@ -17,6 +17,7 @@ const USAGE: &str = "usage :
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
+  mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
   mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
@@ -44,9 +45,9 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 Config::from_file(file).map(|config| config.public_key_text())
             };
             Some(format!(
-                "Essai créé sous {} : donner `a` et `b` chacun à une machine, garder `admin` \
+                "Essai créé sous {:?} : donner `a` et `b` chacun à une machine, garder `admin` \
                  hors des deux.\nClés publiques :\na : {}\nb : {}",
-                Path::new(directory).display(),
+                Path::new(directory),
                 key("a")?,
                 key("b")?
             ))
@@ -67,11 +68,10 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 config.encryption(),
             ))
         }
-        [command, file] if command == "reset-epoch" => {
+        [command, _] if command == "reset-epoch" => {
             return Err(format!(
                 "rien n'est fait sans `--new-key` : {NEW_KEY} Après avoir changé de clé, \
-                 relancer `mx-node reset-epoch {} --new-key`.",
-                Path::new(file).display()
+                 relancer la même commande avec `--new-key`."
             )
             .into());
         }
@@ -80,6 +80,24 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         {
             Config::from_file(file)?.reset_epoch()?;
             Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
+        }
+        [command, _] if command == "reset-journal" => {
+            return Err(format!(
+                "rien n'est fait sans `--accept-loss`. {RESET_LOSSES} L'ancien journal est gardé \
+                 à côté, rien n'est effacé. Arrêter le nœud, puis relancer la même commande avec \
+                 `--accept-loss`."
+            )
+            .into());
+        }
+        [command, file, confirmation]
+            if command == "reset-journal" && confirmation == "--accept-loss" =>
+        {
+            let config = Config::from_file(file)?;
+            let report = config.reset_journal()?;
+            let owner = config
+                .owner_warning(&report)
+                .map_or_else(String::new, |warning| format!("\n{warning}"));
+            Some(format!("{report}\n{RESET_LOSSES}{owner}"))
         }
         _ => None,
     })

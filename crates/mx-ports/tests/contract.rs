@@ -63,6 +63,10 @@ struct MinimalStore {
 }
 
 impl Store for MinimalStore {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
         // Comme `latest_obs` : ce journal ne retient aucune `obs`.
         Ok(())

@@ -55,6 +55,25 @@ fn create_then_check_accepts_both_nodes_and_shows_no_secret() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn create_escapes_the_path_of_the_trial() {
+    let dir = empty_dir().join("es\u{1b}[31m\nsai");
+    let (created, stdout, stderr) = mx_node(&[
+        "create".as_ref(),
+        dir.as_ref(),
+        "t1".as_ref(),
+        "c1".as_ref(),
+    ]);
+    assert!(created.status.success(), "{stderr}");
+    let said = format!("Essai créé sous {dir:?} : ");
+    assert!(stdout.starts_with(&said), "{stdout:?}");
+    assert!(
+        !stdout.chars().any(|it| it != '\n' && it.is_control()),
+        "{stdout:?}"
+    );
+}
+
 #[cfg(not(unix))]
 #[test]
 fn create_is_refused_outside_unix_and_writes_nothing() {
@@ -149,6 +168,23 @@ fn a_lost_epoch_file_is_recreated_only_with_the_confirmation() {
     assert_eq!(healthy.status.code(), Some(1));
     assert!(stderr.contains("sain"), "{stderr}");
     assert_eq!(std::fs::read(&epoch).expect("époque"), written);
+}
+
+#[test]
+fn reset_epoch_without_the_confirmation_does_not_repeat_the_path() {
+    let dir = trial().join("a");
+    let (file, journal) = (dir.join("node.toml"), dir.join("journal.redb"));
+    write(&journal, b"journal");
+
+    let (refused, stdout, stderr) = mx_node(&["reset-epoch".as_ref(), file.as_ref()]);
+
+    assert_eq!(refused.status.code(), Some(1), "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    let gesture = "Après avoir changé de clé, relancer la même commande avec `--new-key`.";
+    assert!(stderr.contains(gesture), "{stderr}");
+    assert!(!stderr.contains("node.toml"), "{stderr}");
+    assert!(!dir.join("link.epoch").exists());
+    assert_eq!(std::fs::read(&journal).expect("journal"), b"journal");
 }
 
 #[test]

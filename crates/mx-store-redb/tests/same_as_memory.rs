@@ -2,8 +2,10 @@
 //! réouverture.
 
 mod common;
+mod killed;
 
 use common::{open, Scratch};
+use killed::kill;
 use mx_core::{
     EntityName, Hlc, OpId, Operation, ParentPrefix, Priority, PublicKey, UnixMillis, VerifiedOp,
 };
@@ -127,6 +129,43 @@ fn assert_same(journal: &impl Store, memory: &MemStore, pool: &[VerifiedOp]) {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Insert(usize),
+    Remove(usize),
+    Commit,
+    Kill,
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        5 => (0..20_usize).prop_map(Step::Insert),
+        2 => (0..ENTITIES.len()).prop_map(Step::Remove),
+        2 => Just(Step::Commit),
+        1 => Just(Step::Kill),
+    ]
+}
+
+fn apply(store: &mut impl Store, step: Step, pool: &[VerifiedOp]) {
+    match step {
+        Step::Insert(index) => {
+            store.insert(pool[index].clone()).expect("insertion");
+        }
+        Step::Remove(index) => store
+            .remove_obs(&ENTITIES[index].parse().expect("nom"))
+            .expect("retrait"),
+        Step::Commit | Step::Kill => {}
+    }
+}
+
+fn replayed(steps: &[Step], pool: &[VerifiedOp]) -> MemStore {
+    let mut store = MemStore::new();
+    for &step in steps {
+        apply(&mut store, step, pool);
+    }
+    store
+}
+
 proptest! {
     #![proptest_config(ProptestConfig {
         cases: 24,
@@ -146,6 +185,7 @@ proptest! {
         let mut memory = MemStore::new();
         for (step, index) in picked.into_iter().enumerate() {
             if step == reopen_at {
+                journal.commit().expect("validation");
                 drop(journal);
                 journal = open(&path);
             }
@@ -153,7 +193,44 @@ proptest! {
             prop_assert_eq!(journal.insert(op.clone()), memory.insert(op));
         }
         assert_same(&journal, &memory, &pool);
+        journal.commit().expect("validation");
         drop(journal);
         assert_same(&open(&path), &memory, &pool);
+    }
+
+    /// Lots quelconques, coupés n'importe où : le fichier porte ce que la dernière validation a vu,
+    /// comme un journal en mémoire qui n'aurait reçu que cela.
+    #[test]
+    fn a_killed_journal_holds_what_the_last_commit_saw(
+        steps in prop::collection::vec(step(), 0..32),
+    ) {
+        let pool = pool();
+        let scratch = Scratch::new();
+        let path = scratch.path();
+        let mut journal = open(&path);
+        let mut applied: Vec<Step> = Vec::new();
+        let mut committed = 0;
+        for step in steps {
+            match step {
+                Step::Commit => {
+                    journal.commit().expect("validation");
+                    committed = applied.len();
+                }
+                Step::Kill => {
+                    kill(journal);
+                    journal = open(&path);
+                    applied.truncate(committed);
+                    assert_same(&journal, &replayed(&applied, &pool), &pool);
+                }
+                change => {
+                    apply(&mut journal, change, &pool);
+                    applied.push(change);
+                    assert_same(&journal, &replayed(&applied, &pool), &pool);
+                }
+            }
+        }
+        kill(journal);
+        applied.truncate(committed);
+        assert_same(&open(&path), &replayed(&applied, &pool), &pool);
     }
 }

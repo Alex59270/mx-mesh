@@ -36,8 +36,8 @@ impl fmt::Display for ResetReport {
         write!(
             f,
             "journal remis à zéro : {recovered} Joindre un voisin avant d'écrire. Ancien fichier \
-             conservé : {}",
-            self.preserved.display()
+             conservé : {:?}",
+            self.preserved
         )
     }
 }
@@ -238,6 +238,7 @@ fn prepare(
             recovered = recovered.saturating_add(1);
         }
     }
+    store.flush()?;
     let number = preserve(path)?;
     record(&store, number, recovered)?;
     drop(store);

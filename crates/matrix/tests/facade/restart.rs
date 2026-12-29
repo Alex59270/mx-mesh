@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::*;
 use crate::node::{builder, run};
-use matrix::mx_core::{Hlc, Operation, Priority, VerifiedOp};
+use matrix::mx_core::{Hlc, Millis, Operation, Priority, UnixMillis, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
 use matrix::ports::Store;
-use matrix::{Action, EngineError, Node, Notice};
+use matrix::{Action, EngineError, HostTime, Node, Notice};
 use mx_store_redb::{RedbStore, ResetReport};
 
 /// Dossier propre à un test, supprimé à la fin.
@@ -75,6 +75,41 @@ fn refuses_its_own_writes(node: &mut Node<Host, Wire, RedbStore>, host: &Host, n
             ..
         }]
     )
+}
+
+/// Au retour de `step`, ce qui y a été écrit ou reçu est dans le fichier : le nœud détruit sans
+/// `shutdown` ne perd rien.
+#[test]
+fn what_a_step_wrote_or_received_is_on_disk_when_it_returns() {
+    let (local, remote) = ("/t1/c42/obs/track/a", "/t1/c42/obs/track/b");
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    {
+        let mut node = builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud");
+        let now = run(&mut node, &mut peer, 0, 5);
+        host.push(write(local, Priority::Flash, b"ici"));
+        host_peer.push(write(remote, Priority::Flash, b"recue"));
+        peer.step(at(now)).expect("voisin");
+        node.step(at(now)).expect("pas");
+    }
+
+    let journal = scratch.journal();
+    for (entity, payload) in [(local, b"ici".as_slice()), (remote, b"recue")] {
+        let held = journal
+            .latest_obs(&entity.parse().expect("nom"))
+            .expect("lecture")
+            .expect("obs");
+        assert_eq!(held.op().payload(), payload);
+    }
 }
 
 /// Le nœud de graine 1 écrit un `state`, reçoit sa propre révocation, puis s'arrête : elle n'est
@@ -263,7 +298,17 @@ fn a_node_cut_before_the_removal_stores_the_older_observation_and_keeps_it_on_di
             Hlc::from_raw(2_000),
         ))
         .expect("révocation rangée");
+    journal.commit().expect("validation");
     drop(journal);
+    let name = entity.parse().expect("nom");
+    assert!(
+        scratch
+            .journal()
+            .latest_obs(&name)
+            .expect("lecture")
+            .is_some(),
+        "l'`obs` à retirer est dans le fichier"
+    );
 
     let (wire_peer, wire) = Wire::pair(3, 1);
     let (host_peer, host) = (Host::default(), Host::default());
@@ -291,4 +336,154 @@ fn a_node_cut_before_the_removal_stores_the_older_observation_and_keeps_it_on_di
         .expect("journal")
         .expect("obs");
     assert_eq!(held.op().payload(), b"ici");
+}
+
+fn held(journal: &RedbStore, entity: &str) -> Option<Vec<u8>> {
+    let held = journal
+        .latest_obs(&entity.parse().expect("nom"))
+        .expect("lecture");
+    held.map(|op| op.op().payload().to_vec())
+}
+
+/// Arrêt brutal juste après un tour : les alertes, écrite ici ou reçue, sont au journal ; une
+/// `obs` `Routine` écrite au tour suivant n'y est pas.
+#[test]
+fn an_alert_survives_a_node_killed_after_its_turn_where_a_later_observation_does_not() {
+    let entities = ["a", "b", "c"].map(|n| format!("/t1/c42/obs/track/{n}"));
+    let [local, remote, later] = &entities;
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    {
+        let mut node = builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud");
+        let now = run(&mut node, &mut peer, 0, 5);
+        host.push(write(local, Priority::Flash, b"ici"));
+        host_peer.push(write(remote, Priority::Flash, b"recue"));
+        peer.step(at(now)).expect("voisin");
+        node.step(at(now)).expect("pas");
+        host.push(write(later, Priority::Routine, b"apres"));
+        node.step(at(now + 100)).expect("pas");
+    }
+
+    let journal = scratch.journal();
+    assert_eq!(held(&journal, local), Some(b"ici".to_vec()));
+    assert_eq!(held(&journal, remote), Some(b"recue".to_vec()));
+    assert_eq!(held(&journal, later), None);
+}
+
+/// La révocation et le retrait de l'`obs` qu'elle écarte partent dans la même validation.
+#[test]
+fn a_revocation_and_the_removal_it_causes_are_on_disk_after_their_turn() {
+    let entity = "/t1/c42/obs/track/a";
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    let (name, payload) =
+        mx_registry::revocation("t1", &key(2), Hlc::from_raw(0)).expect("révocation");
+    {
+        let mut node = builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud");
+        let now = run(&mut node, &mut peer, 0, 5);
+        host_peer.push(write(entity, Priority::Flash, b"de 2"));
+        peer.step(at(now)).expect("voisin");
+        node.step(at(now)).expect("pas");
+        let revocation = Operation::new(
+            name.clone(),
+            Vec::new(),
+            Hlc::from_raw((START + now) << 16),
+            key(0xad),
+            Priority::Flash,
+            payload,
+        )
+        .expect("opération");
+        let envelope = seal(&revocation, &signer(0xad)).expect("scellement");
+        let frame = mx_engine::encode_envelope_frame(&envelope, 400).expect("tient");
+        wire.inbox.borrow_mut().push_back((neighbor(2), frame));
+        node.step(at(now + 100)).expect("pas");
+    }
+
+    let journal = scratch.journal();
+    assert_eq!(held(&journal, entity), None);
+    assert_eq!(journal.entity_ops(&name).expect("lecture").len(), 1);
+}
+
+/// Une coupure qui perd une `obs` déjà envoyée fait reculer l'horloge locale quand celle de l'hôte
+/// retarde : le voisin ignore la valeur écrite avant d'avoir rattrapé. Une `obs` `Flash`, elle au
+/// journal, garde l'horloge devant.
+fn a_cut_node_with_a_late_clock(priority: Priority, ignored: bool) {
+    let entity = "/t1/c42/obs/track/a";
+    let scratch = Scratch::new();
+    let (wire_peer, wire) = Wire::pair(2, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(2, &host_peer, &wire_peer)
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    let start = |journal| {
+        builder(1, &host, &wire)
+            .neighbor(neighbor(2))
+            .store(journal)
+            .build()
+            .expect("nœud")
+    };
+    let mut now = {
+        let mut node = start(scratch.journal());
+        let now = run(&mut node, &mut peer, 0, 5);
+        host.push(write(entity, priority, b"avant"));
+        run(&mut node, &mut peer, now, 10)
+    };
+    let last = |host: &Host| host.published().pop().map(|p| p.1);
+    assert_eq!(last(&host_peer), Some(b"avant".to_vec()));
+
+    // L'hôte redémarre avec 10 s de retard.
+    let late = |ms: u64| HostTime::new(UnixMillis(START + ms - 10_000), Millis(ms));
+    let mut node = start(scratch.journal());
+    host.push(write(entity, Priority::Flash, b"apres"));
+    for _ in 0..5 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 100;
+    }
+    let expected: &[u8] = if ignored { b"avant" } else { b"apres" };
+    assert_eq!(last(&host_peer), Some(expected.to_vec()), "{priority:?}");
+    // Deux périodes de réconciliation, sans rien écrire : le voisin rend au nœud ce qu'il a
+    // perdu, qui remplace alors la valeur écrite depuis.
+    for _ in 0..70 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 1_000;
+    }
+    assert_eq!(last(&host), Some(expected.to_vec()), "{priority:?}");
+    host.push(write(entity, Priority::Flash, b"ensuite"));
+    for _ in 0..5 {
+        node.step(late(now)).expect("pas");
+        peer.step(at(now)).expect("voisin");
+        now += 100;
+    }
+    assert_eq!(last(&host_peer), Some(b"ensuite".to_vec()), "{priority:?}");
+}
+
+#[test]
+fn a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost() {
+    a_cut_node_with_a_late_clock(Priority::Routine, true);
+}
+
+#[test]
+fn a_cut_node_with_a_late_clock_is_heard_at_once_when_the_lost_write_was_flash() {
+    a_cut_node_with_a_late_clock(Priority::Flash, false);
 }
