@@ -398,7 +398,7 @@ fn a_shared_key_that_is_the_identity_of_the_node_is_refused() {
             refused.to_string(),
             format!(
                 "{path:?} a le même contenu que l'identité du nœud : en faire une neuve avec \
-                 « head -c 32 /dev/urandom » et la copier sur les deux nœuds"
+                 « head -c 32 /dev/urandom » et la copier sur tous les nœuds qui la partagent"
             )
         );
     }

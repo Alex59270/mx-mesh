@@ -361,7 +361,7 @@ impl Config {
     /// aux limites dites par [`Config::from_toml`]. En particulier, `from_toml` ne connaît pas son
     /// fichier : un fichier d'époque qui le désigne est écrasé ici.
     ///
-    /// **La clé partagée doit être neuve**, sur les deux nœuds : recréer l'époque sous une clé
+    /// **La clé partagée doit être neuve**, sur tous les nœuds qui la partagent : recréer l'époque sous une clé
     /// déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne peut le vérifier :
     /// l'hôte ne l'appelle que sur une confirmation de l'opérateur.
     ///

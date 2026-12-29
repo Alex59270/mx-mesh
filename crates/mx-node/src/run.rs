@@ -91,7 +91,7 @@ fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, Str
         Notice::WriteRejected { write, error } => (
             Some(Topic::Write(discriminant(error))),
             format!(
-                "écriture refusée ({}) : {error} ; comparer le fichier des droits des deux nœuds \
+                "écriture refusée ({}) : {error} ; comparer le fichier des droits des nœuds \
                  (`sha256sum`), le théâtre et l'heure",
                 write.entity.as_str()
             ),

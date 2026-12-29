@@ -77,7 +77,7 @@ pub enum ConfigError {
     WeakKey { path: PathBuf },
     #[error(
         "{path:?} a le même contenu que l'identité du nœud : en faire une neuve avec « head -c \
-         32 /dev/urandom » et la copier sur les deux nœuds"
+         32 /dev/urandom » et la copier sur tous les nœuds qui la partagent"
     )]
     KeyIsIdentity { path: PathBuf },
     #[error("fichier d'époque {path:?} : un fichier dans un dossier existant est attendu")]

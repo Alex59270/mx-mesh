@@ -20,7 +20,8 @@ const USAGE: &str = "usage :
   mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
-const NEW_KEY: &str = "la clé partagée doit être neuve sur les deux nœuds : sous une clé déjà \
+const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
+     sous une clé déjà \
      employée, la confidentialité est perdue. mx-node ne peut pas le vérifier.";
 
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
