@@ -361,3 +361,25 @@ fn the_status_reads_the_counters_of_every_link() {
     let declared: Vec<_> = neighbors.addresses.iter().map(|it| it.neighbor).collect();
     assert_eq!(read, declared);
 }
+
+/// Ouvre les quatre liens sur `count` sockets : refus attendu, sans époque prise.
+fn refused_with_sockets(count: usize) {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let sockets = (0..count).map(|_| UdpSocket::bind("127.0.0.1:0"));
+    let opened = node
+        .config
+        .open_all(&neighbors.addresses, sockets, &mut io::sink())
+        .map(drop);
+    assert_eq!(opened, Err(LinkError::SocketPerNeighbor), "{count}");
+    assert!(!node.epoch_file().exists(), "{count}");
+}
+
+#[test]
+fn a_neighbor_without_a_socket_is_refused() {
+    refused_with_sockets(3);
+}
+
+#[test]
+fn a_socket_without_a_neighbor_is_refused() {
+    refused_with_sockets(5);
+}

@@ -56,6 +56,9 @@ pub enum LinkError {
         listen: SocketAddr,
         cause: io::ErrorKind,
     },
+    /// Aucune époque n'a été prise.
+    #[error("une socket par voisin est attendue : avec plusieurs voisins, employer open_link")]
+    SocketPerNeighbor,
     #[error(transparent)]
     Epoch(#[from] EpochFileError),
     #[error(transparent)]
@@ -194,16 +197,18 @@ impl PacedTransport for Link {
 /// Socket liée et son voisin, sans lien encore.
 type Bound = (NodeId, Udp, LinkBudget);
 
-/// Lie les sockets, prises dans `sockets` dans l'ordre de `neighbors`.
+/// Lie les sockets, prises dans `sockets` dans l'ordre de `neighbors`, une par voisin : une de
+/// moins ou de trop refuse tout.
 fn bind(
     neighbors: &[Addresses],
     sockets: impl IntoIterator<Item = io::Result<UdpSocket>>,
 ) -> Result<Vec<Bound>, LinkError> {
-    neighbors
+    let mut sockets = sockets.into_iter();
+    let bound = neighbors
         .iter()
-        .zip(sockets)
         .zip(1..)
-        .map(|((it, socket), rank)| {
+        .map(|(it, rank)| {
+            let socket = sockets.next().ok_or(LinkError::SocketPerNeighbor)?;
             let unusable = |error: io::Error| LinkError::Socket {
                 link: (neighbors.len() > 1).then_some(LinkRank(rank)),
                 listen: it.listen,
@@ -215,7 +220,11 @@ fn bind(
             let budget = LinkBudget(udp.budget().0);
             Ok((it.neighbor, Udp(udp), budget))
         })
-        .collect()
+        .collect::<Result<_, LinkError>>()?;
+    match sockets.next() {
+        None => Ok(bound),
+        Some(_) => Err(LinkError::SocketPerNeighbor),
+    }
 }
 
 /// Chiffre chaque lien, avec une époque à lui prise dans `epochs`.
