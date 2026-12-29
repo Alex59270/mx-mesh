@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matrix::mx_core::{Millis, UnixMillis};
-use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
-use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeError, Notice};
-use mx_adapter_cot::CotOutput;
+use matrix::ports::{Store, StoreError, Transport, TransportError};
+use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
 
 use crate::hex::encode;
 use crate::status::Status;
+use crate::Assembled;
 
 /// Attente la plus longue entre deux pas.
 pub const STEP_PERIOD: Millis = Millis(20);
@@ -148,19 +148,19 @@ fn clock_sense(fault: ClockFault) -> String {
 struct Repeats(HashMap<Topic, (Millis, u64)>);
 
 impl Repeats {
-    /// Écrit `line`, au plus une fois par [`REPEAT`] pour une même `cause`, avec le nombre
+    /// Écrit `line`, au plus une fois par [`REPEAT`] pour un même `topic`, avec le nombre
     /// d'occurrences que la ligne représente s'il dépasse un. Les occurrences tues et jamais
     /// suivies d'une autre ne sont pas dites.
-    fn say(&mut self, report: &mut dyn Write, cause: Topic, now: Millis, line: &str) {
+    fn say(&mut self, report: &mut dyn Write, topic: Topic, now: Millis, line: &str) {
         let mut times = 1;
-        if let Some((said, held)) = self.0.get_mut(&cause) {
+        if let Some((said, held)) = self.0.get_mut(&topic) {
             if now.0.saturating_sub(said.0) < REPEAT.0 {
                 *held = held.saturating_add(1);
                 return;
             }
             times = held.saturating_add(1);
         }
-        self.0.insert(cause, (now, 0));
+        self.0.insert(topic, (now, 0));
         if times > 1 {
             say(
                 report,
@@ -185,30 +185,30 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
     (left > 0).then(|| Duration::from_millis(left))
 }
 
-/// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
-/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les écritures
-/// refusées ou non confirmées, les trames non envoyées ou d'un émetteur non déclaré, les horloges
-/// suspectes, les opérations de registre sans effet et les erreurs du moteur sont écrites dans
-/// `report`, avec les lignes de `status`.
+/// Fait tourner le nœud d'`assembled` jusqu'à ce que `host` demande l'arrêt, puis appelle
+/// `stop_client` et arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de sa sortie
+/// vers TAK. Les écritures refusées ou non confirmées, les trames non envoyées ou d'un émetteur non
+/// déclaré, les horloges suspectes, les opérations de registre sans effet et les erreurs du moteur
+/// sont écrites dans `report`, avec les lignes de `status`.
 ///
-/// `node` ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
+/// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
-/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
+/// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`matrix::Node::shutdown`]). Les
 /// autres avis du nœud sont ignorés, et un refus chez le voisin n'est pas connu ici.
 ///
 /// # Errors
 ///
 /// [`RunError::Storage`] si le stockage échoue, pendant un pas ou pendant l'arrêt :
 /// `stop_client` a alors été appelé.
-pub fn run<A: Adapter, T: Transport, S: Store>(
-    node: &mut Node<A, T, S>,
-    output: &CotOutput,
+pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+    assembled: &mut Assembled<T, S, C>,
     stop_client: impl FnOnce(),
     paths: &Paths<'_>,
     host: &mut impl Host,
     status: &mut Status<'_>,
     report: &mut dyn Write,
 ) -> Result<(), RunError> {
+    let Assembled { node, output, .. } = assembled;
     let mut repeats = Repeats::default();
     let apply =
         |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
@@ -217,7 +217,7 @@ pub fn run<A: Adapter, T: Transport, S: Store>(
                     output.retract(entity);
                 }
                 match notice_line(&notice, paths) {
-                    Some((Some(cause), line)) => repeats.say(report, cause, now, &line),
+                    Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
                     Some((None, line)) => say(report, &line),
                     None => {}
                 }
@@ -400,7 +400,7 @@ mod tests {
         let mut report = Vec::new();
         let send = Topic::Send(discriminant(&TransportError::Closed));
         let other = Topic::Send(discriminant(&TransportError::Unreachable));
-        for (cause, at) in [
+        for (topic, at) in [
             (send, 0),
             (send, 1),
             (other, 2),
@@ -408,7 +408,7 @@ mod tests {
             (send, 10_000),
             (send, 20_000),
         ] {
-            repeats.say(&mut report, cause, Millis(at), "perdue");
+            repeats.say(&mut report, topic, Millis(at), "perdue");
         }
         assert_eq!(
             String::from_utf8(report).expect("UTF-8"),

@@ -14,6 +14,7 @@ impl core::fmt::Display for Cause {
             io::ErrorKind::IsADirectory => f.write_str("est un dossier"),
             io::ErrorKind::NotADirectory => f.write_str("n'est pas un dossier"),
             io::ErrorKind::StorageFull => f.write_str("disque plein"),
+            io::ErrorKind::WouldBlock => f.write_str("ressource momentanément indisponible"),
             io::ErrorKind::AddrInUse => f.write_str("adresse déjà employée"),
             io::ErrorKind::AddrNotAvailable => {
                 f.write_str("adresse indisponible sur cette machine")
@@ -35,6 +36,10 @@ mod tests {
             (io::ErrorKind::IsADirectory, "est un dossier"),
             (io::ErrorKind::NotADirectory, "n'est pas un dossier"),
             (io::ErrorKind::StorageFull, "disque plein"),
+            (
+                io::ErrorKind::WouldBlock,
+                "ressource momentanément indisponible",
+            ),
             (io::ErrorKind::AddrInUse, "adresse déjà employée"),
             (
                 io::ErrorKind::AddrNotAvailable,

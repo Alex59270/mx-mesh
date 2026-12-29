@@ -127,8 +127,7 @@ fn quiet_status() -> Status<'static> {
 fn said(running: &mut Running, host: &mut impl Host) -> String {
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        running,
         || {},
         &paths(),
         host,
@@ -191,8 +190,7 @@ fn the_tak_client_stops_before_the_node() {
     let input = running.input.clone();
     let mut host = Virtual::new(|_: &[Duration]| true);
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {
             for _ in 0..2 {
                 input.offer(observation("dernier", START)).expect("file");
@@ -242,8 +240,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             at_shutdown
         });
         let failure = run(
-            &mut running.node,
-            &running.output,
+            &mut running,
             || {
                 stopped += 1;
                 if at_shutdown {
@@ -309,8 +306,7 @@ fn a_failed_send_is_shown() {
     let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,
@@ -365,8 +361,7 @@ fn a_blocked_output_neither_stalls_the_loop_nor_the_stop() {
         report.detach().expect("fil");
         let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 2_000);
         run(
-            &mut running.node,
-            &running.output,
+            &mut running,
             || {},
             &paths(),
             &mut host,
@@ -606,8 +601,7 @@ fn watched<T: Counted>(link: T, seconds: u64, mut each: impl FnMut(u64)) -> Stri
     });
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,
@@ -734,8 +728,7 @@ fn over_udp(other_key: bool) -> String {
     });
     let mut report = Vec::new();
     run(
-        &mut a.node,
-        &a.output,
+        &mut a,
         || {},
         &paths(),
         &mut host,
@@ -748,7 +741,7 @@ fn over_udp(other_key: bool) -> String {
 
 #[test]
 fn a_wrong_key_is_told_apart_from_an_absent_neighbor() {
-    let hint = "(le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds)";
+    let hint = "(quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux nœuds)";
     let b = b_short();
 
     let absent = over_udp(false);
@@ -794,8 +787,7 @@ fn tak_lines(states: &[Tak]) -> Vec<String> {
     });
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,
@@ -884,8 +876,7 @@ fn a_change_just_before_the_stop_is_still_said() {
     });
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,
@@ -915,7 +906,7 @@ fn the_status_says_when_the_object_limit_is_reached() {
     };
     let limit = |count| {
         format!(
-            "serveur TAK : {count} refus d'objets neufs, 1 024 objets déjà suivis ; ceux dont la \
+            "serveur TAK : {count} refus d'objets neufs, 1024 objets déjà suivis ; ceux dont la \
              validité est longue gardent leur place, même après un redémarrage"
         )
     };
@@ -966,8 +957,7 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
     let mut host = Virtual::new(|_: &[Duration]| true);
     let mut report = Vec::new();
     run(
-        &mut running.node,
-        &running.output,
+        &mut running,
         || {},
         &paths(),
         &mut host,

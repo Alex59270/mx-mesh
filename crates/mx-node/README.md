@@ -45,12 +45,15 @@ le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les 
 l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
-lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Un tube
-déjà plein au démarrage, lui, bloque encore le nœud, et `SIGTERM` reste alors sans effet : lire la
-sortie, ou `kill -9`.
+lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Il sort
+avant les lignes encore en attente (64 au plus), qui sont anciennes et sans date : un « reçu il y a
+3 s » lu alors ne décrit pas l'état présent. Un tube déjà plein au démarrage, lui, bloque encore le
+nœud, et `SIGTERM` reste alors sans effet : lire la sortie, ou `kill -9`. Une ligne que la sortie
+refuse (tube fermé) est perdue sans être comptée.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
-Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
+Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Une sortie
+d'erreur bloquée ajoute jusqu'à 1 s à l'arrêt, le temps d'attendre les dernières lignes. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 
 **Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
@@ -96,15 +99,25 @@ la sortie d'erreur va dans un fichier, prévoir sa rotation.
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
 « silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
 `external`, tout datagramme venu de `link.remote` compte comme reçu, sans preuve de son auteur.
+Au réveil d'une machine endormie, une ligne « silencieux » peut sortir avant la première trame : la
+veille compte dans le silence.
 Les compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
 différent), ancienne époque, rejouées, sceau faux (clé partagée ou `link.neighbor` différents),
 autre source (datagramme d'une autre adresse que `link.remote`), envois perdus, erreurs de
 réception.
 
-- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux » ni « clé inconnue » neufs.
-  Vérifier qu'il tourne, `link.listen`, `link.remote` et le pare-feu.
+- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux », « clé inconnue »,
+  « ancienne époque » ni « autre source » neufs. Vérifier qu'il tourne, `link.listen`,
+  `link.remote` et le pare-feu.
+- **« autre source » en hausse** : des datagrammes arrivent d'une autre adresse que `link.remote`,
+  et le voisin n'est peut-être pas absent : vérifier `link.remote` ici et `link.listen` chez lui.
+- **« ancienne époque » en hausse** : il arrive des trames d'une époque antérieure à la dernière
+  reçue. Ce sont des trames rejouées, ou le fichier d'époque du voisin a été restauré : dans ce cas,
+  changer la clé partagée sur les deux nœuds, arrêtés, puis les relancer (« Changer la clé
+  partagée »).
 - **Mauvaise clé** : « silencieux » et « sceau faux » (ou « clé inconnue ») en hausse, puis
-  « le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds ».
+  « quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux
+  nœuds ».
 
 **Serveur TAK** (avec une section `[tak]`). État : « connexion », « négociation TLS », « connecté »,
 « attente » entre deux essais. Hors de « connecté », « dernière fin » dit pourquoi l'essai ou la
@@ -127,7 +140,7 @@ cause, avec le nombre de fois.
 | « horloge suspecte » | corriger l'heure (« Heure ») |
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
-| « trame d'un émetteur non déclaré » | un autre que le voisin émet vers ce nœud |
+| « trame d'un émetteur non déclaré » | ne sort pas avec `mx-node` : un datagramme d'une autre source est compté « autre source » (« Voisin ») |
 | « trame non envoyée » | vérifier `link.remote` et le réseau |
 | « lien fermé » | relancer `mx-node` |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
@@ -186,8 +199,12 @@ Sont aussi refusés : une clé partagée de 32 octets identiques ; une clé part
 l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur les deux) ; un
 `link.neighbor` tout à zéro ; un `link.remote` où rien ne peut être envoyé au voisin (égal à
 `link.listen`, adresse nulle, de diffusion ou de groupe, port 0). La boucle locale reste permise,
-pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. Au démarrage
-et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier ordinaire est refusé.
+pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. N'est pas
+reconnue non plus une adresse de cette machine dans `link.remote`, au port de `link.listen`, quand
+celle-ci écoute sur `0.0.0.0` ou `[::]` (par exemple `0.0.0.0:7400` et `127.0.0.1:7400`) : le nœud
+s'écrit à lui-même et n'entend pas le voisin, avec « sceau faux » en hausse en `aead_psk`, « reçu »
+en `external`. Au démarrage et pour `reset-epoch`, un `<epoch_file>.lock` qui n'est pas un fichier
+ordinaire est refusé.
 
 Sous Unix, `node.toml` et `rights.toml` sont refusés si le groupe ou les autres peuvent les
 modifier (`chmod go-w`) : qui les écrit choisit les droits du nœud. Les dossiers qui les portent ne
