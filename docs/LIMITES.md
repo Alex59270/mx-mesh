@@ -977,6 +977,9 @@ acceptée.**
 
 Une `obs` que plus aucun nœud n'a reste perdue (D-235).
 
+Le retrait au démarrage n'a pas de limite (le nœud ne traite rien d'autre pendant ce temps) :
+**acceptée** pour le MVP (utilisateur, 2026-12-29).
+
 Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
 traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
 l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
