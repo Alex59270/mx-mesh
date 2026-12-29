@@ -20,8 +20,9 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
 - **1 024 objets TAK** suivis au plus. Une fois ce nombre atteint, tout objet neuf est refusé, sur
   les deux nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
 - Rien n'est supprimé sur un serveur TAK avant le `stale` de l'objet, retrait compris.
-- Chaque opération est écrite sur disque avant d'être envoyée, une par une (#544) : un gros
-  rattrapage retient la boucle et use le support.
+- Le journal est validé sur disque au plus une fois par tour (#544). Un `state` l'est avant d'être
+  envoyé ; une `obs` peut être envoyée avant, puis manquer au journal après un arrêt brutal (D-225,
+  D-259).
 - Clé partagée posée à la main : `mx-node` ne propose pas la rotation, et révoquer un nœud ne
   ferme pas son lien (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux
   (ci-dessous).
@@ -141,6 +142,7 @@ cause, avec le nombre de fois.
 |---|---|
 | « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
+| « observations récemment écrites ici ou reçues » | panne du journal : des observations récentes, même affichées ou envoyées, peuvent y manquer ; hors celles nommées par « écriture non confirmée », les autres ne sont pas nommées |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |

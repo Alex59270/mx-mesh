@@ -76,10 +76,11 @@ impl<T: Transport> XChaChaPskLink<T> {
     /// avec le voisin.
     ///
     /// # Errors
-    /// [`OpenError::Budget`] si le budget du lien interne moins [`XCHACHA_OVERHEAD`] est sous
-    /// [`crate::MIN_BUDGET`], sans tirer d'aléa ; [`OpenError::Entropy`] si l'hôte n'en donne
-    /// pas ; [`OpenError::Derivation`] ne se produit pas. `inner` est alors détruit, sans
-    /// qu'aucune trame ait été émise.
+    /// [`OpenError::SelfNeighbor`] si le voisin de `peers` est son nœud local, avant tout autre
+    /// contrôle et sans tirer d'aléa ; [`OpenError::Budget`] si le budget du lien interne moins
+    /// [`XCHACHA_OVERHEAD`] est sous [`crate::MIN_BUDGET`], sans tirer d'aléa ;
+    /// [`OpenError::Entropy`] si l'hôte n'en donne pas ; [`OpenError::Derivation`] ne se produit
+    /// pas. `inner` est alors détruit, sans qu'aucune trame ait été émise.
     pub fn open(
         inner: T,
         peers: LinkPeers,
@@ -88,6 +89,9 @@ impl<T: Transport> XChaChaPskLink<T> {
         inner_budget: LinkBudget,
         entropy: &mut impl Entropy,
     ) -> Result<Self, OpenError> {
+        if peers.neighbor == peers.local {
+            return Err(OpenError::SelfNeighbor);
+        }
         let budget = mx_budget(inner_budget, XCHACHA_OVERHEAD)?;
         let mut prefix = Prefix::default();
         entropy.fill(&mut prefix)?;

@@ -74,13 +74,9 @@ fn shutdown_stops_at_the_first_write_the_journal_cannot_record() {
     );
     assert_eq!(net.host_a.pending(), 1, "la suite reste chez l'hôte");
     assert_eq!(net.host_a.published().len(), 1);
+    // Le tour est jeté : aucune trame ne part, pas même celle de l'écriture déjà rendue à l'hôte.
     net.b.step(at(net.now + 1_000)).expect("pas de b");
-    let received: Vec<Vec<u8>> = net.host_b.published().into_iter().map(|p| p.1).collect();
-    assert_eq!(
-        received,
-        [b"1".to_vec()],
-        "seule l'écriture enregistrée part"
-    );
+    assert!(net.host_b.published().is_empty());
 }
 
 #[test]

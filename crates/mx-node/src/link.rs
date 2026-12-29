@@ -1,4 +1,4 @@
-//! Lien vers le voisin : UDP, chiffré par une clé partagée ou protégé ailleurs.
+//! Liens vers les voisins : UDP, chiffré par une clé partagée ou protégé ailleurs.
 
 use std::io::{self, Write};
 use std::net::UdpSocket;
@@ -7,13 +7,16 @@ use std::path::Path;
 use matrix::mx_core::{Millis, NodeId};
 use matrix::ports::{Destination, Frame, Transport, TransportError};
 use mx_crypto_link::{
-    AeadPskLink, ExternalLink, LinkBudget, LinkPeers, OpenError, PacedTransport, ReleasedBytes,
+    AeadPskLink, ExternalLink, KeyId, LinkBudget, LinkPeers, OpenError, PacedTransport, Psk,
+    ReleasedBytes,
 };
 use mx_store_redb::{RedbOpenError, RedbStore};
 use mx_transport_udp::UdpTransport;
 
 use crate::config::Mode;
 use crate::epoch::{self, EpochFileError, FileEpochStore};
+use crate::group::Group;
+use crate::settings::Addresses;
 use crate::Config;
 
 /// Compteurs d'un lien depuis son ouverture.
@@ -57,41 +60,28 @@ impl PacedTransport for Udp {
     }
 }
 
+/// Un lien vers un voisin.
 #[derive(Debug)]
 enum Kind {
-    Encrypted {
-        link: Box<AeadPskLink<Udp>>,
-        /// Tient le verrou du fichier d'époque tant que le lien vit.
-        _epochs: FileEpochStore,
-    },
-    External(ExternalLink<Udp>),
+    Encrypted(Box<AeadPskLink<Udp>>),
+    External(Box<ExternalLink<Udp>>),
 }
 
-/// Lien vers le voisin, à donner à [`Config::assemble`], tel quel ou enveloppé.
-///
-/// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
-/// qui le porte, avant d'en ouvrir un autre.
-#[derive(Debug)]
-pub struct Link(Kind);
-
-impl Link {
-    /// Taille maximale d'une trame mx sur ce lien.
-    #[must_use]
-    pub fn budget(&self) -> LinkBudget {
-        match &self.0 {
-            Kind::Encrypted { link, .. } => link.budget(),
-            Kind::External(link) => link.budget(),
+impl Kind {
+    fn budget(&self) -> LinkBudget {
+        match self {
+            Self::Encrypted(link) => link.budget(),
+            Self::External(link) => link.budget(),
         }
     }
 
-    #[must_use]
-    pub fn counters(&self) -> LinkCounters {
-        match &self.0 {
-            Kind::Encrypted { link, .. } => LinkCounters {
+    fn counters(&self) -> LinkCounters {
+        match self {
+            Self::Encrypted(link) => LinkCounters {
                 encrypted: Some(link.stats()),
                 udp: link.inner().0.stats(),
             },
-            Kind::External(link) => LinkCounters {
+            Self::External(link) => LinkCounters {
                 encrypted: None,
                 udp: link.inner().0.stats(),
             },
@@ -99,29 +89,120 @@ impl Link {
     }
 }
 
-impl Transport for Link {
+impl Transport for Kind {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        match &mut self.0 {
-            Kind::Encrypted { link, .. } => link.send(to, frame),
-            Kind::External(link) => link.send(to, frame),
+        match self {
+            Self::Encrypted(link) => link.send(to, frame),
+            Self::External(link) => link.send(to, frame),
         }
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        match &mut self.0 {
-            Kind::Encrypted { link, .. } => link.poll_recv(),
-            Kind::External(link) => link.poll_recv(),
+        match self {
+            Self::Encrypted(link) => link.poll_recv(),
+            Self::External(link) => link.poll_recv(),
         }
+    }
+}
+
+impl PacedTransport for Kind {
+    fn released(&mut self, now: Millis) -> ReleasedBytes {
+        match self {
+            Self::Encrypted(link) => link.release(now),
+            Self::External(link) => link.release(now),
+        }
+    }
+}
+
+/// Lien vers le voisin, à donner à [`Config::assemble`], tel quel ou enveloppé.
+///
+/// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
+/// qui le porte, avant d'en ouvrir un autre.
+#[derive(Debug)]
+pub struct Link {
+    /// Déclaré avant `_epochs` : les liens sont détruits avant que le verrou soit rendu.
+    links: Group<Kind>,
+    /// Tient le verrou du fichier d'époque tant que les liens vivent. `None` en `external`.
+    _epochs: Option<FileEpochStore>,
+}
+
+impl Link {
+    /// Taille maximale d'une trame mx sur ce lien : le plus petit budget de ses liens.
+    #[must_use]
+    pub fn budget(&self) -> LinkBudget {
+        self.links
+            .links()
+            .map(Kind::budget)
+            .min_by_key(|budget| budget.0)
+            .unwrap_or(LinkBudget(0))
+    }
+
+    /// Compteurs du lien vers le premier voisin seulement.
+    #[must_use]
+    pub fn counters(&self) -> LinkCounters {
+        self.links
+            .links()
+            .next()
+            .map(Kind::counters)
+            .unwrap_or_default()
+    }
+}
+
+impl Transport for Link {
+    fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        self.links.send(to, frame)
+    }
+
+    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        self.links.poll_recv()
     }
 }
 
 impl PacedTransport for Link {
     fn released(&mut self, now: Millis) -> ReleasedBytes {
-        match &mut self.0 {
-            Kind::Encrypted { link, .. } => link.release(now),
-            Kind::External(link) => link.release(now),
-        }
+        self.links.released(now)
     }
+}
+
+/// Socket liée et son voisin, sans lien encore.
+type Bound = (NodeId, Udp, LinkBudget);
+
+/// Lie les sockets, prises dans `sockets` dans l'ordre de `neighbors`.
+fn bind(
+    neighbors: &[Addresses],
+    sockets: impl IntoIterator<Item = io::Result<UdpSocket>>,
+) -> Result<Vec<Bound>, LinkError> {
+    let unusable = |error: io::Error| LinkError::Socket(error.kind());
+    neighbors
+        .iter()
+        .zip(sockets)
+        .map(|(it, socket)| {
+            let socket = socket.map_err(unusable)?;
+            let udp =
+                UdpTransport::from_socket(socket, it.remote, it.neighbor).map_err(unusable)?;
+            let budget = LinkBudget(udp.budget().0);
+            Ok((it.neighbor, Udp(udp), budget))
+        })
+        .collect()
+}
+
+/// Chiffre chaque lien, avec une époque à lui prise dans `epochs`.
+fn encrypted(
+    epochs: &mut FileEpochStore,
+    bound: Vec<Bound>,
+    local: NodeId,
+    key_id: KeyId,
+    psk: &Psk,
+) -> Result<Vec<(NodeId, Kind)>, LinkError> {
+    bound
+        .into_iter()
+        .map(|(neighbor, udp, budget)| {
+            let peers = LinkPeers { local, neighbor };
+            let link = AeadPskLink::open(udp, peers, key_id, psk, budget, epochs)
+                .map_err(|error| epochs.explain(error))?;
+            Ok((neighbor, Kind::Encrypted(Box::new(link))))
+        })
+        .collect()
 }
 
 /// Tout sauf « absent » compte, un lien symbolique pendant aussi : dans le doute, le journal
@@ -148,7 +229,8 @@ impl Config {
     ///
     /// Une variante de [`LinkError`].
     pub fn open_link(&self, warnings: &mut dyn Write) -> Result<Link, LinkError> {
-        self.open(|| UdpSocket::bind(self.addresses.listen), warnings)
+        let sockets = std::iter::once_with(|| UdpSocket::bind(self.addresses.listen));
+        self.open_all(&[self.addresses], sockets, warnings)
     }
 
     /// Ouvre le lien sur `socket`, déjà liée ; `link.listen` est alors sans effet. En
@@ -171,55 +253,52 @@ impl Config {
         socket: UdpSocket,
         warnings: &mut dyn Write,
     ) -> Result<Link, LinkError> {
-        self.open(|| Ok(socket), warnings)
+        self.open_all(&[self.addresses], [Ok(socket)], warnings)
     }
 
-    fn open(
+    /// Un lien par voisin. `sockets` en rend une par voisin, dans le même ordre. En `aead_psk`,
+    /// le fichier d'époque est ouvert une fois, toutes les sockets sont liées, puis chaque lien
+    /// prend son époque : une socket refusée n'en consomme aucune.
+    fn open_all(
         &self,
-        socket: impl FnOnce() -> io::Result<UdpSocket>,
+        neighbors: &[Addresses],
+        sockets: impl IntoIterator<Item = io::Result<UdpSocket>>,
         warnings: &mut dyn Write,
     ) -> Result<Link, LinkError> {
-        let unusable = |error: io::Error| LinkError::Socket(error.kind());
-        let neighbor = self.addresses.neighbor;
-        let udp = || {
-            let socket = socket().map_err(unusable)?;
-            let udp = UdpTransport::from_socket(socket, self.addresses.remote, neighbor)
-                .map_err(unusable)?;
-            let budget = LinkBudget(udp.budget().0);
-            Ok::<_, LinkError>((Udp(udp), budget))
-        };
-        Ok(Link(match &self.mode {
+        let (links, epochs) = match &self.mode {
             Mode::AeadPsk {
                 psk,
                 key_id,
                 epoch_file,
             } => {
                 let mut epochs = FileEpochStore::open(epoch_file, exists(self.journal()))?;
-                let (udp, budget) = udp()?;
-                let peers = LinkPeers {
-                    local: NodeId(self.public_key().0),
-                    neighbor,
-                };
-                let link = AeadPskLink::open(udp, peers, *key_id, psk, budget, &mut epochs)
-                    .map_err(|error| epochs.explain(error))?;
-                Kind::Encrypted {
-                    link: Box::new(link),
-                    _epochs: epochs,
-                }
+                let bound = bind(neighbors, sockets)?;
+                let local = NodeId(self.public_key().0);
+                let links = encrypted(&mut epochs, bound, local, *key_id, psk)?;
+                (links, Some(epochs))
             }
             Mode::External { reason } => {
-                let (udp, budget) = udp()?;
-                let link =
-                    ExternalLink::new(udp, reason.clone(), budget).map_err(OpenError::from)?;
+                let links = bind(neighbors, sockets)?
+                    .into_iter()
+                    .map(|(neighbor, udp, budget)| {
+                        let link = ExternalLink::new(udp, reason.clone(), budget)
+                            .map_err(OpenError::from)?;
+                        Ok((neighbor, Kind::External(Box::new(link))))
+                    })
+                    .collect::<Result<_, LinkError>>()?;
                 // `{:?}` : un saut de ligne dans la raison n'imite pas une autre ligne.
                 let _ = writeln!(
                     warnings,
                     "WARN mx-node : lien « external », mx ne chiffre pas ce lien ; raison : {:?}",
                     reason.as_str()
                 );
-                Kind::External(link)
+                (links, None)
             }
-        }))
+        };
+        Ok(Link {
+            links: Group::new(links),
+            _epochs: epochs,
+        })
     }
 
     /// Ouvre le journal de [`Config::journal`], ou le crée. `_link`, le lien déjà ouvert, impose
@@ -256,3 +335,6 @@ impl Config {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

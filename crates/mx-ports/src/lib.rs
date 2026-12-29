@@ -362,7 +362,8 @@ pub trait Signer {
 /// Le `Store` range et retrouve ; il ne décide pas. La causalité (parents manquants,
 /// têtes) est maintenue par `mx-dag`, qui s'appuie sur ces méthodes.
 pub trait Store {
-    /// Enregistre une opération vérifiée. Idempotent : une opération déjà présente rend
+    /// Enregistre une opération vérifiée : les lectures la rendent aussitôt, mais elle n'est durable
+    /// qu'après un [`Self::commit`] réussi. Idempotent : une opération déjà présente rend
     /// [`Inserted::AlreadyPresent`] sans rien modifier. Une `obs` n'est conservée que si elle est
     /// la plus récente de son entité selon `(hlc, author, OpId)` : l'`obs` qu'elle supplante est
     /// retirée, et une `obs` plus ancienne que la dernière connue rend aussi
@@ -400,12 +401,28 @@ pub trait Store {
     /// `obs` plus ancienne, comme elle, est de nouveau acceptée. Sans `obs` retenue sous ce nom,
     /// rien n'est fait et c'est `Ok` : une `state` n'est jamais enlevée.
     ///
+    /// Comme [`Self::insert`], le retrait n'est durable qu'après un [`Self::commit`] réussi.
+    ///
     /// `Ok` ne dit pas que ses octets sont effacés du support.
     ///
     /// # Errors
     ///
     /// [`StoreError`] si le stockage échoue ; les lectures rendent alors encore l'`obs`.
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError>;
+
+    /// Rend durable tout ce que [`Self::insert`] et [`Self::remove_obs`] ont changé depuis la
+    /// dernière validation réussie ; sans rien à écrire, rien n'est écrit. D'ici là, les lectures
+    /// voient ces changements mais un arrêt peut les perdre : détruire le journal ne valide pas.
+    ///
+    /// `Ok` ne dit pas que quoi que ce soit survit au processus : un journal en mémoire n'a rien
+    /// à écrire.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue. Les lectures peuvent alors être en avance sur le
+    /// support, et rien ne dit ce qu'il porte : n'envoyez ni n'accusez rien de ce qui en dépend,
+    /// et n'employez plus ce journal avant de l'avoir rouvert.
+    fn commit(&mut self) -> Result<(), StoreError>;
 
     /// Parents cités par des opérations stockées mais absents du `Store`.
     ///

@@ -1,0 +1,314 @@
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use super::*;
+use crate::epoch::{Disk, SystemDisk};
+
+const STEPS: [&str; 4] = ["write", "sync", "rename", "syncdir"];
+
+/// Dossier d'un essai créé par la commande, supprimé avec la valeur, et la configuration de `a`.
+struct Node {
+    essai: PathBuf,
+    config: Config,
+}
+
+impl Node {
+    fn new(external: bool) -> Self {
+        static DIRS: AtomicUsize = AtomicUsize::new(0);
+        let essai = std::env::temp_dir().join(format!(
+            "mx-node-links-{}-{}",
+            std::process::id(),
+            DIRS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&essai);
+        // Octets qui se suivent : une clé aux octets tous égaux est refusée.
+        let mut seeds = [0xa0_u8, 0xb0, 0xc0, 0xd0].into_iter().map(|first| {
+            std::array::from_fn(|rank| first.wrapping_add(u8::try_from(rank).expect("rang")))
+        });
+        crate::create(&essai, "t1", "c1", || {
+            seeds.next().ok_or_else(|| io::Error::other("épuisé"))
+        })
+        .expect("création");
+        let file = essai.join("a").join("node.toml");
+        if external {
+            let text = fs::read_to_string(&file).expect("configuration");
+            let from = "mode = \"aead_psk\"\nkey_file = \"link.key\"\nkey_id = 0\n\
+                        epoch_file = \"link.epoch\"\n";
+            assert!(text.contains(from));
+            let to = "mode = \"external\"\nreason = \"VPN\"\n";
+            fs::write(&file, text.replace(from, to)).expect("écriture");
+        }
+        let config = Config::from_file(file).expect("configuration");
+        Self { essai, config }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.essai.join("a").join(name)
+    }
+
+    fn epoch_file(&self) -> PathBuf {
+        self.file("link.epoch")
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        // Un échec ici ne doit pas masquer celui du test.
+        let _ = fs::remove_dir_all(&self.essai);
+    }
+}
+
+/// Quatre voisins, chacun avec la socket qui reçoit ce qui lui est envoyé.
+struct Neighbors {
+    addresses: Vec<Addresses>,
+    sockets: Vec<UdpSocket>,
+}
+
+impl Neighbors {
+    fn new() -> Self {
+        let sockets: Vec<_> = (0..4)
+            .map(|_| UdpSocket::bind("127.0.0.1:0").expect("socket"))
+            .collect();
+        let addresses = sockets
+            .iter()
+            .zip(11_u8..)
+            .map(|(socket, id)| {
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .expect("délai");
+                Addresses {
+                    neighbor: NodeId([id; 32]),
+                    listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+                    remote: socket.local_addr().expect("adresse"),
+                }
+            })
+            .collect();
+        Self { addresses, sockets }
+    }
+
+    /// Les sockets d'écoute, liées à mesure qu'elles sont demandées.
+    fn listening(&self) -> impl Iterator<Item = io::Result<UdpSocket>> + '_ {
+        self.addresses.iter().map(|it| UdpSocket::bind(it.listen))
+    }
+
+    fn open(&self, node: &Node) -> Result<Link, LinkError> {
+        node.config
+            .open_all(&self.addresses, self.listening(), &mut io::sink())
+    }
+
+    /// Émet une trame par lien et rend les positions (époque, compteur) reçues.
+    fn emit(&self, link: &mut Link) -> Vec<[u8; 8]> {
+        self.addresses
+            .iter()
+            .zip(&self.sockets)
+            .map(|(address, socket)| {
+                let to = Destination::Peer(address.neighbor);
+                link.send(&to, Frame { bytes: vec![7] }).expect("envoi");
+                let mut frame = [0; 64];
+                let length = socket.recv(&mut frame).expect("trame");
+                assert_eq!(length, 26);
+                *frame[1..].first_chunk().expect("position")
+            })
+            .collect()
+    }
+
+    /// Ouvre les liens, émet sur chacun, les détruit.
+    fn emit_once(&self, node: &Node) -> Vec<[u8; 8]> {
+        self.emit(&mut self.open(node).expect("liens"))
+    }
+
+    fn received_nothing(&self) -> bool {
+        self.sockets.iter().all(|socket| {
+            socket.set_nonblocking(true).expect("mode");
+            let nothing = socket.recv(&mut [0; 64]).is_err();
+            socket.set_nonblocking(false).expect("mode");
+            nothing
+        })
+    }
+}
+
+fn epoch_of(position: &[u8; 8]) -> u32 {
+    let [a, b, c, d, ..] = *position;
+    u32::from_be_bytes([a, b, c, d])
+}
+
+fn all_distinct(positions: &[[u8; 8]]) -> bool {
+    positions.iter().collect::<HashSet<_>>().len() == positions.len()
+}
+
+#[test]
+fn links_open_together_never_share_an_epoch_and_counter() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let positions = neighbors.emit_once(&node);
+    assert_eq!(positions.len(), 4);
+    assert!(all_distinct(&positions), "{positions:?}");
+}
+
+#[test]
+fn no_epoch_and_counter_comes_back_when_the_links_are_reopened() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let mut positions = neighbors.emit_once(&node);
+    positions.extend(neighbors.emit_once(&node));
+    fs::write(node.file("journal.redb"), b"journal").expect("journal");
+    positions.extend(neighbors.emit_once(&node));
+    assert_eq!(positions.len(), 12);
+    assert!(all_distinct(&positions), "{positions:?}");
+}
+
+/// Le vrai disque, dont l'étape `step` échoue à sa troisième fois.
+#[derive(Debug)]
+struct ThirdFails {
+    step: &'static str,
+    seen: usize,
+}
+
+impl ThirdFails {
+    fn step(&mut self, name: &'static str) -> io::Result<()> {
+        if name == self.step {
+            self.seen += 1;
+            if self.seen == 3 {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Disk for ThirdFails {
+    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+        self.step("write")?;
+        SystemDisk.write(path, content)
+    }
+
+    fn sync(&mut self, file: &File) -> io::Result<()> {
+        self.step("sync")?;
+        SystemDisk.sync(file)
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.step("rename")?;
+        SystemDisk.rename(from, to)
+    }
+
+    fn sync_parent(&mut self, path: &Path) -> io::Result<()> {
+        self.step("syncdir")?;
+        SystemDisk.sync_parent(path)
+    }
+}
+
+/// Prend les époques sur un disque dont `step` échoue pour le troisième lien, et vérifie
+/// qu'aucun lien n'est rendu et que rien n'est émis.
+fn refuse_the_third_epoch(node: &Node, neighbors: &Neighbors, step: &'static str) {
+    let Mode::AeadPsk {
+        psk,
+        key_id,
+        epoch_file,
+    } = &node.config.mode
+    else {
+        panic!("mode");
+    };
+    let bound = bind(&neighbors.addresses, neighbors.listening()).expect("sockets");
+    let journal_exists = node.file("journal.redb").exists();
+    let mut epochs = FileEpochStore::open(epoch_file, journal_exists)
+        .expect("magasin")
+        .with_disk(ThirdFails { step, seen: 0 });
+    let local = NodeId(node.config.public_key().0);
+    let refused = encrypted(&mut epochs, bound, local, *key_id, psk).map(drop);
+    let not_written = EpochFileError::NotWritten {
+        path: epoch_file.clone(),
+        cause: crate::Cause(io::ErrorKind::StorageFull),
+    };
+    assert_eq!(refused, Err(LinkError::Epoch(not_written)), "{step}");
+    assert!(neighbors.received_nothing(), "{step}");
+}
+
+#[test]
+fn a_first_start_that_fails_between_two_links_only_gives_later_epochs() {
+    for step in STEPS {
+        let (node, neighbors) = (Node::new(false), Neighbors::new());
+        // Les époques 0 et 1 sont prises avant la panne.
+        refuse_the_third_epoch(&node, &neighbors, step);
+        assert!(!node.file("journal.redb").exists());
+        let positions = neighbors.emit_once(&node);
+        assert!(
+            positions.iter().all(|it| epoch_of(it) > 1),
+            "{step} : {positions:?}"
+        );
+    }
+}
+
+#[test]
+fn an_epoch_that_cannot_be_written_for_one_link_opens_none() {
+    for step in STEPS {
+        let (node, neighbors) = (Node::new(false), Neighbors::new());
+        let before = neighbors.emit_once(&node);
+        let highest = before.iter().map(epoch_of).max().expect("époque");
+        fs::write(node.file("journal.redb"), b"journal").expect("journal");
+        refuse_the_third_epoch(&node, &neighbors, step);
+        let after = neighbors.emit_once(&node);
+        // Deux époques ont été prises puis perdues avec la panne.
+        assert!(
+            after.iter().all(|it| epoch_of(it) > highest + 2),
+            "{step} : {after:?}"
+        );
+    }
+}
+
+#[test]
+fn a_taken_socket_takes_no_epoch_and_leaves_the_file_free() {
+    for already_started in [false, true] {
+        let (node, mut neighbors) = (Node::new(false), Neighbors::new());
+        if already_started {
+            neighbors.emit_once(&node);
+        }
+        let before = fs::read(node.epoch_file()).ok();
+        assert_eq!(before.is_some(), already_started);
+        let taken = UdpSocket::bind("127.0.0.1:0").expect("socket");
+        neighbors.addresses[2].listen = taken.local_addr().expect("adresse");
+        let refused = neighbors.open(&node).map(drop);
+        assert_eq!(refused, Err(LinkError::Socket(io::ErrorKind::AddrInUse)));
+        assert_eq!(fs::read(node.epoch_file()).ok(), before);
+        drop(taken);
+        // Un port neuf : un test en parallèle peut avoir pris celui qui vient d'être rendu.
+        neighbors.addresses[2].listen.set_port(0);
+        neighbors.open(&node).expect("liens");
+    }
+}
+
+#[test]
+fn the_links_hold_the_epoch_file_until_they_are_dropped() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let first = neighbors.open(&node).expect("liens");
+    let locked = EpochFileError::Locked {
+        path: node.epoch_file(),
+    };
+    let refused = neighbors.open(&node).map(drop);
+    assert_eq!(refused, Err(LinkError::Epoch(locked.clone())));
+    assert_eq!(node.config.reset_epoch(), Err(locked));
+    drop(first);
+    neighbors.open(&node).expect("liens");
+}
+
+#[test]
+fn several_external_links_warn_once() {
+    let (node, neighbors) = (Node::new(true), Neighbors::new());
+    let mut warnings = Vec::new();
+    let mut link = node
+        .config
+        .open_all(&neighbors.addresses, neighbors.listening(), &mut warnings)
+        .expect("liens");
+    for (address, socket) in neighbors.addresses.iter().zip(&neighbors.sockets) {
+        let to = Destination::Peer(address.neighbor);
+        link.send(&to, Frame { bytes: vec![7] }).expect("envoi");
+        let mut frame = [0; 64];
+        let length = socket.recv(&mut frame).expect("trame");
+        assert_eq!(frame.get(..length), Some(&[7][..]));
+    }
+    let warnings = String::from_utf8(warnings).expect("texte");
+    assert_eq!(warnings.lines().count(), 1, "{warnings}");
+    assert!(!node.epoch_file().exists());
+}
