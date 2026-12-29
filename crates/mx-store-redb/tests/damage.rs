@@ -466,7 +466,7 @@ fn row(arrival: u64, envelope: &[u8]) -> Vec<u8> {
 }
 
 /// Comme [`registry_image`], mais les lignes sont écrites par `redb` seul, en une validation :
-/// `RedbStore` force le disque deux fois par opération, et `nextest` lance chaque test dans son
+/// `RedbStore` force le disque deux fois par validation, et `nextest` lance chaque test dans son
 /// processus. La disposition des pages n'est donc pas celle d'un journal tenu par `RedbStore`.
 fn sample_image(path: &Path, count: u64) -> (Vec<u8>, Vec<VerifiedOp>, Vec<usize>) {
     const OPERATIONS: TableDefinition<u64, &[u8]> = TableDefinition::new("mx_operations");
