@@ -2980,9 +2980,10 @@ complets de 32 o (+ 2 o d'en-tête CBOR chacun = 2 × 34 o), car un préfixe de 
 de clés : 62,4–62,7 / 71,3–71,5 / 82,2–83,0 ns en médiane pour 10 / 100 / 1 000 clés. Les écarts
 10→100 (8,8 à 9,1 ns) et 100→1 000 (10,7 à 11,5 ns) dépassent les écarts inter-séances des
 mêmes lignes (0,24 à 0,74 ns) dans les 3 séances ; le p99 suit (68,6–69,5 / 80,6–81,4 /
-88,0–88,6 ns). Au commit mesuré, le cas d'une clé révoquée restait à 118,3–121,5 ns : son évolution avec N est
-**non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts inter-séances de
-2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il coûtait 37 à 58 ns
+88,0–88,6 ns). Au commit mesuré, le cas d'une clé révoquée restait à 118,3–121,5 ns : son
+évolution avec N est **non tranchée** (écart 10→1 000 de 1,10 à 1,24 ns, inférieur aux écarts
+inter-séances de 2,16 ns sur la ligne 10 clés et de 2,04 ns sur la ligne 1 000 clés), mais il
+coûtait 37 à 58 ns
 de plus que le cas autorisé, au-delà de l'écart inter-séances (≤2,50 ns). `can_write` croît
 avec le nombre de règles ACL portées par l'auteur : 1 083,9–1 092,2 / 8 059,0–8 097,0 /
 75 810–76 105 ns en médiane pour 10 / 100 / 1 000 règles (×7,4 puis ×9,4). Les écarts
