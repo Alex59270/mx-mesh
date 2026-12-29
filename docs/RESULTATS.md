@@ -5465,3 +5465,49 @@ la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au
 ```sh
 PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
 ```
+
+## Retrait de l'`obs` révoquée : Flash, pile et démarrage (#592, avant `b742a18`)
+
+Après : le code de la chaîne de #592 (port, moteur, démarrage). Les deux arbres sont extraits à des
+chemins de même longueur.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 424 656 | 427 480 | +2 824 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 572 | 21 668 | +96 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 372 | 20 420 | +48 |
+| pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
+
+**La passe `12×20` n'enlève aucune `obs`** : son corpus n'a que des `state`. Une passe jetable, non
+versée, remplace ses entités par des `obs` sans parent (12 entités, une graine). Un arrêt forcé dans
+`remove_obs` y confirme que la révocation passe par le retrait.
+
+| passe jetable en `obs` | avant | après |
+|---|---:|---:|
+| pic de pile (o) | 21 572 | 21 668 |
+| pic de tas (o) | 25 178 | 25 178 |
+| instructions émulées, trame de révocation | 2 351 052 | 2 351 207 |
+| instructions émulées, pire `Tick` du recalcul | 144 290 | 347 568 |
+| instructions émulées, révocation entière | 2 577 580 | 2 863 416 |
+
+Sur la carte, aucune des deux passes ne redémarre le nœud : le retrait au démarrage n'y est pas
+mesuré.
+
+**Durée du premier événement après une coupure**, sur l'hôte (profil `release`, journal `redb` sur
+disque, `ext4`), test jetable non versé, médiane de 6 exécutions sur une seule machine chargée :
+
+| `obs` à enlever | premier événement | démarrage suivant, plus rien à enlever |
+|---:|---:|---:|
+| 100 | 0,54 s | moins de 0,2 ms |
+| 1 000 | 5,5 s | moins de 0,2 ms |
+
+Chaque retrait fait ses deux validations `redb`, soit environ 5,5 ms ici. Ce travail n'est pas
+borné, et un recalcul immédiat après une révocation reçue en marche fait les mêmes écritures
+(déduit, non mesuré). Une carte SD n'a pas été essayée.
+
+```sh
+# Dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```
