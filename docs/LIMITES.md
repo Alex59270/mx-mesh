@@ -989,8 +989,11 @@ Le retrait au démarrage n'a pas de limite (le nœud ne traite rien d'autre pend
 **acceptée** pour le MVP (utilisateur, 2026-12-29).
 
 Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
-traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
-l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
+traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Depuis les
+écritures groupées (#544), les retraits tiennent dans une seule validation, faite avec celle des
+`obs` (à 30 s ou à l'arrêt ; refaits au démarrage suivant si le nœud meurt avant). Mesuré sur
+l'hôte avec un journal `redb` sur SSD, machine chargée, pour 1 000 `obs` à enlever : premier pas
+1,8 ms, puis validation 6,5 ms ; de l'ordre de 5,5 s quand chaque retrait validait seul
 (`docs/RESULTATS.md`).
 
 ---

@@ -5517,9 +5517,106 @@ Chaque retrait fait ses deux validations `redb`, soit environ 5,5 ms ici. Ce tra
 borné, et un recalcul immédiat après une révocation reçue en marche fait les mêmes écritures
 (déduit, non mesuré). Une carte SD n'a pas été essayée.
 
+Ces durées précèdent les écritures groupées : un retrait n'écrit plus seul, voir « Écritures
+groupées » (#544) en fin de document.
+
 ```sh
 # Dans deux arbres extraits aux deux commits, à des chemins de même longueur.
 sh scripts/mesure-taille-classe0.sh
 MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
 MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
+```
+
+## Écritures groupées : retard des alertes, lots, octets (#544, 2026-12-29)
+
+### Verdict
+
+À 300 et 1 000 `obs` par seconde, la base (une validation par événement) plafonne vers 160 à 200
+publications par seconde : les alertes reçues attendent des secondes et certaines se perdent. Avec
+les écritures groupées, le trafic offert est tenu, aucune alerte n'est perdue, et le retard médian
+va de 1 à 14 ms. Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1 000 `obs` par seconde.
+
+### Conditions
+
+- Tête mesurée : `dcb72661` ; base : `023b75d3`. Même banc (`tools/mesure-alloc`, façade publique).
+- PC (Xeon E3-1505M v6), Linux 7.0, journal `redb` sur SSD SATA, `ext4`, profil `release`, priorité
+  basse (`nice 19`). **Machine partagée** : charge à une minute de 1,0 à 13,3 au départ des essais.
+  **Carte SD et Raspberry Pi non mesurés.**
+- Temps réel, transport en mémoire. 10 voisins déclarés, qui ont ouvert leur lien puis se taisent
+  (aucun accusé). `obs` sur 200 objets et `state` sur 20, contenus de 100 o et 8 o.
+- Chaque seconde, trois alertes `Flash` sous un nom neuf : une `obs` reçue, un `state` reçu, une
+  `obs` écrite ici. Elles ajoutent elles-mêmes jusqu'à trois validations par seconde.
+- Retard d'une alerte reçue : de son arrivée au transport à sa publication à l'hôte. D'une alerte
+  écrite ici : de sa mise à disposition au premier envoi qui suit sa lecture. Après une coupure : à
+  partir de la livraison en bloc, à la fin des 10 s.
+- L'hôte appelle `step` à chaque arrivée, et au moins toutes les 10 ms.
+- 35 s par essai, les 2 premières exclues ; 3 passes, base et tête alternées (trafic identique d'une
+  passe à l'autre, pas de graine). 33 alertes de chaque sorte par essai : le p99 d'un essai est son
+  maximum. Ci-dessous : médiane des p50, médiane des p99, plus grand maximum.
+
+### Retard des alertes (ms : p50 / p99 / max)
+
+| `obs`/s, `state`/s, voisins qui émettent, coupure | version | `obs` reçue | `state` reçue | `obs` écrite ici | perdues |
+|---|---|---:|---:|---:|---:|
+| 300, 1, 10 | base | 17 358 / 25 910 / 33 546 | 17 048 / 26 140 / 34 186 | 461 / 2 273 / 3 074 | 0 |
+| | méthode | 1,3 / 2,3 / 50 | 10,3 / 111 / 160 | 1,1 / 2,2 / 2,5 | 0 |
+| 300, 10, 10 | base | 12 158 / 22 632 / 24 279 | 11 775 / 22 939 / 24 916 | 342 / 1 178 / 2 855 | 0 |
+| | méthode | 1,0 / 7,0 / 18 | 6,1 / 29 / 87 | 0,9 / 10 / 19 | 0 |
+| 1 000, 1, 10 | base | 21 712 / 56 468 / 120 967 | 20 404 / 58 483 / 122 110 | 431 / 1 223 / 3 575 | 111 |
+| | méthode | 1,0 / 2,5 / 54 | 10,7 / 64 / 77 | 1,0 / 3,6 / 8,5 | 0 |
+| 1 000, 10, 10 | base | 20 001 / 47 322 / 63 426 | 28 475 / 49 012 / 65 134 | 528 / 1 558 / 3 287 | 117 |
+| | méthode | 1,1 / 7,5 / 8,3 | 7,4 / 16 / 68 | 0,9 / 9,5 / 63 | 0 |
+| 300, 100, 1 seul | base | 2 514 / 3 596 / 3 688 | 2 507 / 3 775 / 4 401 | 62 / 192 / 243 | 71 |
+| | méthode | 11 / 174 / 285 | 12 / 300 / 450 | 12 / 190 / 254 | 0 |
+| 1 000, 100, 1 seul | base | voir note | 975 / 2 618 / 2 988 | 73 / 340 / 543 | 173 |
+| | méthode | 8,5 / 536 / 617 | 13 / 341 / 458 | 11 / 276 / 281 | 0 |
+| 300, 1, 10, coupure 10 s | base | 14 418 / 22 440 / 35 215 | 13 205 / 22 663 / 35 463 | 229 / 807 / 2 765 | 0 |
+| | méthode | 1,1 / 321 / 743 | 11 / 330 / 775 | 1,2 / 37 / 50 | 0 |
+| 1 000, 1, 10, coupure 10 s | base | 21 678 / 48 691 / 75 881 | 22 931 / 49 922 / 77 883 | 587 / 1 081 / 2 069 | 105 |
+| | méthode | 1,4 / 1 932 / 1 981 | 14 / 2 033 / 2 081 | 1,5 / 49 / 54 | 0 |
+
+« perdues » : total des trois sortes sur les 3 passes (297 alertes attendues). Note : à 1 000 `obs`
+et 100 `state` par seconde d'un seul voisin, la base a, dans une passe au moins, perdu toutes les
+alertes `obs` reçues. La coupure livre d'un coup les trames de 10 s, sans le rythme de la
+réconciliation.
+
+### Lots et octets (méthode ; base : une ligne et 40 Ko par validation)
+
+| `obs`/s, `state`/s, voisins, coupure | validations/s | lignes par lot p50 / max | Ko par validation | Mo/s écrits | durée d'une validation p50 / p99 / max (ms) | pas le plus long (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| 300, 1, 10 | 4,0 | 99 / 103 | 63 | 0,26 | 8,0 / 105 / 159 | 160 |
+| 300, 10, 10 | 13 | 31 / 36 | 49 | 0,65 | 5,0 / 56 / 112 | 114 |
+| 1 000, 1, 10 | 4,0 | 201 / 201 | 84 | 0,34 | 9,7 / 62 / 106 | 106 |
+| 1 000, 10, 10 | 13 | 100 / 111 | 64 | 0,84 | 6,1 / 13 / 93 | 93 |
+| 300, 100, 1 | 83 | 4 / 26 | 44 | 3,8 | 5,5 / 51 / 229 | 237 |
+| 1 000, 100, 1 | 92 | 11 / 26 | 48 | 4,6 | 5,5 / 35 / 181 | 189 |
+| 300, 1, 10, coupure | 3,3 | 100 / 204 | 67 | 0,23 | 9,4 / 29 / 126 | 126 |
+| 1 000, 1, 10, coupure | 3,5 | 201 / 212 | 85 | 0,31 | 9,6 / 96 / 212 | 213 |
+
+- Le lot suit les objets changés, pas les `obs` reçues : à 1 000 `obs` par seconde, 201 lignes au
+  plus hors coupure.
+- Une validation d'une ligne écrit 40 960 o (`write_bytes` de `/proc/self/io` : pages salies, journal
+  `ext4` non compté). C'est la mesure qui remplace les « environ 41 Ko » d'essai de D-259 : une
+  alerte par minute et rien d'autre ferait environ 59 Mo par jour (calculé).
+- 1 000 `obs` et 1 `state` par seconde, alertes du banc comprises : 0,34 Mo/s, soit environ 29 Go par
+  jour (calculé).
+- La base écrit 7 à 8 Mo/s sans tenir le trafic.
+
+### Retrait au démarrage après une révocation
+
+Journal dont les `obs` d'une clé révoquée n'ont pas encore été enlevées ; médiane de 6, charge
+d'environ 6, sur la tête et la base ci-dessus.
+
+| `obs` à enlever | base : premier pas, validation comprise | méthode : premier pas | méthode : validation à l'arrêt |
+|---:|---:|---:|---:|
+| 100 | 4,8 ms | 0,2 ms | 4,8 ms |
+| 1 000 | 6,7 ms | 1,8 ms | 6,5 ms |
+
+Les 5,5 s de la section « Retrait de l'`obs` révoquée » précèdent les écritures groupées.
+
+```sh
+cargo build --release --manifest-path tools/mesure-alloc/Cargo.toml
+# MX_DIR : dossier sur le support à mesurer (un `/tmp` en mémoire fausserait tout).
+MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retard <obs/s> <state/s> <voisins> 35 [coupure]
+MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retrait
 ```
