@@ -123,7 +123,7 @@ Je marque chaque affirmation :
 - **Piste 5 « E2E dès la v1 »** contre D-089 (pas de chiffrement dans l'enveloppe v1), D-108 (en-tête en enveloppe v2), D-134 et D-064 (E2E en T15), et le calendrier D-133 (palier MVP sans E2E).
 - **Piste 3 « format v2 lot-first »** contre D-130 (gel `v1-rc`, ajustements chirurgicaux seulement ; lots réservés au palier ≥ 1 000-1 200 o), D-018 (unitaire par défaut sauf mesure), D-019 (lot mono-auteur), et B4 (relais forme 3 vers le terrain).
 - **« Chiffrement de lien par défaut » dans la propriété 2 du §1.1** : il est conforme à D-134, mais présenté comme acquis alors qu'il n'est **pas implémenté** (pas de crate).
-- **Attaque 4 « zéro confiance contredit »** : le dépôt ne revendique « zéro confiance » que « sur le tuyau » (`docs/recherche/pack-business-model-mx.md:22`), pour l'intégrité. `SECURITE.md` M-1 dit explicitement que l'E2E face à un relais compromis est reporté. L'attaque est juste sur la communication, pas sur une contradiction de décision.
+- **Attaque 4 « zéro confiance contredit »** : le dépôt ne revendique « zéro confiance » que « sur le tuyau » (dans un document retiré depuis), pour l'intégrité. `SECURITE.md` M-1 dit explicitement que l'E2E face à un relais compromis est reporté. L'attaque est juste sur la communication, pas sur une contradiction de décision.
 - **Écart d'estimation interne** : D-089 et `LIMITES.md` L-2 prévoyaient 9 à 17 o par trame ; D-134 retient 24 à 42 o. Je n'ai trouvé aucune décision qui recalcule l'effet sur le palier 1 (voir §2 point 5).
 - **D-134 ne relie pas les sessions Noise à la révocation du registre** (point à cadrer, pas un conflit).
 
@@ -168,7 +168,6 @@ Je marque chaque affirmation :
 - `docs/LIMITES.md` L-2, L-3, L-5, L-6 ;
 - `docs/RESULTATS.md` l. 40-163, 261-305, 823-862 ;
 - `docs/recherche/reflexion-post-t3.md` §3.4, §4 B4, B5 ;
-- `docs/recherche/pack-business-model-mx.md:22` ;
 - `crates/mx-crypto/src/signer.rs`, `crates/mx-registry/src/lib.rs:229-301`.
 
 **Web** :

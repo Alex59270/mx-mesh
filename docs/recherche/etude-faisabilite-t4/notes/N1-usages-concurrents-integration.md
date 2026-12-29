@@ -17,7 +17,7 @@ Commit examiné : `1418801` (branche `Alex59270/Refactor-tranche-4`). Mission en
 - Règles et vocabulaire : `AGENTS.md`, `CLAUDE.md`, `GLOSSARY.md`.
 - Plan et décisions : `docs/PLAN.md`, `docs/DECISIONS.md` (D-053, D-061, D-063, D-097, D-124, D-125, D-130, D-132, D-133, D-136).
 - Architecture et limites : `docs/ARCHITECTURE.md` §1-2, `docs/LIMITES.md` (L-9, veille), `docs/INTEGRATION.md`, `docs/RESULTATS.md`.
-- Recherche : `docs/recherche/reflexion-post-t3.md`, `docs/recherche/pack-business-model-mx.md`.
+- Recherche : `docs/recherche/reflexion-post-t3.md`.
 - `README.md` et la taille réelle du code de chaque crate.
 - Issues ouvertes : #179 à #184, #181, #144.
 
@@ -91,7 +91,7 @@ Commit examiné : `1418801` (branche `Alex59270/Refactor-tranche-4`). Mission en
 | **Autres intégrations (MAVLink, MQTT/JSON, C ABI/UniFFI)** | Mentionnées seulement dans `reflexion-post-t3.md` §1.5. Aucune D-NNN | **Faisable à étudier** | `matrix` (T9a) | Coût de chaque adaptateur. Le C ABI exige une API stable avant le gel `format-v1.0` (D-130) | Lister les hôtes nommés par des intégrateurs réels, pas par l'analyse |
 | **Comparatifs du LaTeX (§3, §4)** | `docs/LIMITES.md` L-9 (veille du 2026-11-30), `reflexion-post-t3.md` §1.7 | **Insuffisamment étayé** : aucune source, plusieurs acteurs introuvables | Aucune | Diffuser des affirmations fausses (§2.5, §4) | Tenir une seule table sourcée et datée (D-111) |
 | **« Vrai concurrent = ne rien faire / bricoler »** (attaque 7) | Non traité dans le dépôt | **Faisable à étudier** | Entretiens | Pour le secours, le vrai substitut est un assemblage ouvert existant (Meshtastic + ATAK), pas « rien » | Entretiens avec 3 à 5 opérateurs (voir §5, Q4) |
-| **Page README « Why mx »** | README sans cette section. Les « 7 différenciateurs » sont dans `pack-business-model-mx.md` §2 | **Faisable sous conditions** : n'annoncer que ce qui est livré et mesuré, renvoyer à `RESULTATS.md` (D-111), marquer le reste « prévu (Tn) » | Mesures T6 (chiffre clé n° 2) pour les différenciateurs 2 et 3 | Annonces prématurées (garde k, priorité, recalcul D-028 non implémentés) | Rédiger une version « livré seulement » et comparer sa force à la version complète |
+| **Page README « Why mx »** | README sans cette section. Les « 7 différenciateurs » étaient dans un document retiré depuis | **Faisable sous conditions** : n'annoncer que ce qui est livré et mesuré, renvoyer à `RESULTATS.md` (D-111), marquer le reste « prévu (Tn) » | Mesures T6 (chiffre clé n° 2) pour les différenciateurs 2 et 3 | Annonces prématurées (garde k, priorité, recalcul D-028 non implémentés) | Rédiger une version « livré seulement » et comparer sa force à la version complète |
 | **« La seule bibliothèque… » (§7 du LaTeX)** | L-9 : « Aucun projet ouvert trouvé ne réunit… » | **Insuffisamment étayé** comme absolu. Acceptable comme constat de veille daté | Aucune | Une affirmation d'unicité est réfutable par un seul contre-exemple. p2panda 0.6 annonce désormais un « mesh-routing pour BLE et LoRa » tolérant aux délais | Veille datée par critère (tableau), au lieu d'une phrase |
 | **Adaptateur de transport conscient de la sémantique (au-dessus de MeshCore/Reticulum)** | Port `Transport` (trames binaires). Priorité de trame et choix du lien par classe dans `mx-sched` (D-053, D-058). Repli D-097 | **Faisable à étudier** (adaptateur pur) | T8 (premier transport réel), puis un transport hors IP non planifié | Les relais MeshCore/Reticulum ne sont pas des nœuds mx : ils ne voient ni la priorité, ni la causalité, ni les révocations. Licences : Reticulum (implémentation Python) sous licence restrictive, mais `reticulum-rs` de Beechat sous MIT ([Publié], interopérabilité non vérifiée). MeshCore sous MIT, certaines fonctions « premium » en binaires fermés (commentaire tiers) | Prototype jetable : une trame mx de 161-196 o dans un message MeshCore (compagnon série) et dans un paquet `reticulum-rs`. Mesurer en-tête, fragmentation et taux de livraison |
 | **`mx-mesh` avec son propre routage** | Absent de PLAN/D-133. « mx ne route pas » (GLOSSARY, D-053) | **Incompatible en l'état** | Décision d'amendement de D-053 et du vocabulaire, nouvelle tranche | Réimplémenter un maillage existant (le LaTeX le dit lui-même, §8.3). Contredit le moratoire d'esprit D-110 / D-133 | Aucune avant les preuves de l'adaptateur |
@@ -115,13 +115,13 @@ Je les signale sans les résoudre.
    - Piste 5 (« E2E dès la v1 ») : D-108 et PLAN T15 le placent en v2.
    - Piste 9 (« geler le format v1 ») : D-130 en fait un gel de travail jusqu'à T9a.
    - Ces points sortent de mon axe ; je les signale seulement.
-5. **Acteurs d'orientation défense.** Green Communications (« utilisé par les forces armées »), Beechat (« tactique »), Ditto (USSOCOM) et SAPIENT dans HYDRIS. Les citer en veille est compatible avec D-124. En faire des partenaires ou un marché rouvrirait D-124, comme le notent déjà `reflexion-post-t3.md` §1.7 et `pack-business-model-mx.md` §5.
+5. **Acteurs d'orientation défense.** Green Communications (« utilisé par les forces armées »), Beechat (« tactique »), Ditto (USSOCOM) et SAPIENT dans HYDRIS. Les citer en veille est compatible avec D-124. En faire des partenaires ou un marché rouvrirait D-124, comme le notent déjà `reflexion-post-t3.md` §1.7.
 
 ### Conflits des documents du dépôt avec les sources Web
 
 Ce sont des documents de recherche, qui ne décident rien.
 
-6. **« `p2panda-encryption` (DCGKA audité 2025) »** (`reflexion-post-t3.md` §1.7 et §6, `pack-business-model-mx.md` §2). [Publié] La page docs.rs de la version 0.5.1 dit : « This crate has not yet received a security audit ».
+6. **« `p2panda-encryption` (DCGKA audité 2025) »** (`reflexion-post-t3.md` §1.7 et §6). [Publié] La page docs.rs de la version 0.5.1 dit : « This crate has not yet received a security audit ».
 7. **« Reticulum : licence non-OSI incompatible »** (`reflexion-post-t3.md` §1.7, §6 ; LIMITES L-9). C'est exact pour l'implémentation de référence en Python. Mais le protocole est dans le domaine public depuis 2016, et `reticulum-rs` de Beechat est sous MIT ([Publié], fichier LICENSE non lu directement).
 8. **« TAK Protobuf v2 »** (PLAN T9a, D-133). Le nom ne correspond ni au protocole officiel (« TAK Protocol Version 1 ») sans ambiguïté, ni au format Meshtastic (« TAKPacketV2 », GPL). À clarifier dans #179.
 
@@ -206,7 +206,7 @@ Pour chacun : le problème qu'il aiderait à résoudre, puis la preuve à obteni
 - `docs/PLAN.md` §1, §3, §4
 - `docs/DECISIONS.md` : D-053, D-060, D-061, D-063, D-097, D-124, D-125, D-130, D-132, D-133, D-136
 - `docs/ARCHITECTURE.md` §1-2, `docs/LIMITES.md` (L-4, L-9, veille), `docs/RESULTATS.md` (l. 205-208, 823-828), `docs/INTEGRATION.md`
-- `docs/recherche/reflexion-post-t3.md`, `docs/recherche/pack-business-model-mx.md`
+- `docs/recherche/reflexion-post-t3.md`
 - `crates/*/src` (taille du code), issues #179-#184 et #144
 
 **Web**

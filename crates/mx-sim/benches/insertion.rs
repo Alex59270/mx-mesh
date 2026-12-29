@@ -13,8 +13,11 @@
 //! et le store sont refaits avant chaque mesure, hors du chronométrage, de sorte que chaque
 //! opération est réellement insérée (le banc le vérifie avant de mesurer).
 //!
-//! `cargo bench -p mx-sim --bench insertion` ; `MX_RUNS` et `MX_MEASURES` réduisent la mesure
-//! pour un essai.
+//! La valeur utile est de 64 octets. Le contenu d'une `obs` est ces 64 octets ; celui d'un
+//! `state` est la mutation registre canonique qui les porte, soit 68 octets.
+//!
+//! `cargo bench -p mx-sim --bench insertion` ; `MX_RUNS`, `MX_MEASURES` et `MX_FORM3_MEASURES`
+//! réduisent la mesure pour un essai.
 
 use mx_ports::AllowAll;
 use std::collections::HashMap;
@@ -26,6 +29,7 @@ use mx_core::{
     AuthorFingerprint, CompressedUnit, EntityName, Envelope, Hlc, OpId, Operation, ParentPrefix,
     Priority, PublicKey, Resolver, ShortNameId, UnixMillis, VerifiedOp, DEFAULT_MAX_DRIFT_MS,
 };
+use mx_crdt::Mutation;
 use mx_crypto::{
     author_fingerprint, compress_short, op_id, open, open_batch, open_compressed, open_proof, seal,
     seal_batch, seal_batch_proof, seal_verified, Ed25519Signer, NameDictionary,
@@ -51,7 +55,7 @@ const THEATRE: &str = "t1";
 /// 2026-01-01T00:00:00Z, compteur 0 : le HLC des données de référence de `mx-crypto`.
 const HLC_2026: u64 = 1_767_225_600_000 << 16;
 const NOW: UnixMillis = UnixMillis(1_767_225_600_000);
-const CONTENT_LEN: usize = 64;
+const VALUE_LEN: usize = 64;
 const SIZES: [usize; 3] = [1, 10, 50];
 const LINK: LinkId = LinkId(1);
 const PREFILL_STORE_LEN: usize = 10_000;
@@ -104,6 +108,14 @@ fn env_or(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
+fn content(kind: Kind) -> Vec<u8> {
+    let value = vec![0x22; VALUE_LEN];
+    match kind {
+        Kind::Obs => value,
+        Kind::State => Mutation::Set(value).encode().expect("mutation registre"),
+    }
+}
+
 fn chain(kind: Kind, n: usize, author: PublicKey) -> Vec<Operation> {
     let entity: EntityName = kind.entity().parse().expect("nom de référence");
     let mut ops: Vec<Operation> = Vec::with_capacity(n);
@@ -123,7 +135,7 @@ fn chain(kind: Kind, n: usize, author: PublicKey) -> Vec<Operation> {
                 Hlc::from_raw(HLC_2026 + index),
                 author,
                 priority,
-                vec![0x22; CONTENT_LEN],
+                content(kind),
             )
             .expect("parents conformes à la classe"),
         );
@@ -518,7 +530,9 @@ fn header(runs: usize, measures: usize) {
     println!("features : {features}");
     println!(
         "{runs} exécutions de {measures} mesures, une graine par exécution à partir de {FIRST_SEED:#04x} ; \
-         contenu {CONTENT_LEN} o ; durées par opération (temps du groupe / N), moteur neuf avant chaque mesure\n"
+         contenu obs {} o, state {} o ; durées par opération (temps du groupe / N), moteur neuf avant chaque mesure\n",
+        content(Kind::Obs).len(),
+        content(Kind::State).len()
     );
 }
 
@@ -607,7 +621,7 @@ fn form3_fixture(
                         Hlc::from_raw(HLC_2026 + u64::try_from(index).expect("index petit")),
                         author.public_key(),
                         Priority::Immediate,
-                        vec![0x22; CONTENT_LEN],
+                        content(Kind::State),
                     )
                     .expect("state sans parent");
                     seal_verified(op, &author)

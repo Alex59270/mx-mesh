@@ -70,7 +70,11 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 | L-37 | Après le retrait d'une `obs` révoquée, un voisin non informé est sollicité à chaque échange | faible | nouvelle (#592) ; **acceptée** (D-235) | 6 |
+| L-38 | Avec `reconcile = false`, le relais d'un remplacement de session de lien chiffré perd la file d'envoi | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** | 8 |
+| L-39 | Sur un lien chiffré lent, les réponses de poignée de main peuvent retarder le trafic | moyenne | nouvelle (`#472`, 2026-12-28) ; **acceptée** pour le MVP, borne suivie par `#623` | 8 |
+| L-40 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
 | L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
+| L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -218,8 +222,8 @@ propriétés des messages) [TRAFFIC-ANALYSIS].
 3. Inscrire la menace dans `docs/SECURITE.md`.
 
 **Statut (D-089, 2026-12-01 ; amendé par D-134, 2026-12-14) : parade de lien retenue en T8.**
-`mx-crypto-link` livre `AEAD-PSK` à une clé et `external`, que l'hôte branche lui-même ; le mode
-`noise` reste à terminer (`#472`) et aucun mode n'est choisi par défaut (D-240,
+`mx-crypto-link` livre `AEAD-PSK` à clé partagée, `external` et `noise` (sans essai sur radio ni
+petite carte), que l'hôte branche lui-même ; aucun mode n'est choisi par défaut (D-240, D-256,
 `docs/INTEGRATION.md` §9, `docs/SECURITE.md` M-1). Le chiffrement E2E / d'en-tête v2 reste
 reporté à la tranche 15 (D-108).
 
@@ -1060,6 +1064,70 @@ valider par l'utilisateur.**
 
 ---
 
+## L-38 : sans réconciliation, un remplacement de session de lien perd la file d'envoi (#472)
+
+**Constat.** En mode `noise`, l'hôte relaie tout remplacement de session de lien à son moteur en
+`LinkDown` puis `LinkUp` (`docs/INTEGRATION.md`). `LinkDown` jette la file d'envoi du lien, comme à
+une coupure. Avec la réconciliation (défaut), tout est rattrapé. Avec `reconcile = false` et sans
+garde, rien ne le rattrape : 30 écritures perdues sur 32 en file dans l'essai (SIMULÉ, deux
+moteurs de classe 0, environ 10 kbit/s), que l'hôte relaie ou non. **Parade** : garder
+`reconcile = true` sur un lien `noise`. **Statut (2026-12-28) : acceptée** (choix de
+l'utilisateur).
+
+---
+
+## L-39 : sur un lien lent, les réponses de poignée de main peuvent retarder le trafic (#472)
+
+**Constat.** En mode `noise`, sur un lien établi, chaque demande de poignée de main acceptée reçoit
+une réponse de 193 o. Leur nombre n'est pas borné, elles ne comptent pas dans le crédit du moteur et
+passent par la même file que les trames mx. Ces demandes n'exigent aucune clé : un tiers qui peut
+faire passer ses trames pour celles du voisin peut les émettre. Sous des demandes répétées pendant
+60 s, 10 écritures `Flash` de 200 o arrivent en 21,1 s au lieu de 2,8 s (SIMULÉ, deux moteurs de
+classe 0, environ 10 kbit/s, file du fil sans borne). Seuls des essais SIMULÉS mesurent cette
+limite : ni socket ni radio. Si la file du fil est bornée et jette ce qui dépasse, elle peut jeter
+des trames `Flash` : le moteur les renvoie, le plus souvent après la fin des demandes. Délai médian
+de 45,2 s avec une file de 6 000 o, au lieu de 0,3 s sans demandes ; maximum 81,3 s ; toutes
+arrivent (SIMULÉ, 60 s de demandes ; 48 graines avec demandes, 12 sans). Les deux mesures n'ont pas
+le même protocole : la première écrit 10 `Flash` d'un coup, la seconde en étale 30 par graine.
+**Conséquence.** Le trafic,
+`Flash` compris, peut prendre du retard sans erreur ni événement. **Parade** pour l'hôte :
+surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et garder de la
+marge sur un lien lent. **Statut (2026-12-28) : acceptée pour le MVP** (choix de l'utilisateur) ;
+borne à étudier après le MVP (`#623`).
+
+## L-40 : la mémoire anti-rejeu XChaCha20 est bornée à 68 ouvertures par clé (D-227, #471)
+
+- **Constat** : par clé, le récepteur garde la fenêtre de 4 ouvertures du voisin et le plus haut
+  compteur de 64 autres. Les préfixes, tirés au hasard, n'ont pas d'ordre entre eux : il ne peut
+  pas reconnaître une ouverture qu'il a oubliée.
+- **Conséquence** : une fois que le voisin a dépassé 68 ouvertures sous une même clé, ses trames
+  enregistrées peuvent être acceptées de nouveau, et plus d'une fois, celles de l'ouverture en
+  cours comprises. Ses trames neuves restent lues. Les opérations et les accusés de garde restent
+  signés ; une trame de réconciliation rejouée peut provoquer des échanges inutiles (D-197).
+- **Parade** : changer de clé avant d'en arriver là, ou dès qu'on le soupçonne : ajouter la clé
+  neuve sur chaque nœud, puis **retirer** l'ancienne.
+- **Écarté** : refuser les préfixes inconnus une fois la mémoire pleine, qui peut bloquer
+  l'ouverture en cours après un redémarrage du récepteur.
+
+---
+
+## L-42 : une révocation signée ailleurs n'entre pas dans un nœud en marche (#599, #672)
+
+**Constat.** `matrix::Node` n'a pas de méthode pour recevoir une opération de registre déjà signée
+pendant qu'il tourne. Il reçoit en revanche celles qu'un voisin lui envoie. L'hôte ne peut révoquer
+en marche, par une écriture sous `_mx` en priorité `Flash`, que si la clé du nœud est elle-même
+une clé d'administration de l'ancre, et avec sa seule signature. Ce nœud ne peut pas être enrôlé et
+ses écritures ordinaires sont refusées (`AccessDenied`). C'est déconseillé : un nœud volé est alors
+une clé d'administration volée. **Conséquence.** Pour faire entrer dans le réseau une révocation
+signée ailleurs, il faut arrêter un nœud, la ranger dans son journal persistant et l'assembler de
+nouveau.
+**Contournement** : `docs/INTEGRATION.md` §11.
+**Statut (2026-12-29) : ouverte, suivie par `#672` (tranche 9 : exclure un nœud perdu sans
+redémarrage) ; si une fonction publique est nécessaire, sa forme est soumise au responsable avant
+le code.**
+
+---
+
 ## Ce qui résiste
 
 - Pas d'attaque Sybil : il faut un enrôlement signé par l'ancre.
@@ -1113,7 +1181,10 @@ Dans les sources lues, aucun projet ouvert ne montre qu'il réunit : signature p
 révocation hors ligne, opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de
 partition, mesures rejouables, licence permissive (Apache 2.0). C'est la niche visée par mx ; elle
 est fragile sur le budget (L-1) et sur le chiffrement (L-2). Peat est à vérifier dans son code avant
-de s'appuyer sur ce constat.
+de s'appuyer sur ce constat. Une copie de son README, datée d'avril 2026, annonce des opérations
+signées, une révocation et un pont TAK ; ses dépôts étant illisibles, rien n'a pu être vérifié.
+Les outils comparés critère par critère sont dans le
+[tableau des outils](recherche/concurrents-2026-12-29/README.md).
 
 Les lignes datées « lu le 2026-12-28 » s'appuient sur les pages des éditeurs, sans essai ni lecture
 complète du code ; les autres lignes datent des veilles précédentes. « Non trouvé » veut dire non
@@ -1121,15 +1192,15 @@ trouvé dans les pages lues.
 
 | Projet | Ce qu'il couvre | Écart avec mx |
 |---|---|---|
-| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche à la dernière comparaison ; pas stable, LoRa non livré |
-| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ([peat-protocol](https://lib.rs/crates/peat-protocol), [peat-mesh](https://lib.rs/crates/peat-mesh), lus le 2026-12-28 ; la seconde page est marquée retirée) ; pont TAK : non vérifié | dépôts officiels illisibles (404, 2026-12-28) ; signature de chaque opération et révocation : non vérifié |
+| p2panda (Rust) | opérations signées, groupes avec retrait de membre, chiffrement de groupe, liaisons Python, Go et Node.js expérimentales ([dépôt](https://github.com/p2panda/p2panda), version 0.8.3 du 2026-12-08, lu le 2026-12-29) | interfaces annoncées non stables avant la version 1.0 ; transport LoRa livré, priorité par message : non trouvé |
+| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ; un README copié en avril 2026 annonce opérations signées, révocation, pont TAK, adaptateur ROS 2 et liaisons mobiles ([copie](https://awesome.ecosyste.ms/projects/github.com%2Fdefenseunicorns%2Fpeat), lue le 2026-12-29) | dépôt officiel illisible (404, 2026-12-29) ; annonces non vérifiées ; effet de la révocation sur les données déjà écrites : non trouvé |
 | Adyton (défense, vise les États-Unis) | « Atlas » : infrastructure sans serveur, pair à pair, plusieurs transports, SDK embarquable, intégration annoncée avec Lattice et l'écosystème TAK ([page produit](https://www.adyton.com/products/atlas-platform)) ; synchronisation pair à pair, autorisation hors ligne, LoRa cité parmi les transports ([article Atlas](https://www.adyton.com/post/atlas)) ; lus le 2026-12-28 | technologie présentée comme propriétaire ; recalcul de l'état après révocation, comportement à très bas débit, prix, termes de la licence du SDK : non trouvé |
 | Adyton, plateforme AOK | stockage à base de CRDT, maillage pair à pair Bluetooth/Wi-Fi, règles de fusion par domaine, backend propriétaire ([article du 14/11/2025](https://www.adyton.com/post/the-adyton-solutions-platform), lu le 2026-12-28) ; l'article ne nomme pas Atlas pour ces points | propriétaire |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
-| Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
+| Meshtastic | diffusion LoRa, signature des diffusions à partir de la version 2.8, encore en alpha ([annonce](https://meshtastic.org/blog/lets-talk-about-2-8/) du 2026-10-08, [versions publiées](https://github.com/meshtastic/firmware/releases), lues le 2026-12-29), 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
 | Reticulum | maillage chiffré bas débit | « Reticulum License » à restrictions d'usage (pas d'usage nuisible, pas de jeux de données d'IA) ; `reticulum-rs` sous EPL-2.0 ou GPL-2.0+, interopérabilité non établie (vérifié le 2026-12-16) |
 | Ditto | CRDT pair à pair, chiffrement (sources commerciales) ; [révocation](https://docs.ditto.live/cloud/revocations) créée par l'API de son serveur, signée par lui, puis propagée de pair à pair ; connexions correspondantes refusées ou coupées (lu le 2026-12-28) | fermé ; un pair entièrement hors ligne ne reçoit la révocation qu'à sa reconnexion au maillage ; effet sur les données déjà synchronisées : non trouvé |
-| Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
+| Zenoh | transport, contrôle d'accès par lien ; stockages répliqués en option : copies comparées, la valeur la plus récente est gardée ([configuration](https://github.com/eclipse-zenoh/zenoh/blob/1.10.2/DEFAULT_CONFIG.json5), [horodatage](https://zenoh.io/docs/manual/abstractions/), lus le 2026-12-29) | complète mx ; signature par message : non trouvé |
 | MOCHA (KumarRobotics) | échange de données opportuniste entre robots, ROS 2, [BSD-3-Clause](https://github.com/KumarRobotics/MOCHA/blob/ros2/LICENSE) ([dépôt](https://github.com/KumarRobotics/MOCHA), lus le 2026-12-28) | authentification et chiffrement : non trouvé |
 | Beechat | radio maillée Kaonic 1S, chiffrement de bout en bout annoncé ([site](https://beechat.network/)) ; dépôt [Reticulum-rs](https://github.com/BeechatNetworkSystemsLtd/Reticulum-rs) sous MIT (lus le 2026-12-28 ; rapport avec le `reticulum-rs` de la ligne Reticulum : non vérifié) | transport et matériel ; état fusionné : non trouvé |
 | Green Communications | « Internet of Edges » : logiciel et boîtiers pour services locaux sans infrastructure existante ([site](https://www.green-communications.fr/), lu le 2026-12-28) | licence ouverte, signature par opération : non trouvé |
