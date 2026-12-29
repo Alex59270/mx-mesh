@@ -35,9 +35,9 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 | Vidéo | un outil vidéo | mx n'en fait pas |
 | Un produit avec support | un produit commercial | mx n'en propose pas |
 
-mx se place au-dessus d'un transport (D-144) et ne remplace ni Zenoh, qu'un transport à brancher
-par l'hôte peut emprunter (hors liens à pertes), ni ROS 2, pour lequel il n'a pas de paquet. Les
-stockages répliqués de Zenoh, eux, recouvrent une partie de ce que fait mx.
+mx se place au-dessus d'un transport (D-144). Il ne remplace pas Zenoh : un transport, à brancher
+par l'hôte, passe par lui (hors liens à pertes). Il ne remplace pas non plus ROS 2, et n'a pas de
+paquet pour lui. Les stockages répliqués de Zenoh, eux, recouvrent une partie de ce que fait mx.
 
 ## Ce qui marche, ce qui est simulé, ce qui n'est pas essayé
 
