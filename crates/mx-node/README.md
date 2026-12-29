@@ -19,8 +19,7 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
 - **Deux nœuds seulement**, un seul voisin, le même fichier des droits sur les deux.
 - **1 024 objets TAK** suivis au plus. Une fois ce nombre atteint, tout objet neuf est refusé, sur
   les deux nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
-- L'objet d'un auteur révoqué peut repartir vers TAK après un redémarrage, jusqu'à son `stale`
-  (#591). Rien n'est supprimé sur un serveur TAK avant ce `stale`, retrait compris.
+- Rien n'est supprimé sur un serveur TAK avant le `stale` de l'objet, retrait compris.
 - Chaque opération est écrite sur disque avant d'être envoyée, une par une (#544) : un gros
   rattrapage retient la boucle et use le support.
 - Clé partagée posée à la main : `mx-node` ne propose pas la rotation, et révoquer un nœud ne
