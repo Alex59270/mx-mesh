@@ -638,6 +638,12 @@ impl World {
         }
     }
 
+    /// Le seul `Tick` de `side`, puis la demande qui suit tout événement.
+    pub(crate) fn tick(&mut self, side: usize) {
+        let now = time(self.now);
+        self.handle(side, Event::Tick { now });
+    }
+
     pub(crate) fn write(&mut self, side: usize, write: LocalWrite) {
         let now = time(self.now);
         self.handle(side, Event::LocalWrite { write, now });

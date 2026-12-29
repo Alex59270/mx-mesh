@@ -94,7 +94,14 @@ fn revoke(engine: &mut TestEngine, seed: [u8; 32], target: &PublicKey, horizon: 
 }
 
 #[test]
-fn an_unknown_key_and_an_enrolled_key_are_not_revoked() {
+fn an_unknown_key_is_not_revoked() {
+    let engine = engine();
+
+    assert!(!engine.is_revoked(&signer([0x55; 32]).public_key()));
+}
+
+#[test]
+fn an_enrolled_key_is_not_revoked() {
     let mut registry = registry();
     admitted(
         &mut registry,
@@ -104,7 +111,6 @@ fn an_unknown_key_and_an_enrolled_key_are_not_revoked() {
     let engine = engine_of(registry, EngineConfig::default());
 
     assert!(!engine.is_revoked(&target()));
-    assert!(!engine.is_revoked(&signer([0x55; 32]).public_key()));
 }
 
 #[test]

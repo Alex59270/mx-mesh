@@ -1,7 +1,7 @@
 //! La fermeture par l'hôte du lien d'un voisin révoqué, sur trois moteurs A, B, C et les liens
 //! A–B et B–C, à temps et fil simulés. C est le voisin de B qu'on révoque. L'administrateur est
 //! une clé distincte, celle d'aucun moteur (sauf dans le test du seuil), et ses révocations sont
-//! injectées chez A.
+//! injectées chez A (chez B dans l'essai du `Tick`).
 //!
 //! Là où un essai dit que rien de C n'est publié, l'horizon est dans le futur : l'écriture de C
 //! reste valable et seule la fermeture l'arrête.
@@ -148,10 +148,13 @@ fn cut_off(mode: Mode, seed_c: [u8; 32]) {
 }
 
 #[test]
-fn a_noise_neighbor_revoked_by_a_third_node_is_cut_off() {
-    for smaller in [false, true] {
-        cut_off(Mode::Noise, seed_c(smaller));
-    }
+fn a_noise_neighbor_of_greater_id_revoked_by_a_third_node_is_cut_off() {
+    cut_off(Mode::Noise, seed_c(false));
+}
+
+#[test]
+fn a_noise_neighbor_of_smaller_id_revoked_by_a_third_node_is_cut_off() {
+    cut_off(Mode::Noise, seed_c(true));
 }
 
 #[test]
@@ -176,55 +179,69 @@ fn restart_c(world: &mut World) {
     world.open(C, B);
 }
 
-#[test]
-fn a_new_handshake_of_the_revoked_neighbor_gets_no_answer() {
-    for smaller in [false, true] {
-        let mut world = closed(seed_c(smaller), recent);
-        let (mark, ups) = (world.crossed.len(), world.ups(C, B));
-        restart_c(&mut world);
-        world.run(120_000);
+fn new_handshake_gets_no_answer(seed_c: [u8; 32]) {
+    let mut world = closed(seed_c, recent);
+    let (mark, ups) = (world.crossed.len(), world.ups(C, B));
+    restart_c(&mut world);
+    world.run(120_000);
 
+    assert!(
+        !world.crossed_since(mark, C, B).is_empty(),
+        "C n'a rien tenté"
+    );
+    assert_eq!(world.crossed_since(mark, B, C).len(), 0);
+    assert_eq!(world.ups(C, B), ups);
+    assert_eq!(world.ups(B, C), 1);
+}
+
+#[test]
+fn a_new_handshake_of_the_revoked_neighbor_of_greater_id_gets_no_answer() {
+    new_handshake_gets_no_answer(seed_c(false));
+}
+
+#[test]
+fn a_new_handshake_of_the_revoked_neighbor_of_smaller_id_gets_no_answer() {
+    new_handshake_gets_no_answer(seed_c(true));
+}
+
+/// Un hôte qui a manqué la demande pendant la poignée de main ferme quand même à `Opened`.
+fn listening_link_is_destroyed(seed_c: [u8; 32]) {
+    let mut world = closed(seed_c, next_month);
+    let (mark, given) = (world.crossed.len(), world.given(B, C));
+    let events = world.events(B, C).len();
+    world.listen_unwatched(B, C);
+    restart_c(&mut world);
+    let from_c = world.put(C, "de-c");
+    let from_b = world.put(B, "de-b");
+    world.run(120_000);
+
+    assert!(!world.published(B, &from_c), "B a publié l'écriture de C");
+    let after = world.events(B, C).split_off(events);
+    assert!(
+        matches!(after.as_slice(), [LinkEvent::Opened(_)]),
+        "{after:?}"
+    );
+    assert!(!world.has_link(B, C));
+    assert_eq!(world.ups(B, C), 1);
+    assert_eq!(world.given(B, C), given);
+    assert!(!world.published(C, &from_b));
+    // La confirmation vide est la seule trame de données que B puisse avoir émise.
+    for crossing in world.crossed_since(mark, B, C) {
         assert!(
-            !world.crossed_since(mark, C, B).is_empty(),
-            "C n'a rien tenté"
+            crossing.kind != DATA || crossing.len == NOISE_OVERHEAD.0,
+            "{crossing:?}"
         );
-        assert_eq!(world.crossed_since(mark, B, C).len(), 0);
-        assert_eq!(world.ups(C, B), ups);
-        assert_eq!(world.ups(B, C), 1);
     }
 }
 
 #[test]
-fn a_listening_link_is_destroyed_when_its_session_opens() {
-    // Un hôte qui a manqué la demande pendant la poignée de main ferme quand même à `Opened`.
-    for smaller in [false, true] {
-        let mut world = closed(seed_c(smaller), next_month);
-        let (mark, given) = (world.crossed.len(), world.given(B, C));
-        let events = world.events(B, C).len();
-        world.listen_unwatched(B, C);
-        restart_c(&mut world);
-        let from_c = world.put(C, "de-c");
-        let from_b = world.put(B, "de-b");
-        world.run(120_000);
+fn a_listening_link_toward_a_greater_id_is_destroyed_when_its_session_opens() {
+    listening_link_is_destroyed(seed_c(false));
+}
 
-        assert!(!world.published(B, &from_c), "B a publié l'écriture de C");
-        let after = world.events(B, C).split_off(events);
-        assert!(
-            matches!(after.as_slice(), [LinkEvent::Opened(_)]),
-            "{after:?}"
-        );
-        assert!(!world.has_link(B, C));
-        assert_eq!(world.ups(B, C), 1);
-        assert_eq!(world.given(B, C), given);
-        assert!(!world.published(C, &from_b));
-        // La confirmation vide est la seule trame de données que B puisse avoir émise.
-        for crossing in world.crossed_since(mark, B, C) {
-            assert!(
-                crossing.kind != DATA || crossing.len == NOISE_OVERHEAD.0,
-                "{crossing:?}"
-            );
-        }
-    }
+#[test]
+fn a_listening_link_toward_a_smaller_id_is_destroyed_when_its_session_opens() {
+    listening_link_is_destroyed(seed_c(true));
 }
 
 /// La révocation d'un tiers, que l'administrateur émet pour voir si `_mx` atteint encore C.
@@ -398,29 +415,55 @@ fn a_revocation_during_the_handshake_destroys_the_link_before_link_up() {
     assert_eq!(world.crossed_since(mark, B, C).len(), 0);
 }
 
+fn replacement_destroys_the_link(seed_c: [u8; 32]) {
+    let mut world = settled(world(Mode::Noise, seed_c));
+    let events = world.events(B, C).len();
+    // Les réponses de B se perdent : le remplacement reste en cours.
+    world.cut.insert((B, C));
+    let mark = world.crossed.len();
+    restart_c(&mut world);
+    world.run(2_000);
+    assert!(!world.crossed_since(mark, C, B).is_empty());
+    assert_eq!(world.events(B, C).len(), events);
+
+    let horizon = recent(&world);
+    admin_issues(&mut world, ADMIN, revocation(key(seed_c), horizon));
+    turn_until_closed(&mut world);
+    world.cut.clear();
+    let mark = world.crossed.len();
+    world.run(120_000);
+
+    assert_eq!(world.ups(B, C), 1);
+    assert_eq!(world.events(B, C).len(), events);
+    assert_eq!(world.crossed_since(mark, B, C).len(), 0);
+}
+
 #[test]
-fn a_revocation_during_a_session_replacement_destroys_the_link() {
-    for smaller in [false, true] {
-        let seed_c = seed_c(smaller);
-        let mut world = settled(world(Mode::Noise, seed_c));
-        let events = world.events(B, C).len();
-        // Les réponses de B se perdent : le remplacement reste en cours.
-        world.cut.insert((B, C));
-        let mark = world.crossed.len();
-        restart_c(&mut world);
-        world.run(2_000);
-        assert!(!world.crossed_since(mark, C, B).is_empty());
-        assert_eq!(world.events(B, C).len(), events);
+fn a_revocation_during_a_session_replacement_by_a_greater_id_destroys_the_link() {
+    replacement_destroys_the_link(seed_c(false));
+}
 
-        let horizon = recent(&world);
-        admin_issues(&mut world, ADMIN, revocation(key(seed_c), horizon));
-        turn_until_closed(&mut world);
-        world.cut.clear();
-        let mark = world.crossed.len();
-        world.run(120_000);
+#[test]
+fn a_revocation_during_a_session_replacement_by_a_smaller_id_destroys_the_link() {
+    replacement_destroys_the_link(seed_c(true));
+}
 
-        assert_eq!(world.ups(B, C), 1);
-        assert_eq!(world.events(B, C).len(), events);
-        assert_eq!(world.crossed_since(mark, B, C).len(), 0);
+#[test]
+fn a_deferred_revocation_processed_by_a_tick_closes_the_link() {
+    let seed_c = seed_c(false);
+    let mut world = world(Mode::Psk, seed_c);
+    let horizon = recent(&world);
+    // Plus que le seau de B n'accorde à un même instant.
+    for _ in 0..256 {
+        world.inject(B, ADMIN, revocation(key(SEED_D), horizon), at(0));
     }
+    world.inject(B, ADMIN, revocation(key(seed_c), horizon), at(0));
+    assert!(!world.revoked(B, key(seed_c)), "pas mise de côté");
+    assert!(world.has_link(B, C));
+
+    world.now += 1_000;
+    world.tick(B);
+
+    assert!(world.revoked(B, key(seed_c)));
+    assert!(!world.has_link(B, C), "pas fermé après le Tick");
 }
