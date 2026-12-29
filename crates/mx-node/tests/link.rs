@@ -106,7 +106,7 @@ fn start(dir: &Path, socket: UdpSocket) -> Running {
     let link = Shared(Rc::new(RefCell::new(link)));
     let neighbor = config.neighbor();
     let assembled = config
-        .assemble(link.clone(), store, neighbor, clock as _)
+        .assemble(link.clone(), store, [neighbor], clock as _)
         .expect("assemblage");
     Running { assembled, link }
 }

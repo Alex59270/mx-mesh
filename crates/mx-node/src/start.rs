@@ -172,7 +172,7 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     }
     let (link, sight) = Watched::new(link);
     let mut assembled =
-        settings.assemble(link, store, neighbor, wall_time as fn() -> UnixMillis)?;
+        settings.assemble(link, store, [neighbor], wall_time as fn() -> UnixMillis)?;
     let client = assembled
         .tak
         .take()

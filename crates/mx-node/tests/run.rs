@@ -48,7 +48,7 @@ fn clock() -> UnixMillis {
 fn node_a(wire: Wire) -> Running {
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     config
-        .assemble(wire, MemStore::new(), NodeId(key(NODE_B).0), clock as _)
+        .assemble(wire, MemStore::new(), [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage")
 }
 
@@ -216,7 +216,7 @@ fn failing_node_a() -> (Failed, Failing) {
     };
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     let running = config
-        .assemble(wire(), store, NodeId(key(NODE_B).0), clock as _)
+        .assemble(wire(), store, [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage");
     (running, handle)
 }
@@ -295,7 +295,7 @@ impl Transport for Deaf {
 fn deaf_a() -> Assembled<Deaf, MemStore, fn() -> UnixMillis> {
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     config
-        .assemble(Deaf, MemStore::new(), NodeId(key(NODE_B).0), clock as _)
+        .assemble(Deaf, MemStore::new(), [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage")
 }
 
@@ -502,7 +502,7 @@ fn an_engine_error_is_shown_and_the_loop_goes_on() {
     );
     let mut running = Config::from_file(dir.join("a/node.toml"))
         .expect("configuration")
-        .assemble(link, store, NodeId(key(NODE_B).0), clock as _)
+        .assemble(link, store, [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage");
     let mut host = Virtual::new(|waits: &[Duration]| {
         let elapsed = waits.iter().map(Duration::as_millis).sum::<u128>();
@@ -590,7 +590,7 @@ fn watched<T: Counted>(link: T, seconds: u64, mut each: impl FnMut(u64)) -> Stri
         .assemble(
             link,
             MemStore::new(),
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");
@@ -703,7 +703,7 @@ fn over_udp(other_key: bool) -> String {
             .assemble(
                 link,
                 MemStore::new(),
-                NodeId(key(NODE_A).0),
+                [NodeId(key(NODE_A).0)],
                 clock as fn() -> UnixMillis,
             )
             .expect("assemblage")
@@ -713,7 +713,7 @@ fn over_udp(other_key: bool) -> String {
         .assemble(
             link,
             MemStore::new(),
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");
@@ -947,7 +947,7 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
         .assemble(
             Deaf,
             store,
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");

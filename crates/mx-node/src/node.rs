@@ -33,13 +33,14 @@ pub enum AssembleError {
 }
 
 impl Config {
-    /// Assemble le nœud avec `transport`, le journal `store` et un voisin, sans rien émettre.
+    /// Assemble le nœud avec `transport`, le journal `store` et `neighbors`, sans rien émettre.
     /// `clock` rend l'heure murale. Le journal de [`Config::journal`] n'est pas ouvert ici.
     ///
     /// Le fichier d'identité est relu ici, sans que son mode d'accès ni son enrôlement soient
     /// jugés de nouveau : ne pas le remplacer entre la lecture de la configuration et cet appel.
     ///
-    /// `Ok` ne dit pas que le voisin est enrôlé dans les droits, ni qu'il est joignable.
+    /// `Ok` ne dit pas que les voisins sont enrôlés dans les droits, ni qu'ils sont joignables ;
+    /// sans voisin, le nœud n'émet rien.
     ///
     /// # Errors
     ///
@@ -48,7 +49,7 @@ impl Config {
         self,
         transport: T,
         store: S,
-        neighbor: NodeId,
+        neighbors: impl IntoIterator<Item = NodeId>,
         clock: C,
     ) -> Result<Assembled<T, S, C>, AssembleError> {
         let adapter = CotAdapter::new(self.area, clock, CotLimits::default(), &store)?;
@@ -62,8 +63,10 @@ impl Config {
             .adapter(adapter)
             .transport(transport)
             .store(store)
-            .registry(self.rights.into_registry())
-            .neighbor(neighbor)
+            .registry(self.rights.into_registry());
+        let node = neighbors
+            .into_iter()
+            .fold(node, NodeBuilder::neighbor)
             .build()?;
         Ok(Assembled {
             node,
