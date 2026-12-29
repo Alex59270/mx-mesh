@@ -20,14 +20,17 @@ que mx fait, ce qui est reporté.
   obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Le mode `noise` est livré
   aussi (`NoiseLink`, `#472`), essayé en simulation et sur des sockets UDP locales, ni sur radio ni
   sur petite carte. Aucun mode n'est choisi par défaut, `noise` compris : un hôte qui branche son
-  transport sans l'envelopper émet en clair, sans avertissement. En mode `noise` non plus, une
-  révocation ne ferme pas le lien (`#473`).
-- **Limites du mode à clé partagée.** Pas de fermeture du lien à la révocation (`#473`) ; une
-  ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur ; en
-  AES-256-GCM, l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9). Toute clé active peut
-  servir à l'émission, et un tiers qui coupe la réception provoque des essais. Seul le retrait d'une
-  clé garantit qu'elle ne sert plus. En XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même
-  clé, des trames enregistrées peuvent être acceptées de nouveau.
+  transport sans l'envelopper émet en clair, sans avertissement. `mx` ne ferme pas seul le lien
+  d'un voisin révoqué : un hôte qui pilote le moteur le fait avec `Engine::is_revoked`
+  (`docs/INTEGRATION.md` §9) ; **la façade `matrix` et `mx-node` ne le ferment pas encore**
+  (`#473`).
+- **Limites du mode à clé partagée.** Fermer le lien d'un voisin révoqué ne lui reprend pas la
+  clé : seul son retrait partout l'exclut. Une ancienne trame peut être acceptée une seconde fois
+  après un redémarrage du récepteur ; en AES-256-GCM, l'hôte garde l'époque sur disque
+  (`docs/INTEGRATION.md` §9). Toute clé active peut servir à l'émission, et un tiers qui coupe la
+  réception provoque des essais. Seul le retrait d'une clé garantit qu'elle ne sert plus. En
+  XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même clé, des trames enregistrées peuvent
+  être acceptées de nouveau.
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
 - **Statut.** Parade partielle en T8 : `AEAD-PSK`, `external` et `noise` livrés, `noise` sans essai
