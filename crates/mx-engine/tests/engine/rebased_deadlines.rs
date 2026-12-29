@@ -16,8 +16,8 @@ use proptest::prelude::*;
 
 use crate::skewed_host::{SimEngine, SkewedHost};
 use crate::support::{
-    obs_at, open_link, open_link_at, refilled_each_ms, registry_enrolling, sealed, signer,
-    state_at, REFERENCE_HLC, REFERENCE_SEED,
+    obs_at, open_link, open_link_at, open_restarted_link, refilled_each_ms, registry_enrolling,
+    sealed, signer, state_at, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 const NOW: UnixMillis = UnixMillis(REFERENCE_HLC >> 16);
@@ -173,7 +173,7 @@ fn waiting_answers() -> Armed {
             AllowAll,
         )
     };
-    open_link(&mut engine, FIRST);
+    open_restarted_link(&mut engine, FIRST, 1);
     let host = SkewedHost::starting_at(NOW.0);
     for op in &ops {
         let request = ParentsRequest::new(vec![op_id(op).prefix()], Vec::new()).expect("une");

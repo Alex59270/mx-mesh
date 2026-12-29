@@ -103,6 +103,13 @@ fn published(outputs: &[&Output]) -> Vec<EntityUpdate> {
         .collect()
 }
 
+fn values(output: &Output) -> Vec<Vec<u8>> {
+    published(&[output])
+        .into_iter()
+        .map(|update| update.value)
+        .collect()
+}
+
 fn receive_op(engine: &mut TestEngine, op: &Operation) -> Output {
     let frame = encode_envelope_frame(&sealed(op, REFERENCE_SEED), 400).expect("tient");
     deliver(engine, &[frame]).remove(0)
@@ -273,7 +280,8 @@ fn an_engine_started_on_an_existing_journal_merges_with_the_state_already_stored
         &mut engine,
         &reference(STATE, 10, Vec::new(), set(b"loser")),
     );
-    assert!(published(&[&loser]).is_empty());
+    // La seule publication est la republication de la valeur du journal.
+    assert_eq!(values(&loser), [b"newer".to_vec()]);
     let winner = receive_op(
         &mut engine,
         &reference(STATE, 40, Vec::new(), set(b"winner")),
@@ -299,7 +307,8 @@ fn an_engine_started_on_an_existing_journal_keeps_the_latest_obs_as_the_value() 
         &mut engine,
         &reference(OBS, 10, Vec::new(), b"older".to_vec()),
     );
-    assert!(published(&[&older]).is_empty());
+    // La seule publication est la republication de la valeur du journal.
+    assert_eq!(values(&older), [b"stored".to_vec()]);
     let newer = receive_op(
         &mut engine,
         &reference(OBS, 30, Vec::new(), b"newer".to_vec()),
