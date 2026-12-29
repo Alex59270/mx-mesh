@@ -177,7 +177,9 @@ rustflags = [
 | `sync_messages_per_tick` | 16 | 4 |
 | `sync_frames_per_tick` | 64 | 16 |
 | `sync_requests_per_tick` | 64 | 16 |
+| `sync_refill` | 100 ms | 100 ms |
 | `routine_flush_delay` | 100 ms | 100 ms |
+| `custody_ack_delay` | 0 | 0 |
 | `link_credit_frames` | `Some(4)` | `Some(4)` |
 
 - **Sortie d'écriture locale et contre-pression par crédit (`Event::LinkReady`, D-193)** :
@@ -288,15 +290,26 @@ rustflags = [
   octets × 8 / débit) : à 1 kbit/s et 1 024 o, soit 8 s, le rattrapage échoue avec 1 ou 2 s
   (`docs/LIMITES.md` L-25). Règle prudente, tirée d'essais jetables de `mx-sim`
   à 3 graines, non publiés.
-  `sync_messages_per_tick` borne les messages de réconciliation qu'un lien fait traiter entre
-  deux `Tick` : l'excédent attend dans une file du même nombre de messages par lien, que
-  `next_deadline` fait vider par un `Tick` immédiat (au-delà, il est écarté). Une requête de
+  Le travail qu'un voisin demande est borné par unité de temps, lien par lien, par trois seaux
+  qui se remplissent chacun en entier en `sync_refill` au plus (100 ms par défaut, temps monotone).
+  Chaque seau reçoit un nombre entier de jetons par seconde, arrondi au-dessus, donc au moins un :
+  il se remplit plus vite que réglé quand l'arrondi joue, ce qui n'arrive pas à 100 ms. **Évitez
+  une valeur au-delà d'une seconde avec une petite rafale** : avec une rafale de 4 et 60 s, 63
+  messages sont traités en une minute au lieu de 8 (essai de relecture, non publié).
+  `sync_messages_per_tick` est la rafale des travaux, messages de réconciliation et demandes de
+  parents : sans jeton, un travail attend dans une file du même nombre de places par lien, et
+  `next_deadline` annonce l'instant où il pourra être fait (file pleine, il est écarté). Des
+  demandes de parents en attente sont regroupées, jusqu'à 8 références par demande.
+  Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
-  `sync_frames_per_tick` (trames du budget du lien, en octets de corps, par classe de priorité) et
-  `sync_requests_per_tick` (identifiants) bornent, par lien et par fenêtre de `Tick`, les opérations
-  que la réconciliation met en file d'envoi et les identifiants qu'elle demande ; le reste attend la
-  réconciliation suivante, dont la période revient à `sync_period` (D-191, D-192). Un message qui
+  `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale du
+  seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
+  réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame tient de
+  nouveau. Une demande de parents arrivée après lui passe après lui, sauf si elle rejoint une
+  demande plus ancienne ; elle n'attend pas la dette elle-même. `sync_requests_per_tick` est la
+  rafale des identifiants demandés ; le reste attend la réconciliation suivante, dont la période
+  revient à `sync_period` (D-191, D-192, D-202, D-241). Un message qui
   rend à envoyer au moins une fenêtre d'opérations (`mx_sync::send_window`) fait mettre sa requête
   suivante derrière elles. `RangeReconciler` borne ses sessions par pair, et numérote chaque
   étape : la réponse d'une étape franchie est ignorée (D-192).
@@ -354,9 +367,15 @@ et revient au premier quand tous les autres ont échoué ; sans autre voisin ouv
 sur le premier. Les demandes de parents et leurs réponses passent par l'ordonnanceur du lien.
 La file des réponses est bornée par lien (`parents_answer_capacity`) : quand elle est pleine,
 l'excédent est écarté et compté par `Engine::answers_dropped`. Pour un même lien, les réponses
-émises sont plafonnées à un budget de trame par `Tick` ; les réponses en excès attendent le
-`Tick` suivant, que `next_deadline` annonce comme immédiat, et les autres liens restent servis
-(L-13).
+émises sont plafonnées à un budget de trame par `Tick` (un `LinkReady` qui rend du crédit rouvre
+cette part) ; les réponses en excès attendent le `Tick` suivant, que `next_deadline` annonce comme
+immédiat, et les autres liens restent servis (L-13). Sur un lien sans crédit, les réponses
+`Routine` restent dans cette file bornée. Les urgentes passent aussitôt à l'ordonnanceur du lien,
+toutes, sans attendre la part d'un `Tick`, et partent quand le crédit revient ; `next_deadline`
+n'annonce rien pour ces réponses. La file d'envoi d'un
+lien n'a pas de capacité : une opération, une réponse ou une demande de mêmes octets n'y entre
+qu'une fois, mais des demandes ou des réponses de réconciliation différentes les unes des autres
+s'y accumulent tant que le crédit ne revient pas (L-27).
 
 `transport.frame_bytes` est le budget de trame de mx, sans l'en-tête du transport (D-046).
 Un transport écrit par l'intégrateur doit pouvoir émettre une trame de `frame_bytes` plus
@@ -429,7 +448,13 @@ compte pas dans cette vérification et n'est retenu ni pour les accusés ni pour
 (`Engine::new(..., custody)`) ; `StaticPolicy::unsecured()` écrit `k = 0`.
 
 Un gardien déclaré qui reçoit une `state` ou une opération `_mx` émet un accusé de garde signé
-et horodaté (`docs/FORMAT.md` §11). Quand `k` gardiens distincts de l'auteur ont accusé une
+et horodaté (`docs/FORMAT.md` §11). Les préfixes d'un lien s'accumulent jusqu'à
+`custody_ack_delay` après le premier, échéance que `Engine::next_deadline` annonce ; par défaut
+l'attente est nulle et le lot part au `Tick` suivant. Une attente non nulle regroupe davantage et
+retarde « sécurisé » (`docs/RESULTATS.md`, #490). Un lot plein (5 préfixes) ou un accusé `Flash`
+part sans attendre, donc aussi celui d'une opération `_mx`. Un lot en attente est perdu si son
+lien se ferme ou se rouvre : l'auteur réémet et le gardien accuse de nouveau. Quand `k` gardiens
+distincts de l'auteur ont accusé une
 opération, le moteur rend `Action::Secured(OpId)` une seule fois ; `Engine::is_secured(op)`
 répond à la même question tant que le moteur tourne. L'état de garde vit en mémoire seulement :
 `is_secured` n'est pas conservé après un redémarrage de l'hôte.
@@ -439,7 +464,11 @@ ne comptent plus (les accusés antérieurs ou égaux à l'horizon restent valide
 totale à l'horizon 0). Toute opération qui repasse sous `k` redevient non sécurisée : le moteur
 rend `Action::Unsecured(OpId)` et l'auteur réémet vers les gardiens restants. S'il reste moins
 de `k` gardiens valides, `Engine::is_k_unreachable()` passe à `true` et le nœud continue sans
-s'arrêter. Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
+s'arrêter. Les relances cessent alors opération par opération, pas toutes ensemble : une opération
+reste relancée tant que ses accusés comptés, plus les gardiens valides qui ne l'ont pas accusée,
+atteignent `k`. Sinon elle n'a plus d'échéance, et la reprend dès que la règle redevient vraie
+(enrôlement renouvelé, accusé tardif).
+Attention à **L-20** (`docs/LIMITES.md`) : en tranche 5, la mort d'un gardien non
 révoqué n'est pas détectée avant `mx-link` (tranche 11) ; ses accusés comptent encore tant que
 l'opérateur n'a pas révoqué la clé du gardien perdu.
 

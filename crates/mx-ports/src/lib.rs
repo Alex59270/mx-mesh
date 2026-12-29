@@ -691,13 +691,22 @@ pub trait CustodyPolicy {
     }
 
     /// Réarme l'attente de réémission des opérations dont le voisin `neighbor` est un gardien
-    /// déclaré non encore accusé : l'attente repart du minimum à `now`.
+    /// déclaré non encore accusé : l'attente repart du minimum à `now`, sans repousser une
+    /// échéance déjà fixée.
     fn on_link_up(&mut self, neighbor: &NodeId, now: Millis);
 
     /// Vrai s'il reste moins de `k` gardiens valides pour atteindre le facteur de garde ;
     /// faux par défaut.
     #[must_use]
     fn is_k_unreachable(&self) -> bool {
+        false
+    }
+
+    /// Vrai si la réémission de `op` est arrêtée : la politique ne la date plus, et un envoi déjà
+    /// différé attend qu'elle reprenne. Faux pour une opération inconnue ou sécurisée ; faux par
+    /// défaut.
+    #[must_use]
+    fn is_retransmit_stopped(&self, _op: &OpId) -> bool {
         false
     }
 

@@ -710,9 +710,11 @@ transport sans `LinkReady` (D-193).
 _À éviter_ : fenêtre TCP, quota de lien
 
 **Seau de travail** :
-Réserve qui se remplit avec le temps et que le moteur dépense pour vérifier une signature ou
-répondre à une réconciliation ; vide, le travail attend. Borne un débit de calcul, là où le crédit
-d'octets en vol borne une émission (D-202). Chaque lien ouvert garde une part égale du seau des
+Réserve qui se remplit avec le temps et que le moteur dépense : pour vérifier une signature, et,
+lien par lien, pour traiter un message de réconciliation ou une demande de parents, envoyer les
+octets des opérations d'une réconciliation (avec dette) et demander des identifiants. Vide, le
+travail attend. Borne un débit de travail, là où le crédit d'octets en vol borne ce qui est en
+cours d'émission (D-202, D-241). Chaque lien ouvert garde une part égale du seau des
 vérifications.
 _À éviter_ : quota par `Tick`, limiteur
 

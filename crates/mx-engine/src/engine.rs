@@ -102,25 +102,30 @@ pub const DEFAULT_PARENTS_ANSWER_CAPACITY: NonZeroUsize = match NonZeroUsize::ne
     None => NonZeroUsize::MIN,
 };
 
-/// Messages de réconciliation qu'un lien peut faire traiter par `Tick` ; l'excédent attend dans
-/// une file de même taille, puis est écarté.
+/// Rafale des travaux de réconciliation d'un lien, messages reçus et demandes de parents, remplie
+/// en [`EngineConfig::sync_refill`] au plus. Sans jeton, un travail attend dans une file de ce même
+/// nombre de places ; les demandes de parents en attente y sont regroupées, et ce qui ne tient pas
+/// est écarté.
 pub const DEFAULT_SYNC_MESSAGES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(16) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
 
-/// Trames de budget de lien dont les opérations de réconciliation peuvent être mises en file
-/// d'envoi par lien et par fenêtre de `Tick`, par classe de priorité.
+/// Rafale du seau d'octets de réconciliation d'un lien, en trames de son budget.
 pub const DEFAULT_SYNC_FRAMES_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
 
-/// Identifiants que la réconciliation peut demander à un pair par lien et par fenêtre de `Tick`.
+/// Rafale des identifiants que la réconciliation peut demander à un pair sur un lien.
 pub const DEFAULT_SYNC_REQUESTS_PER_TICK: NonZeroUsize = match NonZeroUsize::new(64) {
     Some(capacity) => capacity,
     None => NonZeroUsize::MIN,
 };
+
+/// Valeur de [`EngineConfig::sync_refill`] par défaut. Choisie sur simulation, non mesurée sur un
+/// transport réel. À cette valeur, l'arrondi du débit ne joue pas.
+pub const DEFAULT_SYNC_REFILL: Millis = Millis(100);
 
 /// Délai par défaut entre deux réconciliations ouvertes sur un même lien (30 secondes).
 pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
@@ -128,6 +133,9 @@ pub const DEFAULT_SYNC_PERIOD: Millis = Millis(30_000);
 /// Délai par défaut avant l'envoi d'une écriture locale `Routine`, pour laisser le temps de
 /// regrouper plusieurs opérations ou coalescer les `obs` (100 ms).
 pub const DEFAULT_ROUTINE_FLUSH_DELAY: Millis = Millis(100);
+/// Attente maximale d'un accusé de garde par défaut ([`EngineConfig::custody_ack_delay`]) :
+/// nulle, les accusés ne se regroupent qu'entre deux `Tick`.
+pub const DEFAULT_CUSTODY_ACK_DELAY: Millis = Millis(0);
 
 /// Crédit d'octets en vol par défaut sur un lien, exprimé en nombre de trames du budget du
 /// lien : 4 trames (`4 × budget` octets).
@@ -260,7 +268,8 @@ pub struct EngineConfig {
     /// Capacité du tampon des trames non vérifiées, en attente d'une référence ou d'un auteur.
     pub unverified_wait_capacity: NonZeroUsize,
     /// Nombre de réponses à des demandes de parents en attente par lien ; au-delà, l'excédent
-    /// est écarté et compté par [`Engine::answers_dropped`].
+    /// est écarté et compté par [`Engine::answers_dropped`], même urgent : sur un lien sans
+    /// crédit, des réponses `Routine` retenues occupent ces places.
     pub parents_answer_capacity: NonZeroUsize,
     /// Relances d'une demande de parents sans réponse, avant l'abandon de l'opération.
     pub parents_retry_limit: RetryLimit,
@@ -299,6 +308,11 @@ pub struct EngineConfig {
     /// Budget d'octets des réémissions de garde par fenêtre de `Tick`, en octets encodés
     /// d'opération et par envoi vers un lien de destination ; `None` : sans budget.
     pub custody_retransmit_budget: Option<RetransmitBudget>,
+    /// Attente maximale d'un accusé de garde, à partir du premier préfixe de son lot ;
+    /// [`Engine::next_deadline`] l'annonce. Un lot plein ou qui porte un accusé `Flash` part sans
+    /// attendre. Nulle, le lot part au `Tick` suivant. Un lot en attente est perdu si son lien se
+    /// ferme ou se rouvre : il n'est accusé de nouveau que si l'auteur réémet.
+    pub custody_ack_delay: Millis,
     /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
     /// parents, demandes de noms, relais d'opérations des autres, envoi de `_mx` sur écart
     /// d'empreinte) pour les opérations des autres ; il continue d'émettre ses propres écritures,
@@ -345,24 +359,31 @@ pub struct EngineConfig {
     /// égale ou à l'insertion d'une opération `_mx` nouvelle. Un envoi perdu peut donc, après
     /// trois pertes, n'être repris qu'après cette borne.
     pub sync_period_max: Millis,
-    /// Plafond de travail de réconciliation d'un lien : nombre de messages de réconciliation
-    /// reçus qui sont traités entre deux `Tick`. L'excédent attend, dans une file de ce même
-    /// nombre de messages par lien ; [`Engine::next_deadline`] demande alors un `Tick` immédiat.
-    /// Un message reçu file pleine est écarté, sans réponse ni compteur. La file est vidée à la
-    /// fermeture et à la réouverture du lien.
+    /// Rafale des travaux de réconciliation d'un lien : messages reçus et demandes de parents.
+    /// Elle se remplit en entier en [`Self::sync_refill`] au plus, en temps monotone. Un travail sans
+    /// jeton attend, dans une file de ce même nombre de travaux par lien, et
+    /// [`Engine::next_deadline`] annonce l'instant où il pourra être fait. Une demande de parents
+    /// rejoint d'abord les demandes en attente qui ont de la place ; ce qui ne tient pas dans la
+    /// file pleine est écarté, sans réponse ni compteur. La file et les seaux du lien sont oubliés à
+    /// sa fermeture et à sa réouverture.
     pub sync_messages_per_tick: NonZeroUsize,
-    /// Plafond des opérations que la réconciliation met en file d'envoi sur un lien dans une
-    /// fenêtre de `Tick` : ce nombre de trames du budget du lien, en octets de corps, pour les
-    /// priorités `Flash` et `Immediate` d'une part, `Routine` de l'autre (une opération
-    /// `Routine` ancêtre d'une opération prioritaire du même message compte avec elle). Une opération qui
-    /// ne tient plus est écartée, ainsi que ses descendants ; elle repart à la réconciliation
-    /// suivante, dont la période n'est pas allongée. La fenêtre est remise à zéro à chaque
-    /// `Tick`, à la fermeture et à la réouverture du lien.
+    /// Rafale du seau d'octets d'un lien : ce nombre de trames de son budget, en octets de corps
+    /// d'opération que la réconciliation met en file d'envoi ; elle se remplit en entier en
+    /// [`Self::sync_refill`] au plus. Un message part en entier, et le seau peut finir endetté : le
+    /// message de réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une
+    /// trame tient de nouveau. Une opération trop grande pour le budget n'est pas envoyée, ni ses
+    /// descendants.
     pub sync_frames_per_tick: NonZeroUsize,
-    /// Plafond des identifiants que la réconciliation demande à un pair, par lien et par fenêtre
-    /// de `Tick`. Les suivants sont écartés et redemandés par la réconciliation suivante, dont la
-    /// période n'est pas allongée.
+    /// Rafale des identifiants que la réconciliation demande à un pair sur un lien, remplie en
+    /// [`Self::sync_refill`] au plus. Les suivants ne sont pas demandés ; la réconciliation suivante
+    /// les redemande, et la période n'est pas allongée.
     pub sync_requests_per_tick: NonZeroUsize,
+    /// Durée maximale dans laquelle chacun des trois seaux d'un lien se remplit entièrement. Chaque
+    /// seau reçoit un nombre entier de jetons par seconde, arrondi au-dessus, donc au moins un : il
+    /// se remplit plus vite que réglé quand l'arrondi joue. À éviter au-delà d'une seconde pour une
+    /// petite rafale : avec une rafale de 4 et 60 s, 63 messages sont traités en une minute au lieu
+    /// de 8.
+    pub sync_refill: Millis,
     /// Délai de regroupement avant l'envoi d'une écriture locale `Routine` :
     /// [`Engine::next_deadline`] annonce `now + routine_flush_delay` dès qu'une écriture `Routine`
     /// est mise en file sur au moins un lien prêt (hors amorçage) ; `Flash` et `Immediate`
@@ -395,6 +416,7 @@ impl Default for EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: None,
+            custody_ack_delay: DEFAULT_CUSTODY_ACK_DELAY,
             leaf: false,
             max_heads_per_author: DEFAULT_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
@@ -404,6 +426,7 @@ impl Default for EngineConfig {
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
             sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
             sync_requests_per_tick: DEFAULT_SYNC_REQUESTS_PER_TICK,
+            sync_refill: DEFAULT_SYNC_REFILL,
             routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
             link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
@@ -435,6 +458,7 @@ impl EngineConfig {
             parents_retry_seed: RetrySeed(0),
             routine_reserve: RoutineReserve::DEFAULT,
             custody_retransmit_budget: Some(RetransmitBudget(DEFAULT_FRAME_BUDGET.0)),
+            custody_ack_delay: DEFAULT_CUSTODY_ACK_DELAY,
             leaf: true,
             max_heads_per_author: CLASS_0_MAX_HEADS_PER_AUTHOR,
             clock_guard: ClockGuardConfig::default(),
@@ -444,6 +468,7 @@ impl EngineConfig {
             sync_messages_per_tick: sized(4),
             sync_frames_per_tick: sized(16),
             sync_requests_per_tick: sized(16),
+            sync_refill: DEFAULT_SYNC_REFILL,
             routine_flush_delay: DEFAULT_ROUTINE_FLUSH_DELAY,
             link_credit_frames: Some(DEFAULT_LINK_CREDIT_FRAMES),
         }
@@ -973,8 +998,16 @@ impl<
     /// survit à `LinkDown` ; sans réglage, le lien suit [`EngineConfig::frame_budget`].
     pub fn set_link_frame_budget(&mut self, link: LinkId, budget: FrameBudget) {
         let old_max = self.max_link_credit(link);
+        if self.budget_of(link) != budget.0 {
+            self.syncs.drop_buckets(link);
+        }
         self.link_budgets.insert(link, budget);
         self.syncs.drop_oversized_awaiting(link, budget.0);
+        // Une réponse qui ne tient plus resterait en tête et ferait annoncer un `Tick` sans fin.
+        if let Some(queue) = self.answer_queues.get_mut(&link) {
+            let dropped = u64::try_from(queue.drop_oversized(budget.0)).unwrap_or(u64::MAX);
+            self.answers_dropped = self.answers_dropped.saturating_add(dropped);
+        }
         if let (Some(old_max), Some(new_max)) = (old_max, self.max_link_credit(link)) {
             if let Some(credit) = self.link_credits.get_mut(&link) {
                 let in_flight = old_max.saturating_sub(*credit);
@@ -1048,13 +1081,16 @@ impl<
         }
     }
 
-    /// Instant du prochain `Tick` utile : la prochaine relance ou le prochain abandon dû,
-    /// l'échéance de regroupement des écritures locales `Routine`, la prochaine échéance de
-    /// réémission de garde, le prochain renvoi d'une requête de réconciliation restée sans
-    /// réponse, l'instant courant quand des réponses d'un lien, des messages de réconciliation en
-    /// file, des réémissions de garde différées, des accusés de garde en attente ou des recalculs
-    /// différés attendent la fenêtre de `Tick` suivante, ou `0` quand un lien ouvert attend encore
-    /// l'empreinte du voisin pour armer ses relances. `None` quand rien n'attend.
+    /// Instant du prochain `Tick` utile, le plus proche de : la prochaine relance ou le prochain
+    /// abandon dû ; la relance de l'empreinte de registre d'un lien ouvert qui attend celle du
+    /// voisin ; l'échéance de regroupement des écritures locales `Routine` ; la prochaine échéance
+    /// de réémission de garde ; l'échéance du plus ancien lot d'accusés de garde en attente ; le
+    /// prochain renvoi d'une requête de réconciliation restée sans réponse ; le prochain jeton d'un
+    /// message de réconciliation ou d'une demande de parents en attente. Il vaut l'instant courant
+    /// quand attendent la fenêtre de `Tick` suivante : des réponses d'un lien qui a du crédit, la
+    /// synchronisation de `_mx` sur un tel lien, des réémissions de garde différées ou des
+    /// recalculs. Les réponses d'un lien sans crédit ne le rendent pas immédiat : elles partent
+    /// quand un [`Event::LinkReady`] rend le crédit. `None` quand rien n'attend.
     ///
     /// Quand des trames reçues, ou des trames à rouvrir, attendent une vérification
     /// ([`AdmissionConfig::verif_budget`]), l'instant annoncé pour elles est celui du prochain
@@ -1075,29 +1111,23 @@ impl<
     }
 
     fn physical_deadline(&self) -> Option<UnixMillis> {
-        let custody = self
-            .custody
-            .next_retransmit_deadline()
-            .map(|deadline| UnixMillis(deadline.0));
         let mut deadline = [
             self.pending.next_deadline(),
             self.verif_due,
             self.emit_due,
             self.routine_flush_due,
-            custody,
+            self.custody.next_retransmit_deadline(),
             self.custody.deferred_deadline(),
+            self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
+            self.syncs.next_work(),
         ]
         .into_iter()
         .flatten()
         .min();
         for bootstrap in self.bootstraps.values() {
-            if let Some(at) = bootstrap.next_deadline() {
-                deadline = Some(match deadline {
-                    Some(current) => UnixMillis(current.0.min(at.0)),
-                    None => at,
-                });
-            }
+            let at = bootstrap.next_deadline();
+            deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
     }
@@ -1116,8 +1146,8 @@ impl<
         self.pending.evicted()
     }
 
-    /// Réponses à des demandes de parents écartées faute de place dans la file d'un lien, depuis
-    /// la création.
+    /// Réponses à des demandes de parents écartées, depuis la création : faute de place dans la
+    /// file d'un lien, ou parce que le budget de trame du lien a baissé sous leur taille.
     #[must_use]
     pub fn answers_dropped(&self) -> u64 {
         self.answers_dropped
@@ -1214,11 +1244,13 @@ impl<
         let now = event.dated_at();
         if let Some(now) = now {
             self.refill_verifs(now.monotonic);
+            self.syncs.refill(now.monotonic);
         }
         let dispatched = self.dispatch(event);
         // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
         if let Some(now) = now {
             self.arm_verifs(now.unix);
+            self.arm_sync(now.unix);
         }
         let mut output = dispatched?;
         self.record_output(&output);
@@ -1403,6 +1435,7 @@ impl<
                 self.bring_up(link, now.unix)
             }
             Event::LinkReady { link, bytes, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
                 Ok(self.on_link_ready(link, bytes.0, now.unix))
             }
             Event::LinkDown { link } => {
@@ -1458,6 +1491,7 @@ impl<
             LinkBootstrap::new(
                 self.config.parents_retry_limit,
                 self.config.parents_retry_delay,
+                now,
             ),
         );
         self.registry_syncs.remove(&link);
@@ -1909,7 +1943,7 @@ impl<
                 return Ok(output);
             }
             Ok(FrameBody::ParentsRequest(request)) => {
-                self.answer(from, &request)?;
+                self.on_parents_request(from, request)?;
                 let mut output = Output::default();
                 self.start_sync(from, now)?;
                 self.flush_link(from, now, &mut output);
@@ -2007,7 +2041,7 @@ impl<
             other => other,
         };
         if let FrameBody::ParentsRequest(request) = body {
-            self.answer(from, &request)?;
+            self.on_parents_request(from, request)?;
             return Ok(());
         }
         let opened = match self.open_body(body, from)? {
@@ -2121,11 +2155,11 @@ impl<
 
     fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
-        self.syncs.new_window();
+        self.syncs.forget_cut();
         let mut output = Output::default();
         self.pump_registry_syncs()?;
         self.tick_bootstraps(now, &mut output.actions)?;
-        self.handle_deferred_sync(now, &mut output)?;
+        self.handle_deferred_work(now, &mut output)?;
         self.start_sync_all(now)?;
         self.resend_due(now)?;
         let open: Vec<LinkId> = self.schedulers.keys().copied().collect();
@@ -2157,8 +2191,7 @@ impl<
             output.ingestions.extend(received.ingestions);
         }
         self.settle(now, false, &mut output)?;
-        let pending_acks = self.custody.take_pending_acks();
-        for (link, prefixes, priority) in pending_acks {
+        for (link, prefixes, priority) in self.custody.take_due_acks(now) {
             self.enqueue_ack(link, prefixes, priority);
         }
         if let Some(budget) = self.config.max_recalc_per_tick {
@@ -2173,12 +2206,14 @@ impl<
         self.flush_all(now, &mut output);
         // Après le vidage : les données en file se servent du crédit avant que la `05` le débite.
         self.announce_registry(now, &mut output.actions);
+        self.refresh_emit_due(now);
         Ok(output)
     }
 
     fn retransmit(&mut self, now: UnixMillis) -> Result<(), EngineError> {
         let deferred = self.custody.take_deferred_sends();
         let due = self.custody.due_ops(Millis(now.0));
+        let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut ids: BTreeSet<OpId> = BTreeSet::new();
         for send in &deferred {
             ids.insert(send.op);
@@ -2206,7 +2241,13 @@ impl<
             let Some(neighbor) = self.peers.get(&send.link) else {
                 continue;
             };
-            if entry.pending.contains(neighbor) {
+            if !entry.pending.contains(neighbor) {
+                continue;
+            }
+            // Arrêtée, elle attend ici sans consommer le budget.
+            if self.custody.is_retransmit_stopped(&send.op) {
+                postponed.push(send);
+            } else {
                 candidates.push(send);
             }
         }
@@ -2244,7 +2285,6 @@ impl<
         }
 
         let mut admitted: Vec<(DeferredSend, Vec<u8>)> = Vec::new();
-        let mut postponed: Vec<DeferredSend> = Vec::new();
         let mut remaining = self.config.custody_retransmit_budget.map(|budget| budget.0);
         let mut sent_any = false;
         for send in candidates {
@@ -2318,7 +2358,8 @@ impl<
     }
 
     fn admit_answers(&mut self, link: LinkId) {
-        if !self.schedulers.contains_key(&link) {
+        // Sans crédit, la file d'envoi ne sort pas : voir `queue_urgent_answers`.
+        if !self.schedulers.contains_key(&link) || !self.has_credit(link) {
             return;
         }
         let used = self.answer_used.get(&link).copied().unwrap_or(0);
@@ -2326,7 +2367,7 @@ impl<
         let Some(queue) = self.answer_queues.get_mut(&link) else {
             return;
         };
-        let (admitted, wire) = queue.admit(remaining);
+        let (admitted, wire) = queue.admit(remaining, false);
         if admitted.is_empty() {
             return;
         }
@@ -2336,6 +2377,40 @@ impl<
             }
         }
         self.answer_used.insert(link, used.saturating_add(wire));
+    }
+
+    /// Verse dans la file d'envoi toutes les réponses urgentes d'un lien sans crédit, hors de la
+    /// part de la fenêtre : rien n'en sort avant le retour du crédit, et elles y passent alors
+    /// devant les `Routine`. Sans cela, leur tour demanderait un `Tick` immédiat.
+    fn queue_urgent_answers(&mut self) {
+        let urgent: Vec<LinkId> = self
+            .answer_queues
+            .iter()
+            .filter(|(_, queue)| queue.has_urgent())
+            .map(|(link, _)| *link)
+            .collect();
+        for link in urgent {
+            if self.has_credit(link) {
+                continue;
+            }
+            let budget = self.budget_of(link);
+            let (Some(queue), Some(scheduler)) = (
+                self.answer_queues.get_mut(&link),
+                self.schedulers.get_mut(&link),
+            ) else {
+                continue;
+            };
+            // Chaque tour retire au moins une réponse de la file.
+            loop {
+                let (admitted, _) = queue.admit(budget, true);
+                if admitted.is_empty() {
+                    break;
+                }
+                for item in admitted {
+                    scheduler.enqueue(item);
+                }
+            }
+        }
     }
 
     fn on_link_ready(&mut self, link: LinkId, bytes: usize, now: UnixMillis) -> Output {
@@ -2349,9 +2424,20 @@ impl<
                 |credit| *credit = credit.saturating_add(bytes).min(max),
             );
         }
+        // Le crédit rendu rouvre la part des réponses sans attendre un `Tick`.
+        if self.has_credit(link) {
+            self.answer_used.remove(&link);
+        }
         let mut output = Output::default();
         self.flush_link(link, now, &mut output);
         output
+    }
+
+    /// Vrai si `link` peut émettre une trame : sans crédit géré, ou avec au moins un budget de
+    /// trame de crédit.
+    fn has_credit(&self, link: LinkId) -> bool {
+        self.max_link_credit(link).is_none()
+            || self.link_credits.get(&link).copied().unwrap_or(0) >= self.budget_of(link)
     }
 
     fn drain_link(&mut self, link: LinkId, now: UnixMillis, output: &mut Output) {
@@ -2363,7 +2449,7 @@ impl<
         self.syncs.drop_oversized_awaiting(link, budget);
         let limited = self.max_link_credit(link).is_some();
         loop {
-            if limited && self.link_credits.get(&link).copied().unwrap_or(0) < budget {
+            if !self.has_credit(link) {
                 break;
             }
             // `next_frame` écarte ce que le budget ne porte plus : un corps écarté n'est plus
@@ -2446,18 +2532,18 @@ impl<
             self.schedulers.contains_key(link)
                 && !self.bootstraps.contains_key(link)
                 && !queue.is_empty()
-        });
-        let acks_waiting = self.custody.pending_ack_links().any(|link| {
-            self.schedulers.contains_key(&link) && !self.bootstraps.contains_key(&link)
+                && self.has_credit(*link)
         });
         answers_waiting
-            || !self.registry_syncs.is_empty()
-            || self.syncs.has_deferred()
+            || self
+                .registry_syncs
+                .keys()
+                .any(|&link| self.has_credit(link))
             || self.merged.awaiting_len() > 0
-            || acks_waiting
     }
 
     fn refresh_emit_due(&mut self, now: UnixMillis) {
+        self.queue_urgent_answers();
         self.emit_due = if self.has_immediate_work() {
             Some(now)
         } else {
@@ -2984,11 +3070,14 @@ impl<
                 && self.custody.take_custody(&meta, &from, Millis(now.0))
                 && foreign
             {
+                let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
                 if let Some((prefixes, priority)) =
                     self.custody
-                        .queue_ack(origin, meta.id.prefix(), meta.priority)
+                        .queue_ack(origin, meta.id.prefix(), meta.priority, due)
                 {
                     self.enqueue_ack(origin, prefixes, priority);
+                    // La trame traitée peut venir d'un autre lien que `origin`.
+                    self.relayed.insert(origin);
                 }
             }
         }
