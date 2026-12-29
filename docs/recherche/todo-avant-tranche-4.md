@@ -3,13 +3,13 @@
 > **Objectif** : profiter de la clôture propre de la Tranche 3 (PRD `#152` fermé, PR `#202` et `#203` sur `main`) pour **approfondir les réflexions structurantes**, **dé-risquer les angles morts** et mener la **1ʳᵉ revue d'architecture des 3 tranches réalisées** (D-052 / D-064) avant de lancer `/grill-with-docs` sur la Tranche 4.
 > **Portée** : **feuille de route de travail — ne décide rien seule** (seules les décisions `D-NNN` dans [`docs/DECISIONS.md`](../DECISIONS.md) font foi).
 >
-> **Références associées** : [`reflexion-post-t3.md`](reflexion-post-t3.md) et [`pack-business-model-mx.md`](pack-business-model-mx.md).
+> **Références associées** : [`reflexion-post-t3.md`](reflexion-post-t3.md).
 
 ---
 
 ## Phase 0 — Mise au propre de la base Git
 - [x] **0.1** Rebaser/mettre à jour la branche de documentation sur `origin/main` (PR `#202` mesures rejouées et PR `#203` vulgarisation T3).
-- [x] **0.2** Ouvrir une PR dédiée (`docs/recherche/reflexion-post-t3.md`, `docs/recherche/pack-business-model-mx.md`, `docs/recherche/todo-avant-tranche-4.md`, `CLAUDE.md`, `docs/LIMITES.md`) pour intégrer la base commune avant la revue d'architecture.
+- [x] **0.2** Ouvrir une PR dédiée (`docs/recherche/reflexion-post-t3.md`, `docs/recherche/todo-avant-tranche-4.md`, `CLAUDE.md`, `docs/LIMITES.md`) pour intégrer la base commune avant la revue d'architecture.
 - [x] **0.3** Trier sans pitié les **7 issues `Outillage`** ouvertes après la rétro T3 (`#201`, `#204` à `#210`) :
   - Gardées actives (`ready-for-agent`, jalon `Outillage`) : `#205` (`bug` concurrence `code-review.yml`) et `#201` (`enhancement` `check-docs`/`check-hygiene` sur PR docs seules).
   - Laissées en backlog (`needs-triage`, avec `#209` reliée à `#149`) dans l'esprit du **moratoire outillage `D-110`** (échu au gel v1 `#88`, à reconduire par une nouvelle `D-NNN` si validé en revue) pour ne pas retarder la revue d'architecture ni T4.
@@ -27,8 +27,8 @@
 ---
 
 ## Phase 1B — Pack « Business Model » *(TERMINÉE — prêt pour la nouvelle session Gemini)*
-- [x] **BM.1** Document autonome créé : [`pack-business-model-mx.md`](pack-business-model-mx.md) (7 différenciateurs uniques, carte concurrentielle, stack technologique complète + veille 2024–2026, propositions post-T3, repères business models Ditto / ZettaScale-Zenoh / Synadia-NATS / TAK / Anduril / Reticulum et 5 pistes de monétisation).
-- [x] **BM.2** Liste des fichiers clés et prompt d'amorçage prêts en §6 de `pack-business-model-mx.md`.
+- [x] **BM.1** Document autonome créé (retiré depuis).
+- [x] **BM.2** Prompt d'amorçage préparé.
 
 ---
 
@@ -51,7 +51,7 @@
 - [x] **3.3** Analyser les 3 hotspots **B3** (`engine.rs:866, 833, 811`) + scan `parents_by_prefix` à 10 000 ops (gain ×3 000–×8 000 via `Store::ops_by_prefix`, `D-129`).
 
 ### Spike 4 — Produit, Business Model, universalité des connexions et démo
-- [ ] **4.1** Mener la **session Gemini dédiée Business Model** à partir de [`pack-business-model-mx.md`](pack-business-model-mx.md) et reporter les conclusions stratégiques *(session séparée)*.
+- [ ] **4.1** Mener la **session Gemini dédiée Business Model** et reporter les conclusions stratégiques *(session séparée)*.
 - [x] **4.2** Choisir **3 scénarios pilotes civils** (sécurité civile ATAK-CoT, robotique d'inspection, maritime/capteurs multi-jours) remplaçant « drones de spectacle » (`D-136`).
 - [x] **4.3** Cadrer l'évolution de l'issue `#144` (`tools/mx-console/` Phase 1 T6 + Phase 2 Docker T9a + proxy chaos UDP *userspace* Windows/WSL2 `R-15`, commenté sur `#144` et acté en `D-136`).
 

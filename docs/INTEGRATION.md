@@ -8,8 +8,9 @@
 > **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` donné à `NodeBuilder::transport`
 > et le journal en mémoire ou un `Store` fourni par l'hôte. Ce `Transport` est le vôtre, ou celui
 > d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
-> lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le mode
-> B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
+> lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
+> chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
+> part, que l'hôte assemble. Le mode B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -1108,8 +1109,9 @@ restent `enabled: false` par défaut).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
-  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée n'atteint pas
-  l'hôte au redémarrage.
+  `build()` ne publie rien : une valeur entrée au journal sans avoir été publiée est republiée
+  par le premier événement réussi (avec `matrix::Node`, le premier `step`), aux exceptions du
+  §6 près (« Au redémarrage, tout est republié »).
 - **Journal abîmé** : `RedbStore::open` échoue, laisse le fichier à l'octet près et
   `error.is_damaged()` rend vrai. Faux pour un journal déjà ouvert, une erreur d'accès, un autre
   théâtre ou nœud, une version inconnue, ou une base `redb` qui n'est pas un journal.
@@ -1194,6 +1196,9 @@ restent `enabled: false` par défaut).
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
-  jusqu'à 30 s d'`obs` peuvent l'être (D-225).
+  jusqu'à 30 s d'`obs` peuvent l'être (D-225). Aujourd'hui, chaque opération insérée au journal est
+  validée sur disque avant que l'insertion rende la main ; la validation groupée de D-225 n'est pas
+  en place (`#544`). L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du
+  contrat de `redb`.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
