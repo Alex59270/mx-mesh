@@ -932,3 +932,42 @@ fn an_unbounded_cache_still_emits_real_changes_after_an_ineffective_revocation()
         publish
     );
 }
+
+/// Stocker une `obs` plus ancienne n'efface pas l'`obs` non stockée : la valeur ne recule pas.
+#[test]
+fn an_older_stored_obs_keeps_a_newer_unstored_obs() {
+    let seeds = [REFERENCE_SEED, OTHER_SEED, THIRD_SEED];
+    let keys = seeds.map(|seed| signer(seed).public_key());
+    let mut config = EngineConfig::default();
+    config.state_cache_capacity = NonZeroUsize::new(1);
+    let mut engine = Engine::new(
+        MemStore::new(),
+        signer([0x09; 32]),
+        granted(&keys),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+    );
+    let mut receive = |op: &mx_core::Operation, seed: [u8; 32]| {
+        let frame = encode_envelope_frame(&sealed(op, seed), 400).expect("tient");
+        engine
+            .handle(Event::FrameReceived {
+                peer: mx_core::NodeId([0; 32]),
+                from: LinkId(7),
+                frame,
+                now: host(NOW),
+            })
+            .expect("réception")
+    };
+    let obs = |seed, offset, value| obs_at(seed, OBS, REFERENCE_HLC + offset, vec![value]);
+    receive(&obs(REFERENCE_SEED, 300, 0xc0), REFERENCE_SEED);
+    let retraction = acl_retraction_op(&keys[0], "c42/obs", 0, 2_000);
+    receive(&retraction, ADMIN_SEED);
+    receive(&obs(OTHER_SEED, 200, 0xa0), OTHER_SEED);
+    receive(&revocation_op(&keys[0], 0, 2_001, Vec::new()), ADMIN_SEED);
+    receive(&obs(THIRD_SEED, 100, 0xb0), THIRD_SEED);
+    let filler = state_at(OTHER_SEED, REGISTER, REFERENCE_HLC, vec![], vec![]);
+    receive(&filler, OTHER_SEED);
+
+    let between = receive(&obs(THIRD_SEED, 150, 0xb1), THIRD_SEED);
+    assert!(between.actions.is_empty(), "obtenu {:?}", between.actions);
+}
