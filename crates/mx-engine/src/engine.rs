@@ -1231,10 +1231,10 @@ impl<
     ///
     /// La première sortie réussie commence, après les défauts d'horloge, par un
     /// [`Action::Publish`] pour chaque entité qui a une valeur dans le journal avant
-    /// l'événement, avant ce que celui-ci produit. Rien ne l'annonce à [`Engine::next_deadline`] : un hôte
-    /// envoie un premier événement au démarrage. Une `obs` appliquée sans être stockée
-    /// ([`Ingestion::AppliedNotStored`]) n'est pas rendue, ni, sans erreur, une entité dont un
-    /// contenu est illisible.
+    /// l'événement, avant ce que celui-ci produit. Rien ne l'annonce à
+    /// [`Engine::next_deadline`] : un hôte envoie un premier événement au démarrage. Une `obs`
+    /// appliquée sans être stockée ([`Ingestion::AppliedNotStored`]) n'est pas rendue, ni, sans
+    /// erreur, une entité dont un contenu est illisible.
     ///
     /// # Errors
     ///
