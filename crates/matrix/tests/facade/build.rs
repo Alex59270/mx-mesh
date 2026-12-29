@@ -1,5 +1,8 @@
 //! `NodeBuilder::build` : ce qui l'empêche, et ce qu'il signale d'un journal relu.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::common::*;
 use crate::pas::{disk_full, Failing, Fault, Faults};
 use matrix::mx_core::{EntityName, Hlc, OpId, Operation, Priority, VerifiedOp};
@@ -458,7 +461,10 @@ fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
     ];
     let faults = Faults::default();
     let store = Failing {
-        inner: journal([enrolment, revocation(REMOVED, 5, 500)]),
+        inner: Rc::new(RefCell::new(journal([
+            enrolment,
+            revocation(REMOVED, 5, 500),
+        ]))),
         faults: faults.clone(),
     };
     let mut node = base()

@@ -12,8 +12,8 @@ use mx_ports::{EntityUpdate, Frame, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, open_link, read_sent, registry_enrolling, sealed, set_value, signer, state_at,
-    stored, Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
+    host, name, open_link, open_restarted_link, read_sent, registry_enrolling, sealed, set_value,
+    signer, state_at, stored, Observer, Sent, REFERENCE_HLC, REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -139,7 +139,7 @@ fn neighbour_holding(ops: Vec<VerifiedOp>, frame_budget: usize) -> TestEngine {
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
-    open_link(&mut engine, LinkId(3));
+    open_restarted_link(&mut engine, LinkId(3), 1);
     engine
 }
 

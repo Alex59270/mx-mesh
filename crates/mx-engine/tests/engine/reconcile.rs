@@ -111,7 +111,7 @@ fn write_bytes<R: Reconciler>(
     payload: &[u8],
     now: UnixMillis,
 ) -> Output {
-    engine
+    let output = engine
         .handle(Event::LocalWrite {
             write: LocalWrite {
                 entity: name(entity),
@@ -120,7 +120,15 @@ fn write_bytes<R: Reconciler>(
             },
             now: host(now),
         })
-        .expect("écriture locale")
+        .expect("écriture locale");
+    // Une écriture ne republie pas le journal : au mutant qui le ferait à chaque événement, les
+    // tests à milliers d'entités échouent ici au lieu de durer.
+    let published = output
+        .actions
+        .iter()
+        .filter(|action| matches!(action, Action::Publish(_)));
+    assert!(published.count() <= 1, "{entity} : {:?}", output.actions);
+    output
 }
 
 fn tick<R: Reconciler>(engine: &mut Node<R>, now: UnixMillis) -> Output {

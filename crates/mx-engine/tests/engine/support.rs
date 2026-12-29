@@ -66,6 +66,29 @@ pub(crate) fn open_link<
     );
 }
 
+/// Comme [`open_link`], quand ce `LinkUp` est le premier événement d'un moteur dont le journal
+/// porte `republished` valeurs : il les republie avant la trame d'empreinte.
+pub(crate) fn open_restarted_link<
+    S: Store,
+    G: Signer,
+    A: AccessPolicy,
+    Q: Scheduler + Clone,
+    C: CustodyPolicy,
+    R: Reconciler,
+>(
+    engine: &mut Engine<S, G, A, Q, C, R>,
+    link: LinkId,
+    republished: usize,
+) {
+    open_link_after(
+        engine,
+        link,
+        NodeId([0; 32]),
+        UnixMillis(REFERENCE_HLC >> 16),
+        republished,
+    );
+}
+
 /// Comme [`open_link`], à l'instant `now` et depuis le voisin `peer` ; rend la sortie de la
 /// réception de l'empreinte, qui porte les premiers messages de réconciliation.
 pub(crate) fn open_link_at<
@@ -81,18 +104,43 @@ pub(crate) fn open_link_at<
     peer: NodeId,
     now: UnixMillis,
 ) -> Output {
+    open_link_after(engine, link, peer, now, 0)
+}
+
+fn open_link_after<
+    S: Store,
+    G: Signer,
+    A: AccessPolicy,
+    Q: Scheduler + Clone,
+    C: CustodyPolicy,
+    R: Reconciler,
+>(
+    engine: &mut Engine<S, G, A, Q, C, R>,
+    link: LinkId,
+    peer: NodeId,
+    now: UnixMillis,
+    republished: usize,
+) -> Output {
     let output = engine
         .handle(Event::LinkUp {
             link,
             now: host(now),
         })
         .expect("LinkUp");
-    let [Action::Send { to, frame }] = output.actions.as_slice() else {
+    let Some((Action::Send { to, frame }, before)) = output.actions.split_last() else {
         panic!(
-            "une trame d'empreinte attendue au LinkUp, obtenu {:?}",
+            "une trame d'empreinte attendue en dernier au LinkUp, obtenu {:?}",
             output.actions
         );
     };
+    assert!(
+        before.len() == republished
+            && before
+                .iter()
+                .all(|action| matches!(action, Action::Publish(_))),
+        "{republished} Publish attendus avant l'empreinte, obtenu {:?}",
+        output.actions
+    );
     assert_eq!(*to, link);
     assert!(matches!(
         decode_frame(frame),
@@ -368,6 +416,8 @@ pub(crate) struct FlakyStore {
     pub(crate) fail_get: Rc<Cell<bool>>,
     /// Seul le retrait d'une `obs` échoue tant que ce drapeau vaut vrai.
     pub(crate) fail_remove: Rc<Cell<bool>>,
+    /// Lectures d'opérations encore servies ; les suivantes échouent.
+    pub(crate) gets_left: Rc<Cell<usize>>,
 }
 
 impl FlakyStore {
@@ -378,6 +428,7 @@ impl FlakyStore {
             fail_scan: Rc::new(Cell::new(false)),
             fail_get: Rc::new(Cell::new(false)),
             fail_remove: Rc::new(Cell::new(false)),
+            gets_left: Rc::new(Cell::new(usize::MAX)),
         }
     }
 
@@ -403,9 +454,11 @@ impl Store for FlakyStore {
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
-        if self.fail_get.get() {
+        let left = self.gets_left.get();
+        if self.fail_get.get() || left == 0 {
             return Err(StoreError::Corrupted);
         }
+        self.gets_left.set(left - 1);
         self.inner.get(id)
     }
 
