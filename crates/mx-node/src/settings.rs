@@ -46,7 +46,7 @@ pub enum LinkSettingError {
          \"external\" (chiffrement assuré ailleurs, avec `reason`)"
     )]
     NoMode,
-    #[error("`transport.encryption.mode` : \"noise\" n'est pas livré")]
+    #[error("`transport.encryption.mode` : \"noise\" n'est pas encore proposé par `mx-node`")]
     NoiseNotShipped,
     #[error("`transport.encryption.mode` inconnu : \"aead_psk\" ou \"external\"")]
     UnknownMode,

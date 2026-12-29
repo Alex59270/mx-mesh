@@ -12,13 +12,13 @@
 
 | Fichier | Contenu |
 |---|---|
-| `README.md` *(ce fichier)* | Synthèse exécutive, classement et scoring des 16 propositions, alignement valeur/concurrence, feuille de route et arbitrages `A1`–`A7` |
+| `README.md` *(ce fichier)* | Synthèse exécutive, classement et scoring des 16 propositions, feuille de route et arbitrages `A1`–`A7` |
 | [`source-veille-deepseek-2026-12-17.md`](source-veille-deepseek-2026-12-17.md) | Document de veille source archivé tel quel (non décisionnel) |
 | [`notes/N0-audit-references-externes.md`](notes/N0-audit-references-externes.md) | **N0** — Vérification Web des 15+ références externes (IETF, IEEE, ACM, PyPI, crates.io) et erreurs chiffrées détectées |
 | [`notes/N1-levier-benchmark-ddil-revocation.md`](notes/N1-levier-benchmark-ddil-revocation.md) | **N1** — Audit `mx-sim`/`mx-engine`/`xtask`, spécification `mx-bench-ddil` (coût révocation `D-028`, `t_converge`, 4 TOML), matrice concurrentielle et Go/No-Go `turmoil` T8 |
 | [`notes/N2-levier-energie-ordonnancement.md`](notes/N2-levier-energie-ordonnancement.md) | **N2** — Audit `mx-ports`/`mx-sched`/`mx-custody`, physique LoRa EU868 1 % (SF7 vs SF10), CPU Classe 0, proxy énergie `mx-sim`, `DutyCycleBucket` et `PowerClass` anti-`R-14` |
 | [`notes/N3-levier-conflict-inbox-purge.md`](notes/N3-levier-conflict-inbox-purge.md) | **N3** — Audit `mx-dag`/`mx-store-mem`/`mx-crdt`, spécification **Conflict Inbox / MVR** (`< 2 Ko` RAM, `0 o` fil), triptyque Purge T7a (`purged_ops`, `SnapshotTainted`), bloc `INTEGRATION.md` et double compteur HLC (`2099`/`1970`) |
-| [`notes/N4-securite-zero-trust-pqc-interop.md`](notes/N4-securite-zero-trust-pqc-interop.md) | **N4** — Audit `mx-registry` (`expires_at` = `+10 o` CBOR → 172–178 o Forme 3), table PQC vs Paliers 1/2/3, gap découverte BLE/Wi-Fi Direct, scorecard concurrentiel `/30` et modèle Open-Core |
+| [`notes/N4-securite-zero-trust-pqc-interop.md`](notes/N4-securite-zero-trust-pqc-interop.md) | **N4** — Audit `mx-registry` (`expires_at` = `+10 o` CBOR → 172–178 o Forme 3), table PQC vs Paliers 1/2/3, gap découverte BLE/Wi-Fi Direct |
 
 ---
 
@@ -28,13 +28,13 @@
 
 1. **La veille externe valide la thèse `mx` mais arrive après la bataille sur 6 des 16 sujets (moyenne 16,7/20)** : modèle temporel par classe (`4.4`, `D-137`), Zero Trust hors ligne (`2.2`), croissance CRDT hybride (`4.2`), simulation déterministe sans-IO (`7.1`), révocation à horizon/seuils/équivoque (`2.3`) et représentation compacte `v1-rc` (`5.2`) sont **déjà livrés ou cadrés** dans le dépôt (`D-026..D-029`, `D-065`, `D-135`, `D-137..D-142`, `D-147`).
 2. **Cinq leviers nets à fort ROI ont été spécifiés sur le code réel** — tous compatibles avec le gel `v1-rc` (`D-130`) et le chemin critique MVP `T4 → T9a` (`D-133`) :
-   - **Benchmark DDIL ouvert `mx-bench-ddil` + Coût de révocation `D-028` (`7.2`, 19/20, CT T4–T6, voir `N1`)** : 2 nouvelles métriques phares ($T_{\text{recalc}}$, $\rho_{\text{leak}}=0\%$, `t_converge`, $\eta_{\text{wire}}$) + 4 scénarios TOML reproductibles `S1`–`S4` — arme commerciale asymétrique face à Ditto (0 benchmark public à 1 kbit/s) et Meshtastic (stateless).
+   - **Benchmark DDIL ouvert `mx-bench-ddil` + Coût de révocation `D-028` (`7.2`, 19/20, CT T4–T6, voir `N1`)** : 2 nouvelles métriques phares ($T_{\text{recalc}}$, $\rho_{\text{leak}}=0\%$, `t_converge`, $\eta_{\text{wire}}$) + 4 scénarios TOML reproductibles `S1`–`S4` — comparable aux autres outils quand ils publient leurs mesures.
    - **Efficacité énergétique locale & `DutyCycleBucket` (`5.1`, 16/20, CT T5/T6 → T11, voir `N2`)** : en LoRa EU868 1 % (`36 s/h`), le débit chute à **~13,6–16,6 `state`/h en SF10** (et **~5,6–6,8/h** si 1 parent manque), tandis que la radio TX domine le CPU Ed25519 d'un facteur **17× à 615×** (hors rafale `MAX_RESOLUTION_TRIES = 16` → 240 ms). Réponse : proxy déterministe 4 compteurs dans `mx-sim` (`bytes_tx`, `frames_tx`, `ed25519_verifs` réelles, `ed25519_signs`), coalescence + crédits `L-13` + seau *duty-cycle* avec **réserve 15–20 % `Flash`/`_mx`** dans `mx-sched`, et `PowerClass` authentifié anti-`R-14` en T11.
    - **« Conflict Inbox » / Multi-Value Register (`4.1`, 13/20, MT T7a–T9a, voir `N3`)** : exploite `heads.len() > 1` (indexé par `D-140`) avec **`0` octet sur le fil** et **`< 2 Ko` RAM en Classe 0** (borné par `#89`) via `Adapter::publish_conflict` par défaut — évite qu'un LWW silencieux n'écrase une alerte secours terrain dans `mx-adapter-cot`.
    - **Durcissements ciblés `T4`/`T5`/`T8` (`2.2`, `4.4`, `7.1`, voir `N1`/`N3`/`N4`)** : (a) **double compteur HLC `ahead` + `behind`** dès T4 pour détecter une RTC locale bloquée en `2099` ou `1970` ; (b) champ optionnel **`expires_at: Option<Hlc>`** (TTL long, `+10 o` CBOR → **172–178 o** en Forme 3, 0 o si absent) dans `_mx` en T5 avant gel `format-v1.0` ; (c) **`turmoil` en `dev-dependency` de `matrix` (GO ciblé T8, 3–5 j)** pour tester `Noise_XX` + révocation `D-147` en async, sans toucher au sans-`tokio` de `mx-transport-udp`.
    - **Verrouillage T7a du triptyque Purge / Révocation `D-028` / Nœud mort (`4.2`, 18/20, voir `N3`)** : table `purged_ops` + `Refusal::BeforePurgeHorizon` (supprime l'`AwaitingParents` infini), compaction locale sous 4 préconditions strictes (`k` gardiens `D-054`, fenêtre rétention, stabilité causale/mort `L-5`), alerte d'audit `SnapshotTainted`, et règle d'atomicité **« 1 entité `OR-map` = 1 unité atomique »** dans `INTEGRATION.md`.
 3. **Six sujets sont écartés pour préserver la vélocité MVP (`T4 → T9a`)** : RL/fédéré (`3.2`, 5/20), communication sémantique neuronale (`3.3`, 4/20), routage DTN cœur (`3.1`, 8/20), accusations locales MANET (`2.3`, DoS), LoRe/escrow & transactions multi-entités (`4.1`/`4.3`, 7/20), IETF OMP `-00` (`6.1`) et Matter (`6.2`).
-4. **Seul vrai angle mort concurrentiel assumé : la découverte mobile proximité (BLE / Wi-Fi Direct) (`1/5` vs Ditto `5/5`, voir `N4`)** — mais son coût plateforme (Android/iOS + UniFFI) impose d'utiliser les entretiens opérateurs **`D-143`** (avant T6) comme porte de déclenchement post-T9a.
+4. **Seul vrai angle mort concurrentiel assumé : la découverte mobile proximité (BLE / Wi-Fi Direct) (voir `N4`)** — mais son coût plateforme (Android/iOS + UniFFI) impose d'utiliser les entretiens opérateurs **`D-143`** (avant T6) comme porte de déclenchement post-T9a.
 5. **Audit factuel des sources (`N0`)** : 100 % des références principales citées existent réellement, mais la veille source contient **2 erreurs chiffrées majeures sur le PQC (`2.1`)** : **ML-KEM-768 = 1 184 o** (non 1 568 o = ML-KEM-1024) et **ML-DSA-44 = 2 420 o** (non 666 o = FN-DSA-512). Les chiffres du dépôt (`FORMAT.md §8`, `LIMITES.md §L-6`) sont déjà exacts.
 
 ---
@@ -96,29 +96,7 @@ flowchart LR
 
 ---
 
-## 3. Proposition de valeur et positionnement concurrentiel (`N1`, `N4`)
-
-> **Règle d'honnêteté (`D-146`)** : cette grille interne auto-évaluée compare une **cible non
-> livrée (`T9a`)** à des produits existants ; elle sert uniquement à structurer les entretiens
-> `D-143` et **ne doit pas être publiée sur la page *Why mx*** (où seuls les faits livrés et
-> mesurés ont place). À la date de cet audit (fin T3), les briques CRDT, ordonnanceur, garde,
-> réconciliation et chiffrement de lien restent à livrer (`T4–T8`).
-
-| Axe (`/5`) | `mx` *(cible T9a)* | `Ditto` | `Zenoh seul` | `Meshtastic + TAKPacket` | `Reticulum` |
-|---|---:|---:|---:|---:|---:|
-| **Convergence CRDT** | **4** | **5** | 1 | 1 | 1 |
-| **Révocation hors ligne** | **5** | 3 | 2 | 1 | 2 |
-| **Budget ≤ 200 o** | **4** | 1 | 3 | **4** | **4** |
-| **Auditabilité / Déterminisme** | **5** | 1 | 3 | 2 | 3 |
-| **Découverte Mobile** | **1** *(angle mort assumé)* | **5** | 2 | **4** | 2 |
-| **Licence / Souveraineté** | **5** *(Apache 2.0)* | 1 | **5** | 3 *(GPL-3.0)* | 2 *(non-OSI)* |
-| **Total (/30)** | **24 / 30** | **16 / 30** | **16 / 30** | **15 / 30** | **14 / 30** |
-
-**Implication Open-Core (`pack-business-model-mx.md`, `N4`)** : cœur + `matrix` + transports de base + `FORMAT.md` en **Apache 2.0** (zéro friction, souveraineté) ; monétisation hors cœur sur (1) console pro de supervision/rejeu (`#144`), (2) plan de contrôle PKI/HSM & gouvernance `AccessPolicy`, (3) SDK OEM / UniFFI mobile + adaptateur proximité BLE/Wi-Fi Direct (si déclenché par `D-143`), (4) qualification FIPS/ANSSI & SLA.
-
----
-
-## 4. Repères chiffrés clés issus de l'audit code (`N1`–`N4`)
+## 3. Repères chiffrés clés issus de l'audit code (`N1`–`N4`)
 
 | Domaine | Fait mesuré ou calculé sur le code réel | Source |
 |---|---|---|
@@ -131,7 +109,7 @@ flowchart LR
 
 ---
 
-## 5. Arbitrages managériaux tranchés (`A1`–`A7` → `D-151` à `D-154`)
+## 4. Arbitrages managériaux tranchés (`A1`–`A7` → `D-151` à `D-154`)
 
 *(Tableau d'origine de la veille ; les décisions définitives retenues après relecture font foi dans
 [`docs/DECISIONS.md`](../../DECISIONS.md), **D-151 à D-154** : report T6 de `T_recalc` et du

@@ -23,8 +23,9 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
   (#591). Rien n'est supprimé sur un serveur TAK avant ce `stale`, retrait compris.
 - Chaque opération est écrite sur disque avant d'être envoyée, une par une (#544) : un gros
   rattrapage retient la boucle et use le support.
-- Clé partagée posée à la main : pas de rotation (#471), et révoquer un nœud ne ferme pas son lien
-  (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux (ci-dessous).
+- Clé partagée posée à la main : `mx-node` ne propose pas la rotation, et révoquer un nœud ne
+  ferme pas son lien (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux
+  (ci-dessous).
 - La boucle se réveille toutes les 20 ms : consommation au repos à revoir avant les appareils sur
   batterie.
 - Après l'arrêt d'un nœud, reposer les repères : un serveur ne renvoie pas forcément à `mx-node`
@@ -344,7 +345,7 @@ refusée.
 | `matrix.node.identity` | clé du nœud |
 | `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
 | `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
-| `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé tant qu'il n'est pas livré |
+| `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé : pas encore proposé par `mx-node` |
 | `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur les deux nœuds |
 | `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur les deux nœuds |
 | `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant ; son nom ne sert à rien d'autre (ci-dessous) |
@@ -434,7 +435,7 @@ Dans tous ces cas, changer de clé partagée.
 
 Autres limites du mode à clé partagée :
 
-- pas de rotation de la clé ;
+- `mx-node` ne propose pas la rotation de la clé ;
 - après un redémarrage du récepteur, une ancienne trame peut être acceptée une seconde fois ;
 - les copies de la clé faites par `mx-node` ne sont pas effacées de la mémoire ;
 - l'adresse source d'un datagramme n'est pas authentifiée ; le sceau, lui, l'est ;
