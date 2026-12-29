@@ -848,8 +848,8 @@ l'achève, après avoir parcouru toutes les entités des clés révoquées. Aucu
 sur le support n'est promis.
 
 **Après un redémarrage** : aucun objet ne part vers TAK avant le premier `step`, à faire tout de
-suite (`next_deadline` le demande). Ce pas republie les valeurs du journal que le registre admet,
-donc sans celles qu'une révocation, un retrait du droit d'écriture ou l'expiration d'un enrôlement
+suite (`next_deadline` le demande). Ce pas republie les valeurs du journal que le registre admet
+d'après ce que le nœud sait alors, donc sans celles qu'une révocation, un retrait du droit d'écriture ou l'expiration d'un enrôlement
 écarte. Avec `Engine`, rien ne part avant que l'hôte ait passé à `Adapter::publish` les
 `Action::Publish` de sa première sortie réussie. Une observation
 valide, plus ancienne qu'une autre écartée et reçue après elle, peut manquer après un redémarrage,
