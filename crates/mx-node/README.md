@@ -76,8 +76,11 @@ est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le
 **Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
 fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
 
-Le journal et son `.lock` sont créés avec les droits par défaut du système, souvent lisibles par
-d'autres, et le journal porte les objets en clair : le garder dans un dossier en mode 0700.
+Le journal porte les objets en clair. Sous Unix, lui et son `.lock` sont créés sans droit pour le
+groupe ni pour les autres (0600, ou moins selon l'`umask`). Un journal déjà là garde ses droits :
+s'il est plus ouvert, faire `chmod 600` sur lui et sur les `journal.redb.damaged-N`. Un `.lock` déjà
+là est ramené à 0600, sauf si c'est un lien ou si le système le refuse ; s'il n'est pas un fichier
+ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en mode 0700.
 
 ## Lire l'état
 
