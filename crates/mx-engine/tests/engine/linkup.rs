@@ -886,6 +886,8 @@ fn duplicate_or_crossed_fingerprints_after_bootstrap_stop_after_one_answer_each(
 struct NoScanStore {
     inner: MemStore,
     gets: std::rc::Rc<std::cell::Cell<usize>>,
+    /// Le seul parcours permis a eu lieu.
+    scanned: std::cell::Cell<bool>,
 }
 
 impl NoScanStore {
@@ -895,6 +897,7 @@ impl NoScanStore {
             Self {
                 inner: MemStore::new(),
                 gets: std::rc::Rc::clone(&gets),
+                scanned: std::cell::Cell::new(false),
             },
             gets,
         )
@@ -958,6 +961,10 @@ impl mx_ports::Store for NoScanStore {
         _after: Option<&mx_ports::SyncKey>,
         _limit: usize,
     ) -> Result<Vec<mx_ports::SyncKey>, mx_ports::StoreError> {
+        // Un seul parcours permis : celui de la republication du démarrage, journal encore vide.
+        if !self.scanned.replace(true) && self.inner.sync_keys(None, 1)?.is_empty() {
+            return Ok(Vec::new());
+        }
         Err(mx_ports::StoreError::Backend(
             "scan complet du journal interdit".into(),
         ))

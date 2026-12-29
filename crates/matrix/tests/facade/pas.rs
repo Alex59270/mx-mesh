@@ -184,6 +184,8 @@ pub(crate) enum Fault {
     Inserts { after: usize },
     /// Les seules lectures propres à la réconciliation.
     Reconciliation,
+    /// Tout, dès que la prochaine insertion a réussi.
+    AfterInsert,
 }
 
 pub(crate) type Faults = Rc<RefCell<Fault>>;
@@ -193,7 +195,8 @@ pub(crate) fn disk_full() -> StoreError {
 }
 
 pub(crate) struct Failing {
-    pub(crate) inner: MemStore,
+    /// Partagé : le test le garde quand le nœud est détruit.
+    pub(crate) inner: Rc<RefCell<MemStore>>,
     pub(crate) faults: Faults,
 }
 
@@ -201,7 +204,9 @@ impl Failing {
     fn read(&self) -> Result<(), StoreError> {
         match *self.faults.borrow() {
             Fault::All => Err(disk_full()),
-            Fault::None | Fault::Inserts { .. } | Fault::Reconciliation => Ok(()),
+            Fault::None | Fault::Inserts { .. } | Fault::Reconciliation | Fault::AfterInsert => {
+                Ok(())
+            }
         }
     }
 
@@ -216,7 +221,7 @@ impl Failing {
 impl Store for Failing {
     fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
         self.read()?;
-        self.inner.remove_obs(entity)
+        self.inner.borrow_mut().remove_obs(entity)
     }
 
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
@@ -224,30 +229,31 @@ impl Store for Failing {
         match *fault {
             Fault::All | Fault::Inserts { after: 0 } => return Err(disk_full()),
             Fault::Inserts { after } => *fault = Fault::Inserts { after: after - 1 },
+            Fault::AfterInsert => *fault = Fault::All,
             Fault::None | Fault::Reconciliation => {}
         }
         drop(fault);
-        self.inner.insert(op)
+        self.inner.borrow_mut().insert(op)
     }
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
         self.read()?;
-        self.inner.get(id)
+        self.inner.borrow().get(id)
     }
     fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
         self.read()?;
-        self.inner.heads(entity)
+        self.inner.borrow().heads(entity)
     }
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
         self.read()?;
-        self.inner.latest_obs(entity)
+        self.inner.borrow().latest_obs(entity)
     }
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
         self.read()?;
-        self.inner.missing_parents()
+        self.inner.borrow().missing_parents()
     }
     fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
         self.read()?;
-        self.inner.sync_keys(after, limit)
+        self.inner.borrow().sync_keys(after, limit)
     }
     fn sync_keys_by_priority(
         &self,
@@ -256,11 +262,13 @@ impl Store for Failing {
         limit: usize,
     ) -> Result<Vec<SyncKey>, StoreError> {
         self.reconciliation_read()?;
-        self.inner.sync_keys_by_priority(priority, after, limit)
+        self.inner
+            .borrow()
+            .sync_keys_by_priority(priority, after, limit)
     }
     fn sync_digest(&self, range: SyncRange, priority: Priority) -> Result<SyncDigest, StoreError> {
         self.reconciliation_read()?;
-        self.inner.sync_digest(range, priority)
+        self.inner.borrow().sync_digest(range, priority)
     }
 }
 
@@ -272,6 +280,7 @@ pub(crate) struct Linked {
     pub(crate) host_a: Host,
     pub(crate) wire_a: Wire,
     pub(crate) faults: Faults,
+    pub(crate) journal: Rc<RefCell<MemStore>>,
     pub(crate) b: TestNode,
     pub(crate) host_b: Host,
     pub(crate) now: u64,
@@ -281,10 +290,11 @@ pub(crate) fn linked() -> Linked {
     let (wire_a, wire_b) = Wire::pair(1, 2);
     let (host_a, host_b) = (Host::default(), Host::default());
     let faults = Faults::default();
+    let journal = Rc::<RefCell<MemStore>>::default();
     let mut a = builder(1, &host_a, &wire_a)
         .neighbor(neighbor(2))
         .store(Failing {
-            inner: MemStore::new(),
+            inner: journal.clone(),
             faults: faults.clone(),
         })
         .build()
@@ -299,6 +309,7 @@ pub(crate) fn linked() -> Linked {
         host_a,
         wire_a,
         faults,
+        journal,
         b,
         host_b,
         now,
@@ -333,7 +344,7 @@ fn a_failing_journal_stops_the_node_even_once_it_answers_again() {
     let mut node = builder(1, &host, &wire)
         .neighbor(neighbor(2))
         .store(Failing {
-            inner: MemStore::new(),
+            inner: Rc::default(),
             faults: faults.clone(),
         })
         .build()
@@ -397,6 +408,51 @@ fn a_received_operation_the_journal_cannot_record_stops_the_node() {
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
+}
+
+/// Deux écritures concurrentes d'un même `state` : la seconde, reçue, est relue après son
+/// insertion, et cette lecture échoue.
+#[test]
+fn a_value_lost_by_a_read_failing_after_its_insertion_is_published_again_on_restart() {
+    const REGISTER: &str = "/t1/c42/state/track/a";
+    let set = |value: u8| [0x82, 0x00, 0x41, value];
+    let mut net = linked();
+    net.host_a
+        .push(write(REGISTER, Priority::Flash, &set(b'a')));
+    net.a.step(at(net.now)).expect("a");
+    net.wire_a.outbox.borrow_mut().clear();
+    net.host_b
+        .push(write(REGISTER, Priority::Flash, &set(b'b')));
+    net.b.step(at(net.now + 100)).expect("b");
+    *net.faults.borrow_mut() = Fault::AfterInsert;
+
+    assert_eq!(
+        net.a.step(at(net.now + 200)),
+        Err(NodeError::Storage {
+            error: disk_full(),
+            notices: Vec::new(),
+        })
+    );
+    let written = vec![(REGISTER.to_owned(), b"a".to_vec())];
+    assert_eq!(
+        net.host_a.published(),
+        written,
+        "la seconde n'est pas publiée"
+    );
+
+    let journal = Failing {
+        inner: net.journal,
+        faults: Faults::default(),
+    };
+    let host = Host::default();
+    let mut restarted = builder(1, &host, &Wire::alone(1))
+        .store(journal)
+        .build()
+        .expect("nœud relancé");
+    restarted.step(at(5_000)).expect("pas");
+    restarted.step(at(5_100)).expect("pas");
+
+    assert_eq!(host.published(), vec![(REGISTER.to_owned(), b"b".to_vec())]);
 }
 
 /// Le journal porte une opération `state` au contenu illisible : la fusion d'une écriture du

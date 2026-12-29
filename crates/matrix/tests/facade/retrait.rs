@@ -1,5 +1,8 @@
 //! L'hôte ne reçoit un `Retract` que si l'entité est encore sans valeur quand l'avis est rendu.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use matrix::mx_core::{EntityName, Hlc, Operation, Priority, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
@@ -131,7 +134,8 @@ fn signed(author: u8, entity: &str, payload: &[u8]) -> VerifiedOp {
     open(seal(&op, &signer(author)).expect("scellement")).expect("ouverture")
 }
 
-/// Journal où la clé 1 a écrit les `entities`.
+/// Journal où la clé 1 a écrit les `entities`. Le premier pas d'un nœud construit dessus republie
+/// ces valeurs.
 fn written_by_1(entities: &[&str]) -> MemStore {
     let mut store = MemStore::new();
     for entity in entities {
@@ -146,7 +150,7 @@ fn a_value_published_after_a_retraction_of_the_same_step_cancels_it() {
     net.say(0, obs(OBS, b"de 2"));
     net.host.push(revoke(1));
     assert_eq!(net.step(), []);
-    assert_eq!(net.values(OBS), [b"de 2".to_vec()]);
+    assert_eq!(net.values(OBS), [b"de 1".to_vec(), b"de 2".to_vec()]);
 }
 
 #[test]
@@ -212,14 +216,14 @@ fn a_value_cancels_a_retraction_kept_by_a_failed_step() {
     let mut net = failed_after_a_retraction();
     net.say(0, obs(OBS, b"de 2"));
     assert_eq!(net.step(), []);
-    assert_eq!(net.values(OBS), [b"de 2".to_vec()]);
+    assert_eq!(net.values(OBS), [b"de 1".to_vec(), b"de 2".to_vec()]);
 }
 
 #[test]
 fn a_storage_failure_after_the_value_does_not_carry_the_cancelled_retraction() {
     let faults = Faults::default();
     let store = Failing {
-        inner: written_by_1(&[OBS]),
+        inner: Rc::new(RefCell::new(written_by_1(&[OBS]))),
         faults: faults.clone(),
     };
     let mut net = star(ADMIN, &[2], store);
@@ -235,7 +239,7 @@ fn a_storage_failure_after_the_value_does_not_carry_the_cancelled_retraction() {
             notices: Vec::new(),
         })
     );
-    assert_eq!(net.values(OBS), [b"de 2".to_vec()]);
+    assert_eq!(net.values(OBS), [b"de 1".to_vec(), b"de 2".to_vec()]);
 }
 
 /// Le pas échoue sur le `state` illisible après avoir reçu la révocation de la clé 1.
@@ -264,5 +268,5 @@ fn a_value_written_by_shutdown_cancels_the_retraction() {
     let mut net = failed_before_shutdown();
     net.host.push(obs(OBS, b"de 2"));
     assert_eq!(net.node.shutdown(at(NOW)), Ok(Vec::new()));
-    assert_eq!(net.values(OBS), [b"de 2".to_vec()]);
+    assert_eq!(net.values(OBS), [b"de 1".to_vec(), b"de 2".to_vec()]);
 }
