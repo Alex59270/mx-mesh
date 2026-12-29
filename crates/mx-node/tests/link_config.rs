@@ -6,8 +6,9 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{hex, key, seed, trial, write, NODE_A, NODE_B, PSK};
+use matrix::mx_core::NodeId;
 use mx_crypto_link::LinkBudget;
-use mx_node::{Config, ConfigError, FileError, LinkSettingError};
+use mx_node::{Config, ConfigError, FileError, LinkRank, LinkSettingError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
@@ -54,7 +55,7 @@ fn a_created_configuration_chooses_the_shared_key_and_names_the_other_node() {
         let dir = trial().join(name);
         let config = Config::from_file(dir.join("node.toml")).expect("configuration");
         assert_eq!(config.public_key(), key(own));
-        assert_eq!(config.neighbor().0, key(other).0);
+        assert_eq!(config.neighbors(), [NodeId(key(other).0)]);
         assert_eq!(std::fs::read(dir.join("link.key")).expect("clé"), seed(PSK));
         assert!(!dir.join("link.epoch").exists());
     }
@@ -155,7 +156,7 @@ fn a_key_number_above_15_is_refused() {
 }
 
 #[test]
-fn the_link_has_exactly_one_neighbor_that_is_not_the_node() {
+fn a_link_table_has_one_neighbor_that_is_not_the_node() {
     let (dir, text) = node_a();
     let neighbor = format!("neighbor = \"{}\"\n", hex(&key(NODE_B).0));
     assert_eq!(
@@ -167,14 +168,10 @@ fn the_link_has_exactly_one_neighbor_that_is_not_the_node() {
         refused_setting(&dir, without_section),
         LinkSettingError::Missing("link.neighbor")
     );
-    for two in [
-        changed(&text, "[link]", "[[link]]"),
-        changed(&text, &neighbor, "neighbor = [\"a\", \"b\"]\n"),
-    ] {
-        let refused = refusal(&dir, &two);
-        assert!(matches!(refused, ConfigError::Syntax(_)), "{refused:?}");
-        assert!(refused.to_string().contains("link"), "{refused}");
-    }
+    let two = changed(&text, &neighbor, "neighbor = [\"a\", \"b\"]\n");
+    let refused = refusal(&dir, &two);
+    assert!(matches!(refused, ConfigError::Syntax(_)), "{refused:?}");
+    assert!(refused.to_string().contains("link"), "{refused}");
     let own = changed(&text, &hex(&key(NODE_B).0), &hex(&key(NODE_A).0));
     assert_eq!(refused_setting(&dir, &own), LinkSettingError::SelfNeighbor);
     for bad in ["00", &"A".repeat(64), &"0".repeat(63), &"0".repeat(66)] {
@@ -415,4 +412,325 @@ fn a_written_file_named_with_a_trailing_separator_is_refused() {
     let epoch = changed(&text, "\"link.epoch\"", "\"link.epoch/\"");
     let path = dir.join("link.epoch/");
     assert_eq!(refusal(&dir, &epoch), ConfigError::EpochFile { path });
+}
+
+/// La configuration `text`, ses liens remplacés par une liste : graine du voisin, `listen`,
+/// `remote`.
+fn listed(text: &str, links: &[(u8, &str, &str)]) -> String {
+    let mut listed = text[..text.find("[link]").expect("section")].to_owned();
+    for (neighbor, listen, remote) in links {
+        listed.push_str(&format!(
+            "[[link]]\nneighbor = \"{}\"\nlisten = \"{listen}\"\nremote = \"{remote}\"\n",
+            hex(&key(*neighbor).0)
+        ));
+    }
+    listed
+}
+
+const NODE_C: u8 = 0x20;
+const NODE_D: u8 = 0x40;
+
+#[test]
+fn several_links_are_accepted_as_a_list() {
+    accepted_list(&[
+        (NODE_B, "127.0.0.1:7400", "127.0.0.1:7501"),
+        (NODE_C, "127.0.0.1:7401", "127.0.0.1:7502"),
+    ]);
+}
+
+/// La liste `links` est acceptée et rend ses voisins dans l'ordre écrit.
+fn accepted_list(links: &[(u8, &str, &str)]) {
+    let (dir, text) = node_a();
+    let config = Config::from_toml(&listed(&text, links), &dir).expect("accepté");
+    let expected: Vec<_> = links.iter().map(|it| NodeId(key(it.0).0)).collect();
+    assert_eq!(config.neighbors(), expected);
+}
+
+#[test]
+fn a_link_table_gives_its_one_neighbor() {
+    let (dir, text) = node_a();
+    let config = Config::from_toml(&text, &dir).expect("accepté");
+    assert_eq!(config.neighbors(), [NodeId(key(NODE_B).0)]);
+}
+
+#[test]
+fn a_list_of_one_link_is_accepted() {
+    accepted_list(&[(NODE_B, "127.0.0.1:7400", "127.0.0.1:7501")]);
+}
+
+#[test]
+fn port_0_may_be_listened_on_twice() {
+    accepted_list(&[
+        (NODE_C, "127.0.0.1:0", "127.0.0.1:7501"),
+        (NODE_B, "127.0.0.1:0", "127.0.0.1:7502"),
+    ]);
+}
+
+#[test]
+fn one_port_on_two_given_addresses_is_accepted() {
+    accepted_list(&[
+        (NODE_C, "127.0.0.1:7400", "127.0.0.1:7501"),
+        (NODE_B, "127.0.0.2:7400", "127.0.0.2:7501"),
+    ]);
+}
+
+#[test]
+fn links_of_two_families_are_accepted() {
+    accepted_list(&[
+        (NODE_C, "127.0.0.1:7400", "127.0.0.1:7501"),
+        (NODE_B, "[::1]:7401", "[::1]:7501"),
+    ]);
+}
+
+/// La liste `links` est refusée au lien `rank` pour `fault`, dit `message`.
+fn refused_list(links: &[(u8, &str, &str)], rank: usize, fault: LinkSettingError, message: &str) {
+    let (dir, text) = node_a();
+    let refused = refusal(&dir, &listed(&text, links));
+    assert_eq!(refused.to_string(), format!("lien {rank} : {message}"));
+    let rank = LinkRank(rank);
+    assert_eq!(refused, ConfigError::LinkAt { rank, fault });
+}
+
+const FIRST: (u8, &str, &str) = (NODE_B, "127.0.0.1:7400", "127.0.0.1:7501");
+const SAME_PORT: &str = "`link.listen` : même port que celui du lien 1 ; un port d'écoute par \
+                         voisin, une adresse nulle prenant toutes celles de la machine";
+const SAME_REMOTE: &str = "`link.remote` : même adresse que celui du lien 1";
+
+#[test]
+fn a_neighbor_listed_twice_is_refused() {
+    refused_list(
+        &[FIRST, (NODE_B, "127.0.0.1:7401", "127.0.0.1:7502")],
+        2,
+        LinkSettingError::DuplicateNeighbor(LinkRank(1)),
+        "`link.neighbor` : même voisin que le lien 1",
+    );
+}
+
+#[test]
+fn the_node_listed_as_its_own_neighbor_is_refused() {
+    refused_list(
+        &[FIRST, (NODE_A, "127.0.0.1:7401", "127.0.0.1:7502")],
+        2,
+        LinkSettingError::SelfNeighbor,
+        "`link.neighbor` est la clé de ce nœud : donner celle du voisin",
+    );
+}
+
+#[test]
+fn a_remote_listed_twice_is_refused() {
+    refused_list(
+        &[FIRST, (NODE_C, "127.0.0.1:7401", "127.0.0.1:7501")],
+        2,
+        LinkSettingError::DuplicateRemote(LinkRank(1)),
+        SAME_REMOTE,
+    );
+}
+
+#[test]
+fn a_remote_written_as_ipv6_is_the_ipv4_one() {
+    refused_list(
+        &[FIRST, (NODE_C, "[::]:7401", "[::ffff:127.0.0.1]:7501")],
+        2,
+        LinkSettingError::DuplicateRemote(LinkRank(1)),
+        SAME_REMOTE,
+    );
+}
+
+/// Le `remote` du deuxième lien vise l'écoute du premier.
+#[test]
+fn a_remote_that_an_earlier_link_listens_on_is_refused() {
+    refused_list(
+        &[FIRST, (NODE_C, "127.0.0.1:7401", "127.0.0.1:7400")],
+        2,
+        LinkSettingError::RemoteIsListen(LinkRank(1)),
+        "`link.remote` : c'est l'adresse d'écoute du lien 1",
+    );
+}
+
+#[test]
+fn a_remote_that_a_later_link_listens_on_is_refused() {
+    refused_list(
+        &[
+            (NODE_B, "127.0.0.1:7400", "127.0.0.1:7401"),
+            (NODE_C, "127.0.0.1:7401", "127.0.0.1:7502"),
+        ],
+        1,
+        LinkSettingError::RemoteIsListen(LinkRank(2)),
+        "`link.remote` : c'est l'adresse d'écoute du lien 2",
+    );
+}
+
+#[test]
+fn a_listen_written_as_ipv6_is_the_ipv4_one_for_a_remote() {
+    refused_list(
+        &[
+            (NODE_B, "127.0.0.1:7400", "127.0.0.1:7401"),
+            (NODE_C, "[::ffff:127.0.0.1]:7401", "[::1]:7502"),
+        ],
+        1,
+        LinkSettingError::RemoteIsListen(LinkRank(2)),
+        "`link.remote` : c'est l'adresse d'écoute du lien 2",
+    );
+}
+
+/// Le deuxième lien, qui écoute sur `listen` et vise `remote`, prend le port du premier.
+fn refused_port(listen: &str, remote: &str) {
+    refused_list(
+        &[FIRST, (NODE_C, listen, remote)],
+        2,
+        LinkSettingError::DuplicateListen(LinkRank(1)),
+        SAME_PORT,
+    );
+}
+
+#[test]
+fn a_listen_address_listed_twice_is_refused() {
+    refused_port("127.0.0.1:7400", "127.0.0.1:7502");
+}
+
+#[test]
+fn the_null_address_takes_the_port_of_a_given_one() {
+    refused_port("0.0.0.0:7400", "127.0.0.1:7502");
+}
+
+#[test]
+fn the_null_ipv6_address_takes_the_port_of_a_given_ipv4_one() {
+    refused_port("[::]:7400", "[::1]:7502");
+}
+
+#[test]
+fn a_listen_written_as_ipv6_is_the_ipv4_one() {
+    refused_port("[::ffff:127.0.0.1]:7400", "[::1]:7502");
+}
+
+#[test]
+fn a_given_address_takes_the_port_of_the_null_one() {
+    refused_list(
+        &[
+            (NODE_B, "0.0.0.0:7400", "127.0.0.1:7501"),
+            (NODE_C, "10.0.0.1:7400", "127.0.0.1:7502"),
+        ],
+        2,
+        LinkSettingError::DuplicateListen(LinkRank(1)),
+        SAME_PORT,
+    );
+}
+
+#[test]
+fn the_two_null_addresses_take_the_same_port() {
+    refused_list(
+        &[
+            (NODE_B, "[::]:7400", "[::1]:7501"),
+            (NODE_C, "0.0.0.0:7400", "127.0.0.1:7502"),
+        ],
+        2,
+        LinkSettingError::DuplicateListen(LinkRank(1)),
+        SAME_PORT,
+    );
+}
+
+#[test]
+fn the_third_link_is_compared_with_the_second() {
+    refused_list(
+        &[
+            FIRST,
+            (NODE_C, "127.0.0.1:7401", "127.0.0.1:7502"),
+            (NODE_D, "127.0.0.1:7401", "127.0.0.1:7503"),
+        ],
+        3,
+        LinkSettingError::DuplicateListen(LinkRank(2)),
+        "`link.listen` : même port que celui du lien 2 ; un port d'écoute par voisin, une adresse \
+         nulle prenant toutes celles de la machine",
+    );
+}
+
+#[test]
+fn a_fault_of_one_listed_link_names_its_rank() {
+    refused_list(
+        &[FIRST, (NODE_C, "127.0.0.1", "127.0.0.1:7502")],
+        2,
+        LinkSettingError::Address("link.listen"),
+        "`link.listen` : une adresse `IP:port` est attendue",
+    );
+}
+
+#[test]
+fn an_empty_list_of_links_is_refused() {
+    let (dir, text) = node_a();
+    let without = &text[..text.find("[link]").expect("section")];
+    let empty = format!("link = []\n{without}");
+    let refused = refused_setting(&dir, &empty);
+    assert_eq!(refused, LinkSettingError::NoLink);
+    assert_eq!(
+        refused.to_string(),
+        "`[[link]]` : aucun lien, il en faut au moins un"
+    );
+}
+
+/// Trois liens ; `line` est ajoutée au lien `rank`, à la place de son `remote` si `replaces`.
+/// Le refus de TOML doit dire la ligne, le rang et `fault`, sans la valeur.
+fn refused_by_toml(rank: usize, line: &str, replaces: bool, fault: &str) {
+    let (dir, text) = node_a();
+    let list = listed(
+        &text,
+        &[
+            FIRST,
+            (NODE_C, "127.0.0.1:7401", "127.0.0.1:7502"),
+            (NODE_D, "127.0.0.1:7402", "127.0.0.1:7503"),
+        ],
+    );
+    let remote = format!("remote = \"127.0.0.1:{}\"\n", 7500 + rank);
+    let with = if replaces {
+        format!("{line}\n")
+    } else {
+        format!("{remote}{line}\n")
+    };
+    let faulty = changed(&list, &remote, &with);
+    let at = faulty.find(line).expect("ligne");
+    let number = 1 + faulty[..at].matches('\n').count();
+    let shown = refusal(&dir, &faulty).to_string();
+    let start = format!("configuration refusée, ligne {number} : lien {rank} : {fault}");
+    assert!(shown.starts_with(&start), "{shown}");
+    assert!(!shown.contains("424242"), "{shown}");
+}
+
+#[test]
+fn an_unknown_key_in_the_first_link_names_it() {
+    refused_by_toml(1, "surplus = 424242", false, "unknown field `surplus`");
+}
+
+#[test]
+fn an_unknown_key_in_the_second_link_names_it() {
+    refused_by_toml(2, "surplus = 424242", false, "unknown field `surplus`");
+}
+
+#[test]
+fn an_unknown_key_in_the_last_link_names_it() {
+    refused_by_toml(3, "surplus = 424242", false, "unknown field `surplus`");
+}
+
+#[test]
+fn a_value_of_the_wrong_type_names_its_link_and_is_not_copied() {
+    refused_by_toml(2, "remote = 424242", true, "invalid type");
+}
+
+#[test]
+fn an_unknown_key_in_an_inline_list_names_its_link() {
+    let (dir, text) = node_a();
+    let without = &text[..text.find("[link]").expect("section")];
+    let inline = format!("link = [{{}}, {{ surplus = 1 }}]\n{without}");
+    let shown = refusal(&dir, &inline).to_string();
+    assert!(
+        shown.contains("lien 2 : unknown field `surplus`"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_unknown_key_in_a_single_table_has_no_rank() {
+    let (dir, text) = node_a();
+    let single = changed(&text, "[link]", "[link]\nsurplus = 1");
+    let shown = refusal(&dir, &single).to_string();
+    assert!(shown.contains("surplus"), "{shown}");
+    assert!(!shown.contains("lien "), "{shown}");
 }

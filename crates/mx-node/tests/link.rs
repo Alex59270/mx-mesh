@@ -104,9 +104,9 @@ fn start(dir: &Path, socket: UdpSocket) -> Running {
     let link = config.open_link_on(socket, &mut io::sink()).expect("lien");
     let store = config.open_journal(&link).expect("journal");
     let link = Shared(Rc::new(RefCell::new(link)));
-    let neighbor = config.neighbor();
+    let neighbors = config.neighbors();
     let assembled = config
-        .assemble(link.clone(), store, [neighbor], clock as _)
+        .assemble(link.clone(), store, neighbors, clock as _)
         .expect("assemblage");
     Running { assembled, link }
 }

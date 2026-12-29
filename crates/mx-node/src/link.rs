@@ -139,7 +139,7 @@ impl PacedTransport for Kind {
     }
 }
 
-/// Lien vers le voisin, à donner à [`Config::assemble`], tel quel ou enveloppé.
+/// Les liens vers les voisins, à donner à [`Config::assemble`], tels quels ou enveloppés.
 ///
 /// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
 /// qui le porte, avant d'en ouvrir un autre.
@@ -264,17 +264,22 @@ impl Config {
             if exists(epoch_file) && !exists(self.journal()))
     }
 
-    /// Comme [`Config::open_link_on`], sur une socket liée à `link.listen`.
+    /// Comme [`Config::open_link_on`], avec un lien par voisin, chacun sur une socket liée à son
+    /// `listen`. Une seule socket refusée et aucun lien n'est rendu.
     ///
     /// # Errors
     ///
     /// Une variante de [`LinkError`].
     pub fn open_link(&self, warnings: &mut dyn Write) -> Result<Link, LinkError> {
-        let sockets = std::iter::once_with(|| UdpSocket::bind(self.addresses.listen));
-        self.open_all(&[self.addresses], sockets, warnings)
+        let sockets = self
+            .addresses
+            .iter()
+            .map(|link| UdpSocket::bind(link.listen));
+        self.open_all(&self.addresses, sockets, warnings)
     }
 
-    /// Ouvre le lien sur `socket`, déjà liée ; `link.listen` est alors sans effet. En
+    /// Ouvre le lien d'un nœud à un voisin sur `socket`, déjà liée ; `link.listen` est alors sans
+    /// effet. En
     /// `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le fichier
     /// d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec la
     /// raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
@@ -283,18 +288,22 @@ impl Config {
     /// À appeler avant [`Config::open_journal`] : un journal sans fichier d'époque fait refuser
     /// le lien.
     ///
-    /// `Ok` ne dit ni que le voisin répond, ni qu'il a la même clé partagée : une clé différente
+    /// `Ok` ne dit ni qu'un voisin répond, ni qu'il a la même clé partagée : une clé différente
     /// ne se voit qu'aux [compteurs](Link::counters).
     ///
     /// # Errors
     ///
-    /// Une variante de [`LinkError`]. Aucune trame n'a alors été émise.
+    /// Une variante de [`LinkError`]. Aucune trame n'a alors été émise. À plusieurs voisins,
+    /// [`LinkError::SocketPerNeighbor`], sans toucher au fichier d'époque.
     pub fn open_link_on(
         &self,
         socket: UdpSocket,
         warnings: &mut dyn Write,
     ) -> Result<Link, LinkError> {
-        self.open_all(&[self.addresses], [Ok(socket)], warnings)
+        match self.addresses.as_slice() {
+            [link] => self.open_all(&[*link], [Ok(socket)], warnings),
+            _ => Err(LinkError::SocketPerNeighbor),
+        }
     }
 
     /// Un lien par voisin. `sockets` en rend une par voisin, dans le même ordre. En `aead_psk`,

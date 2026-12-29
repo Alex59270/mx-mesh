@@ -6,9 +6,12 @@ use std::path::PathBuf;
 use matrix::mx_core::NodeId;
 use mx_crypto_link::{KeyId, LinkBudget, Reason, AEAD_OVERHEAD};
 use mx_transport_udp::DEFAULT_PAYLOAD;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 
 use crate::hex;
+use crate::LinkRank;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -26,11 +29,43 @@ struct EncryptionSection {
     reason: Option<String>,
 }
 
+/// `link`, écrit comme une table `[link]` ou comme des tables `[[link]]`.
+pub(crate) enum LinkList {
+    Table(LinkSection),
+    List(Vec<LinkSection>),
+}
+
+// Un `enum` `untagged` perdrait le nom d'une clé inconnue.
+impl<'de> Deserialize<'de> for LinkList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(LinkVisitor)
+    }
+}
+
+struct LinkVisitor;
+
+impl<'de> Visitor<'de> for LinkVisitor {
+    type Value = LinkList;
+
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("une table [link] ou des tables [[link]]")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<LinkList, A::Error> {
+        LinkSection::deserialize(MapAccessDeserializer::new(map)).map(LinkList::Table)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<LinkList, A::Error> {
+        let mut links = Vec::new();
+        while let Some(link) = list.next_element()? {
+            links.push(link);
+        }
+        Ok(LinkList::List(links))
+    }
+}
+
 #[derive(Deserialize)]
-#[serde(
-    deny_unknown_fields,
-    expecting = "une seule table [link], un seul voisin"
-)]
+#[serde(deny_unknown_fields, expecting = "une table de lien")]
 pub(crate) struct LinkSection {
     neighbor: Option<String>,
     listen: Option<String>,
@@ -73,6 +108,19 @@ pub enum LinkSettingError {
     Remote,
     #[error("`link.neighbor` est la clé de ce nœud : donner celle du voisin")]
     SelfNeighbor,
+    #[error("`[[link]]` : aucun lien, il en faut au moins un")]
+    NoLink,
+    #[error("`link.neighbor` : même voisin que le lien {0}")]
+    DuplicateNeighbor(LinkRank),
+    #[error("`link.remote` : même adresse que celui du lien {0}")]
+    DuplicateRemote(LinkRank),
+    #[error("`link.remote` : c'est l'adresse d'écoute du lien {0}")]
+    RemoteIsListen(LinkRank),
+    #[error(
+        "`link.listen` : même port que celui du lien {0} ; un port d'écoute par voisin, une \
+         adresse nulle prenant toutes celles de la machine"
+    )]
+    DuplicateListen(LinkRank),
     #[error("`{0}` : une adresse `IP:port` est attendue")]
     Address(&'static str),
     #[error("`link.listen` et `link.remote` : deux adresses IPv4 ou deux adresses IPv6")]
@@ -160,10 +208,14 @@ fn address(value: Option<String>, field: &'static str) -> Result<SocketAddr, Lin
         .map_err(|_| LinkSettingError::Address(field))
 }
 
+/// Une IPv4 écrite en IPv6 est comparée à son IPv4.
+fn canonical(address: SocketAddr) -> (IpAddr, u16) {
+    (address.ip().to_canonical(), address.port())
+}
+
 /// Vrai si aucun voisin ne peut recevoir à `remote`. La diffusion d'un sous-réseau, qui demande
 /// son masque, n'est pas vue.
 fn cannot_reach(listen: SocketAddr, remote: SocketAddr) -> bool {
-    let canonical = |address: SocketAddr| (address.ip().to_canonical(), address.port());
     let (ip, port) = canonical(remote);
     let broadcast = matches!(ip, IpAddr::V4(ip) if ip.is_broadcast());
     canonical(listen) == (ip, port)
@@ -173,8 +225,16 @@ fn cannot_reach(listen: SocketAddr, remote: SocketAddr) -> bool {
         || broadcast
 }
 
-pub(crate) fn addresses(link: Option<LinkSection>) -> Result<Addresses, LinkSettingError> {
-    let link = required(link, "link.neighbor")?;
+/// Vrai si les deux écoutes ne peuvent pas être ouvertes ensemble : même port, le port 0 à part,
+/// sur la même adresse ou sur une adresse nulle.
+fn same_port(one: SocketAddr, other: SocketAddr) -> bool {
+    let ((one, port), (other, its_port)) = (canonical(one), canonical(other));
+    port != 0
+        && port == its_port
+        && (one == other || one.is_unspecified() || other.is_unspecified())
+}
+
+fn one_link(link: LinkSection) -> Result<Addresses, LinkSettingError> {
     let neighbor = required(link.neighbor, "link.neighbor")?;
     let neighbor = hex::decode(&neighbor)
         .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
@@ -195,4 +255,77 @@ pub(crate) fn addresses(link: Option<LinkSection>) -> Result<Addresses, LinkSett
         listen,
         remote,
     })
+}
+
+fn against_earlier(earlier: &[Addresses], link: &Addresses) -> Result<(), LinkSettingError> {
+    for (other, rank) in earlier.iter().zip(1..) {
+        let rank = LinkRank(rank);
+        if other.neighbor == link.neighbor {
+            return Err(LinkSettingError::DuplicateNeighbor(rank));
+        }
+        if canonical(other.remote) == canonical(link.remote) {
+            return Err(LinkSettingError::DuplicateRemote(rank));
+        }
+        if same_port(other.listen, link.listen) {
+            return Err(LinkSettingError::DuplicateListen(rank));
+        }
+    }
+    Ok(())
+}
+
+/// Les liens lus, au moins un, et comment ils étaient écrits.
+pub(crate) struct Links {
+    pub(crate) addresses: Vec<Addresses>,
+    listed: bool,
+}
+
+/// Un refus, avec le rang du lien quand ils sont écrits en liste.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Refused {
+    pub(crate) rank: Option<LinkRank>,
+    pub(crate) fault: LinkSettingError,
+}
+
+impl Links {
+    /// `fault` au lien `index`, à partir de 0.
+    pub(crate) fn refused(&self, index: usize, fault: LinkSettingError) -> Refused {
+        Refused {
+            rank: self.listed.then_some(LinkRank(index.saturating_add(1))),
+            fault,
+        }
+    }
+}
+
+pub(crate) fn links(link: Option<LinkList>) -> Result<Links, Refused> {
+    let whole = |fault| Refused { rank: None, fault };
+    let link = required(link, "link.neighbor").map_err(whole)?;
+    let (sections, listed) = match link {
+        LinkList::Table(section) => (vec![section], false),
+        LinkList::List(sections) => (sections, true),
+    };
+    if sections.is_empty() {
+        return Err(whole(LinkSettingError::NoLink));
+    }
+    let mut links = Links {
+        addresses: Vec::with_capacity(sections.len()),
+        listed,
+    };
+    for (index, section) in sections.into_iter().enumerate() {
+        let link = one_link(section)
+            .and_then(|link| against_earlier(&links.addresses, &link).map(|()| link))
+            .map_err(|fault| links.refused(index, fault))?;
+        links.addresses.push(link);
+    }
+    // Contre toutes les écoutes, des liens écrits après compris ; la sienne est déjà refusée.
+    for (index, link) in links.addresses.iter().enumerate() {
+        let listening = links
+            .addresses
+            .iter()
+            .position(|other| canonical(other.listen) == canonical(link.remote));
+        if let Some(other) = listening {
+            let fault = LinkSettingError::RemoteIsListen(LinkRank(other.saturating_add(1)));
+            return Err(links.refused(index, fault));
+        }
+    }
+    Ok(links)
 }

@@ -20,8 +20,9 @@ use crate::epoch;
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::hex;
 use crate::rights::{Rights, RightsError};
-use crate::settings::{self, Addresses, Choice, LinkSection, LinkSettingError, TransportSection};
+use crate::settings::{self, Addresses, Choice, LinkList, LinkSettingError, TransportSection};
 use crate::syntax::TomlFault;
+use crate::LinkRank;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,7 +34,7 @@ struct NodeFile {
     tak: Option<TakSection>,
     #[serde(default)]
     transport: TransportSection,
-    link: Option<LinkSection>,
+    link: Option<LinkList>,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +68,13 @@ pub enum ConfigError {
     #[error("configuration refusée, {0}")]
     Syntax(TomlFault),
     #[error(transparent)]
-    Link(#[from] LinkSettingError),
+    Link(LinkSettingError),
+    /// Refus d'un lien écrit dans une liste `[[link]]`.
+    #[error("lien {rank} : {fault}")]
+    LinkAt {
+        rank: LinkRank,
+        fault: LinkSettingError,
+    },
     #[error("la clé partagée {path:?} ne fait pas 32 octets")]
     KeyLength { path: PathBuf },
     #[error(
@@ -186,6 +193,22 @@ fn unresolved_advice(kind: io::ErrorKind) -> String {
     )
 }
 
+impl From<LinkSettingError> for ConfigError {
+    fn from(fault: LinkSettingError) -> Self {
+        Self::Link(fault)
+    }
+}
+
+impl From<settings::Refused> for ConfigError {
+    fn from(refused: settings::Refused) -> Self {
+        let fault = refused.fault;
+        match refused.rank {
+            Some(rank) => Self::LinkAt { rank, fault },
+            None => Self::Link(fault),
+        }
+    }
+}
+
 /// Configuration d'un nœud, jugée avec les fichiers qu'elle désigne.
 #[derive(Debug)]
 pub struct Config {
@@ -203,7 +226,8 @@ pub struct Config {
     pub(crate) tak: Option<CotClientConfig>,
     pub(crate) publish: bool,
     pub(crate) mode: Mode,
-    pub(crate) addresses: Addresses,
+    /// Un par voisin, au moins un, dans l'ordre du fichier.
+    pub(crate) addresses: Vec<Addresses>,
     /// Octets d'une trame mx, écrits dans `matrix.transport.frame_bytes` ou le budget du lien.
     #[cfg_attr(
         not(target_os = "linux"),
@@ -261,7 +285,7 @@ impl Config {
     ///
     /// `Ok` ne dit ni que le serveur TAK répond, acceptera le certificat ou que les certificats
     /// sont encore valides, ni que le journal s'ouvrira : il n'est pas lu. Il ne dit pas non plus
-    /// que le voisin répond ou a la même clé partagée, ni que le fichier d'époque est sain : il
+    /// qu'un voisin répond ou a la même clé partagée, ni que le fichier d'époque est sain : il
     /// n'est pas lu.
     ///
     /// # Errors
@@ -283,9 +307,9 @@ impl Config {
         })?;
         let directory = absolute.as_path();
         let mut file: NodeFile = toml::from_str(text)
-            .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error)))?;
+            .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error).in_link(text)))?;
         let choice = settings::choice(file.transport)?;
-        let addresses = settings::addresses(file.link)?;
+        let links = settings::links(file.link)?;
 
         // `matrix` ouvre l'identité depuis le dossier courant : le chemin est complété ici.
         let mut identity = None;
@@ -318,8 +342,12 @@ impl Config {
         let frame_bytes = written.map_or(budget, |bytes| usize::try_from(bytes).unwrap_or(budget));
         let identity = identity.ok_or(ConfigError::MissingIdentity)?;
         let public_key = public_key(&identity)?;
-        if addresses.neighbor.0 == public_key.0 {
-            return Err(LinkSettingError::SelfNeighbor.into());
+        let own = links
+            .addresses
+            .iter()
+            .position(|link| link.neighbor.0 == public_key.0);
+        if let Some(index) = own {
+            return Err(links.refused(index, LinkSettingError::SelfNeighbor).into());
         }
 
         let journal = directory.join(&file.journal);
@@ -362,7 +390,7 @@ impl Config {
             tak,
             publish,
             mode,
-            addresses,
+            addresses: links.addresses,
             frame_bytes,
         })
     }
@@ -376,10 +404,11 @@ impl Config {
         }
     }
 
-    /// Voisin du lien, à donner à [`Config::assemble`].
+    /// Les voisins des liens, au moins un, dans l'ordre du fichier, à donner à
+    /// [`Config::assemble`].
     #[must_use]
-    pub fn neighbor(&self) -> NodeId {
-        self.addresses.neighbor
+    pub fn neighbors(&self) -> Vec<NodeId> {
+        self.addresses.iter().map(|link| link.neighbor).collect()
     }
 
     /// Chemin absolu du journal, complété par le dossier de la configuration.
