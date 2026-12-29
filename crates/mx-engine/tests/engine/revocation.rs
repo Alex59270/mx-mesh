@@ -593,9 +593,8 @@ fn a_revoked_node_restarts_its_clock_above_the_obs_it_removes() {
 
 #[test]
 fn a_removal_that_fails_at_boot_fails_the_event_and_is_retried() {
-    let store = FlakyStore::new(Rc::default());
+    let mut store = FlakyStore::new(Rc::default());
     let fail_remove = store.fail_remove.clone();
-    let mut store = store;
     let obs = obs_at(REFERENCE_SEED, OBS, BASE + 100, vec![1]);
     store
         .insert(verified(&obs, REFERENCE_SEED))
