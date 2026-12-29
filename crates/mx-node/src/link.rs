@@ -154,19 +154,24 @@ impl Link {
     pub fn budget(&self) -> LinkBudget {
         self.links
             .links()
-            .map(Kind::budget)
+            .map(|(_, link)| link.budget())
             .min_by_key(|budget| budget.0)
             .unwrap_or(LinkBudget(0))
     }
 
-    /// Compteurs du lien vers le premier voisin seulement.
+    /// Compteurs du lien vers `neighbor` seul, `None` si ce n'est pas un voisin.
     #[must_use]
-    pub fn counters(&self) -> LinkCounters {
+    pub fn counters(&self, neighbor: NodeId) -> Option<LinkCounters> {
+        self.each_counters()
+            .find(|(id, _)| *id == neighbor)
+            .map(|(_, counters)| counters)
+    }
+
+    /// Les compteurs de chaque lien, avec son voisin.
+    pub(crate) fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_ {
         self.links
             .links()
-            .next()
-            .map(Kind::counters)
-            .unwrap_or_default()
+            .map(|(neighbor, link)| (neighbor, link.counters()))
     }
 }
 

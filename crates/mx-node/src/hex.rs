@@ -23,3 +23,10 @@ fn value(digit: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+/// Les 8 premiers chiffres d'une clé, pour désigner un voisin.
+#[cfg(target_os = "linux")]
+pub(crate) fn short(key: &[u8; 32]) -> String {
+    let [a, b, c, d, ..] = *key;
+    encode(&[a, b, c, d])
+}

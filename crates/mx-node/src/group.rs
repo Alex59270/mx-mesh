@@ -29,8 +29,8 @@ impl<T> Group<T> {
         }
     }
 
-    pub(crate) fn links(&self) -> impl Iterator<Item = &T> {
-        self.links.iter().map(|(_, link)| link)
+    pub(crate) fn links(&self) -> impl Iterator<Item = (NodeId, &T)> {
+        self.links.iter().map(|(neighbor, link)| (*neighbor, link))
     }
 }
 

@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::epoch::{Disk, SystemDisk};
@@ -316,4 +316,36 @@ fn several_external_links_warn_once() {
     let warnings = String::from_utf8(warnings).expect("texte");
     assert_eq!(warnings.lines().count(), 1, "{warnings}");
     assert!(!node.epoch_file().exists());
+}
+
+#[test]
+fn each_neighbor_has_its_own_counters() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let listening: Vec<_> = neighbors
+        .listening()
+        .map(|it| it.expect("socket"))
+        .collect();
+    let listen = listening[1].local_addr().expect("adresse");
+    let sockets = listening.into_iter().map(Ok);
+    let mut link = node
+        .config
+        .open_all(&neighbors.addresses, sockets, &mut io::sink())
+        .expect("liens");
+    // Une trame d'un octet du deuxième voisin : mal formée pour son seul lien.
+    neighbors.sockets[1].send_to(&[0], listen).expect("envoi");
+    let second = neighbors.addresses[1].neighbor;
+    let malformed = |link: &Link, neighbor| {
+        let counters = link.counters(neighbor).expect("voisin");
+        counters.encrypted.expect("chiffré").malformed
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while malformed(&link, second) == 0 {
+        assert!(link.poll_recv().is_none());
+        assert!(Instant::now() < deadline, "rien reçu");
+    }
+    for (rank, address) in neighbors.addresses.iter().enumerate() {
+        let expected = u64::from(rank == 1);
+        assert_eq!(malformed(&link, address.neighbor), expected, "{rank}");
+    }
+    assert_eq!(link.counters(NodeId([99; 32])), None);
 }

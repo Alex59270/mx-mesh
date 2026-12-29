@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use common::{hex, key, pem, seed, trial, write, NODE_B, PSK};
+use common::{hex, key, pem, seed, trial, write, NODE_A, NODE_B, PSK};
 use matrix::mx_core::{Millis, NodeId, UnixMillis};
 use matrix::ports::{Destination, Frame, Transport, TransportError};
 use matrix::{HostTime, Notice};
@@ -43,6 +43,14 @@ impl Transport for Shared {
 struct Running {
     assembled: Assembled<Shared, RedbStore, fn() -> UnixMillis>,
     link: Shared,
+}
+
+fn node_a() -> NodeId {
+    NodeId(key(NODE_A).0)
+}
+
+fn node_b() -> NodeId {
+    NodeId(key(NODE_B).0)
 }
 
 fn clock() -> UnixMillis {
@@ -176,7 +184,7 @@ fn two_nodes_made_by_the_command_exchange_cot_writes_over_udp_and_after_a_restar
     let mut a = start(&dir_a, UdpSocket::bind(listen).expect("même port"));
     assert_eq!(epoch(&dir_a), "1");
     assert!(carries(&mut a, &mut b, "apres"));
-    let counters = b.link.0.borrow().counters();
+    let counters = b.link.0.borrow().counters(node_a()).expect("voisin");
     let encrypted = counters.encrypted.expect("lien chiffré");
     assert_eq!((encrypted.replayed, encrypted.unauthenticated), (0, 0));
 }
@@ -204,7 +212,7 @@ fn with_two_different_keys_nothing_passes_and_the_counter_says_it() {
     let mut a = start(&essai.join("a"), first);
     let mut b = start(&essai.join("b"), second);
     assert!(!carries(&mut a, &mut b, "de-a"));
-    let counters = b.link.0.borrow().counters();
+    let counters = b.link.0.borrow().counters(node_a()).expect("voisin");
     assert!(counters.encrypted.expect("lien chiffré").unauthenticated > 0);
 }
 
@@ -366,7 +374,8 @@ fn an_external_link_warns_once_at_each_opening_with_its_reason() {
              \"radio\\nWARN faux\"\n"
         );
         assert_eq!(link.budget(), LinkBudget(1_232));
-        assert_eq!(link.counters().encrypted, None);
+        let counters = link.counters(node_b()).expect("voisin");
+        assert_eq!(counters.encrypted, None);
         assert_eq!(config(&dir).encryption(), "external");
     }
     assert!(!dir.join("link.epoch").exists());
@@ -442,14 +451,16 @@ fn both_links_send_receive_and_count() {
         let deadline = Instant::now() + Duration::from_secs(10);
         let received = loop {
             let received = link.poll_recv().map(|(_, frame)| frame.bytes.len());
-            let discarded = link.counters().encrypted.map_or(0, |c| c.unauthenticated);
+            let counters = link.counters(node_b()).expect("voisin");
+            let discarded = counters.encrypted.map_or(0, |c| c.unauthenticated);
             if received.is_some() || discarded > 0 {
                 break received;
             }
             assert!(Instant::now() < deadline, "rien reçu");
         };
         assert_eq!(received, chooses_external.then_some(50));
-        assert_eq!(link.counters().udp.foreign_datagrams, 1);
+        let counters = link.counters(node_b()).expect("voisin");
+        assert_eq!(counters.udp.foreign_datagrams, 1);
     }
 }
 

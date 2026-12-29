@@ -318,9 +318,10 @@ fn a_failed_send_is_shown() {
         String::from_utf8(report).expect("UTF-8"),
         format!(
             "mx-node : voisin {} : rien reçu depuis le démarrage (0 s)\n\
-             mx-node : trame non envoyée au voisin : destinataire injoignable ; vérifier \
+             mx-node : trame non envoyée au voisin {} : destinataire injoignable ; vérifier \
              `link.remote` dans \"node.toml\" et le réseau\n\
              mx-node : arrêt demandé : client TAK puis nœud\nmx-node : arrêté\n",
+            b_short(),
             b_short()
         )
     );
@@ -561,8 +562,8 @@ fn the_system_host_gives_the_boot_time_clock() {
 }
 
 impl Counted for Wire {
-    fn counters(&self) -> LinkCounters {
-        LinkCounters::default()
+    fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_ {
+        std::iter::empty()
     }
 }
 
