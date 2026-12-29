@@ -1013,11 +1013,18 @@ L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit p
 serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
 
 **Objet absent après un redémarrage** (#591). Rien ne part avant le premier `step` du nœud, qui
-ne republie que les valeurs admises. Le journal ne garde qu'une `obs` par objet : une observation
-valide, plus ancienne qu'une autre écartée et reçue après elle, n'y entre pas tant que l'écartée y
-reste. Sous un retrait du droit d'écriture, elle ne vit qu'en mémoire et se perd au redémarrage.
-Sous une révocation, le nœud enlève l'écartée (D-235) : la plus ancienne, reçue avant cela, ne
-revient que d'un voisin qui l'a encore. Rien d'écarté ne part, mais l'objet reste absent jusqu'à sa
+ne republie que les valeurs admises. La borne des références (1 024 par défaut) compte aussi les
+objets écartés, donc un objet admis peut manquer à ce démarrage (limite antérieure à #591) : après
+une révocation, le nœud ayant enlevé leurs observations de son journal, il part au démarrage suivant
+si la place suffit alors ; sous un retrait du droit d'écriture ou une expiration d'enrôlement, elles
+y restent, et il peut manquer encore jusqu'à leur `stale`.
+
+Le journal ne garde qu'une `obs` par objet : une observation valide, plus ancienne qu'une autre
+écartée et reçue après elle, n'y entre pas tant que l'écartée y reste. Sous un retrait du droit
+d'écriture ou une expiration d'enrôlement, reçue une fois l'autre écartée, elle est publiée mais ne
+vit qu'en mémoire, et se perd au redémarrage ; reçue avant, elle n'a été ni publiée ni gardée. Sous
+une révocation, le nœud enlève l'écartée (D-235) : la plus ancienne, reçue avant cela, ne revient
+que d'un voisin qui l'a encore. Rien d'écarté ne part, mais l'objet reste absent jusqu'à sa
 prochaine observation.
 
 **Contenu à l'UID d'un autre objet** (#588) : acceptée pour le MVP (utilisateur, 2026-12-28).

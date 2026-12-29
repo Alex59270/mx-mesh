@@ -163,14 +163,21 @@
 //! valeur du journal que le registre admet, donc sans celles qu'une révocation, un retrait du
 //! droit d'écriture ou l'expiration d'un enrôlement écarte, et ce sont elles qui partent. Avec
 //! `Engine`, de même à la première sortie réussie, dont l'hôte passe les `Action::Publish` à
-//! `Adapter::publish`.
+//! `Adapter::publish`. La borne des références ([`CotLimits::tracked_uids`], 1 024 par défaut)
+//! compte aussi les objets écartés, donc un objet admis peut manquer à ce démarrage (limite
+//! antérieure à #591) : après une révocation, le nœud ayant enlevé leurs observations de son
+//! journal, il part au démarrage suivant si la place suffit alors ; sous un retrait du droit
+//! d'écriture ou une expiration d'enrôlement, elles y restent, et il peut manquer encore jusqu'à
+//! leur `stale`.
 //!
 //! **Objet absent après un redémarrage.** Le journal ne garde qu'une observation par objet. Une
 //! observation valide, plus ancienne qu'une autre écartée et reçue après elle, n'y entre pas tant
-//! que l'écartée y reste. Sous un retrait du droit d'écriture, elle est publiée mais ne vit qu'en
-//! mémoire, et se perd au redémarrage. Sous une révocation, le nœud enlève l'écartée de son
-//! journal : la plus ancienne, reçue avant cela, ne revient que d'un voisin qui l'a encore. Rien
-//! d'écarté ne part, mais l'objet reste absent jusqu'à sa prochaine observation.
+//! que l'écartée y reste. Sous un retrait du droit d'écriture ou une expiration d'enrôlement,
+//! reçue une fois l'autre écartée, elle est publiée mais ne vit qu'en mémoire, et se perd au
+//! redémarrage ; reçue avant, elle n'a été ni publiée ni gardée. Sous une révocation, le nœud
+//! enlève l'écartée de son journal : la plus ancienne, reçue avant cela, ne revient que d'un
+//! voisin qui l'a encore. Rien d'écarté ne part, mais l'objet reste absent jusqu'à sa prochaine
+//! observation.
 //!
 //! # Serveurs
 //!
