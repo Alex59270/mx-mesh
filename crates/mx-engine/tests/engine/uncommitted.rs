@@ -110,14 +110,18 @@ fn what_a_received_operation_leaves_uncommitted_follows_its_class_and_priority()
     }
 }
 
-/// Ce qui presse le plus l'emporte, quel que soit l'ordre d'arrivée.
-#[test]
-fn the_most_urgent_change_wins() {
-    let ops = [
+/// Une `obs`, une `obs` `Flash` puis un `state` : de la moins pressée à la plus pressée.
+fn rising_urgency() -> [Operation; 3] {
+    [
         operation(OBS, Priority::Routine, 1, vec![1]),
         operation("/t1/c42/obs/track/b", Priority::Flash, 2, vec![1]),
         operation(STATE, Priority::Routine, 3, set(b"v")),
-    ];
+    ]
+}
+
+#[test]
+fn a_more_urgent_change_raises_what_is_left_uncommitted() {
+    let ops = rising_urgency();
     let mut engine = engine_on(MemStore::new());
     for (op, expected) in
         ops.iter()
@@ -126,6 +130,11 @@ fn the_most_urgent_change_wins() {
         receive(&mut engine, op);
         assert_eq!(engine.uncommitted(), expected);
     }
+}
+
+#[test]
+fn a_less_urgent_change_does_not_lower_what_is_left_uncommitted() {
+    let ops = rising_urgency();
     let mut engine = engine_on(MemStore::new());
     for op in ops.iter().rev() {
         receive(&mut engine, op);

@@ -749,54 +749,68 @@ mod tests {
     /// La première synchronisation est celle du lot, la seconde celle qui le fait porter aux deux
     /// validations : sur l'échec de l'une comme de l'autre, `commit` échoue, les fois suivantes
     /// aussi, et le fichier relu porte l'ancienne ligne ou la nouvelle.
-    #[test]
-    fn a_failed_commit_stays_failed_and_leaves_a_journal_that_opens() {
-        for allowed in [0, 1] {
-            let (mut store, disk, syncs_left) = failing();
-            let (old, new) = (observation(10), observation(20));
-            assert_eq!(store.insert(old.clone()), Ok(Inserted::New));
-            assert_eq!(store.commit(), Ok(()));
+    fn check_that_a_failed_commit_stays_failed(allowed: usize) {
+        let (mut store, disk, syncs_left) = failing();
+        let (old, new) = (observation(10), observation(20));
+        assert_eq!(store.insert(old.clone()), Ok(Inserted::New));
+        assert_eq!(store.commit(), Ok(()));
 
-            syncs_left.store(allowed, Ordering::Relaxed);
-            assert_eq!(store.insert(new.clone()), Ok(Inserted::New));
-            for _ in 0..2 {
-                let refused = store.commit();
-                assert!(
-                    matches!(refused, Err(StoreError::Backend(_))),
-                    "{allowed} : {refused:?}"
-                );
-                syncs_left.store(usize::MAX, Ordering::Relaxed);
-            }
-            assert_eq!(store.latest_obs(old.op().id()), Ok(Some(new.clone())));
-            let held = reopened(&disk, &format!("commit-{allowed}"), &old);
-            assert!(
-                held == Some(old) || held == Some(new),
-                "{allowed} : {held:?}"
-            );
-        }
-    }
-
-    /// Un retrait dont la validation échoue, à l'une ou l'autre synchronisation : l'`obs` reste
-    /// absente des lectures, et le fichier relu la porte encore ou ne la porte plus.
-    #[test]
-    fn a_failed_commit_of_a_removal_leaves_a_journal_that_opens() {
-        for allowed in [0, 1] {
-            let (mut store, disk, syncs_left) = failing();
-            let kept = observation(10);
-            assert_eq!(store.insert(kept.clone()), Ok(Inserted::New));
-            assert_eq!(store.commit(), Ok(()));
-
-            syncs_left.store(allowed, Ordering::Relaxed);
-            assert_eq!(store.remove_obs(kept.op().id()), Ok(()));
+        syncs_left.store(allowed, Ordering::Relaxed);
+        assert_eq!(store.insert(new.clone()), Ok(Inserted::New));
+        for _ in 0..2 {
             let refused = store.commit();
             assert!(
                 matches!(refused, Err(StoreError::Backend(_))),
                 "{allowed} : {refused:?}"
             );
-            assert_eq!(store.latest_obs(kept.op().id()), Ok(None));
-            let held = reopened(&disk, &format!("removal-{allowed}"), &kept);
-            assert!(held.is_none() || held == Some(kept), "{allowed} : {held:?}");
+            syncs_left.store(usize::MAX, Ordering::Relaxed);
         }
+        assert_eq!(store.latest_obs(old.op().id()), Ok(Some(new.clone())));
+        let held = reopened(&disk, &format!("commit-{allowed}"), &old);
+        assert!(
+            held == Some(old) || held == Some(new),
+            "{allowed} : {held:?}"
+        );
+    }
+
+    #[test]
+    fn a_commit_failing_at_the_first_sync_stays_failed_and_leaves_a_journal_that_opens() {
+        check_that_a_failed_commit_stays_failed(0);
+    }
+
+    #[test]
+    fn a_commit_failing_at_the_second_sync_stays_failed_and_leaves_a_journal_that_opens() {
+        check_that_a_failed_commit_stays_failed(1);
+    }
+
+    /// Un retrait dont la validation échoue, à l'une ou l'autre synchronisation : l'`obs` reste
+    /// absente des lectures, et le fichier relu la porte encore ou ne la porte plus.
+    fn check_that_a_failed_removal_leaves_a_journal_that_opens(allowed: usize) {
+        let (mut store, disk, syncs_left) = failing();
+        let kept = observation(10);
+        assert_eq!(store.insert(kept.clone()), Ok(Inserted::New));
+        assert_eq!(store.commit(), Ok(()));
+
+        syncs_left.store(allowed, Ordering::Relaxed);
+        assert_eq!(store.remove_obs(kept.op().id()), Ok(()));
+        let refused = store.commit();
+        assert!(
+            matches!(refused, Err(StoreError::Backend(_))),
+            "{allowed} : {refused:?}"
+        );
+        assert_eq!(store.latest_obs(kept.op().id()), Ok(None));
+        let held = reopened(&disk, &format!("removal-{allowed}"), &kept);
+        assert!(held.is_none() || held == Some(kept), "{allowed} : {held:?}");
+    }
+
+    #[test]
+    fn a_removal_failing_at_the_first_sync_leaves_a_journal_that_opens() {
+        check_that_a_failed_removal_leaves_a_journal_that_opens(0);
+    }
+
+    #[test]
+    fn a_removal_failing_at_the_second_sync_leaves_a_journal_that_opens() {
+        check_that_a_failed_removal_leaves_a_journal_that_opens(1);
     }
 
     /// Même quand les changements qui suivent ne laissent plus rien à écrire : un `Ok` ferait
@@ -817,19 +831,39 @@ mod tests {
         );
     }
 
-    /// Sans rien en attente, rien n'est écrit : un support qui refuse tout ne le voit pas. Une
-    /// `obs` retirée avant d'avoir été écrite ne laisse rien en attente.
-    #[test]
-    fn a_commit_with_nothing_to_write_does_not_touch_the_support() {
+    /// Sans rien en attente après `prepare`, `commit` n'écrit rien : un support qui refuse tout ne
+    /// le voit pas.
+    fn check_that_a_commit_leaves_the_support_alone(prepare: fn(&mut RedbStore), case: &str) {
         let (mut store, _, syncs_left) = failing();
-        let op = observation(10);
         syncs_left.store(0, Ordering::Relaxed);
-        assert_eq!(store.commit(), Ok(()), "journal neuf");
-        assert_eq!(store.remove_obs(op.op().id()), Ok(()));
-        assert_eq!(store.commit(), Ok(()), "rien à enlever");
-        assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
-        assert_eq!(store.remove_obs(op.op().id()), Ok(()));
-        assert_eq!(store.commit(), Ok(()), "jamais écrite");
+        prepare(&mut store);
+        assert_eq!(store.commit(), Ok(()), "{case}");
+    }
+
+    #[test]
+    fn a_commit_on_a_new_journal_does_not_touch_the_support() {
+        check_that_a_commit_leaves_the_support_alone(|_| {}, "journal neuf");
+    }
+
+    #[test]
+    fn a_commit_after_removing_an_absent_observation_does_not_touch_the_support() {
+        check_that_a_commit_leaves_the_support_alone(
+            |store| assert_eq!(store.remove_obs(observation(10).op().id()), Ok(())),
+            "rien à enlever",
+        );
+    }
+
+    /// Une `obs` retirée avant d'avoir été écrite ne laisse rien en attente.
+    #[test]
+    fn a_commit_after_removing_an_unwritten_observation_does_not_touch_the_support() {
+        check_that_a_commit_leaves_the_support_alone(
+            |store| {
+                let op = observation(10);
+                assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+                assert_eq!(store.remove_obs(op.op().id()), Ok(()));
+            },
+            "jamais écrite",
+        );
     }
 
     /// Après une validation réussie, plus rien n'attend.

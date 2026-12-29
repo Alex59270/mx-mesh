@@ -622,17 +622,23 @@ fn an_alert_already_sent_stays_sent_when_its_commit_fails() {
 }
 
 #[test]
-fn shutdown_commits_the_pending_observations_and_only_then_stops() {
+fn shutdown_commits_the_pending_observations() {
     let mut pending = alone();
     pending.write_and_step("obs", Priority::Routine, 0);
     pending.node.shutdown(at(10)).expect("arrêt");
     assert_eq!(pending.commits(), 1);
+}
 
+#[test]
+fn shutdown_with_nothing_pending_asks_no_commit() {
     let mut idle = alone();
     idle.node.step(at(0)).expect("pas");
     idle.node.shutdown(at(10)).expect("arrêt");
     assert_eq!(idle.commits(), 0);
+}
 
+#[test]
+fn a_failed_commit_at_shutdown_leaves_published_what_was_already_returned() {
     let mut failing = alone();
     failing.write_and_step("obs", Priority::Routine, 0);
     *failing.faults.borrow_mut() = Fault::Commits;
