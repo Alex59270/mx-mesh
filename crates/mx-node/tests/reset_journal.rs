@@ -109,7 +109,7 @@ fn the_old_journal_is_kept_named_and_the_epoch_only_goes_up() {
     assert_eq!(code, Some(0), "{stderr}");
     let kept = dir.join("journal.redb.damaged-1");
     assert_eq!(std::fs::read(&kept).expect("ancien"), DAMAGED);
-    assert!(stdout.contains(&kept.display().to_string()), "{stdout}");
+    assert!(stdout.contains(&format!("{kept:?}")), "{stdout}");
     assert!(stdout.contains("AUCUNE opération _mx reprise"), "{stdout}");
     for said in LOSSES {
         assert!(stdout.contains(said), "{said} : {stdout}");
