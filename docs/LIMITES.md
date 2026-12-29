@@ -979,7 +979,8 @@ Une `obs` que plus aucun nœud n'a reste perdue (D-235).
 
 Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
 traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
-l'hôte avec un journal `redb` : 5,5 s pour 1 000 `obs` à enlever (`docs/RESULTATS.md`).
+l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
+(`docs/RESULTATS.md`).
 
 ---
 

@@ -5494,12 +5494,17 @@ Sur la carte, aucune des deux passes ne redémarre le nœud : le retrait au dém
 mesuré.
 
 **Durée du premier événement après une coupure**, sur l'hôte (profil `release`, journal `redb` sur
-disque, `ext4`), test jetable non versé, médiane de 6 exécutions sur une seule machine chargée :
+disque, `ext4`), test jetable non versé, médiane de 6 exécutions sur une seule machine chargée.
+D'autres calculs tournaient en même temps sur 3 processeurs : ces durées sont un ordre de grandeur,
+pas une référence.
 
 | `obs` à enlever | premier événement | démarrage suivant, plus rien à enlever |
 |---:|---:|---:|
 | 100 | 0,54 s | moins de 0,2 ms |
 | 1 000 | 5,5 s | moins de 0,2 ms |
+
+Les 6 exécutions, triées : 480, 515, 515, 560, 561 et 569 ms pour 100 `obs` ; 5,29, 5,42, 5,45,
+5,47, 5,53 et 5,53 s pour 1 000.
 
 Chaque retrait fait ses deux validations `redb`, soit environ 5,5 ms ici. Ce travail n'est pas
 borné, et un recalcul immédiat après une révocation reçue en marche fait les mêmes écritures
