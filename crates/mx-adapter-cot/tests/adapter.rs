@@ -526,6 +526,10 @@ fn the_default_limits_are_1024_uids_and_256_queued_observations() {
 struct Broken;
 
 impl Store for Broken {
+    fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
+        Err(StoreError::Corrupted)
+    }
+
     fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
         Err(StoreError::Corrupted)
     }

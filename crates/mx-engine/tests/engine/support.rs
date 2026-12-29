@@ -385,6 +385,13 @@ impl FlakyStore {
 }
 
 impl Store for FlakyStore {
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        if self.fail.get() {
+            return Err(StoreError::Corrupted);
+        }
+        self.inner.remove_obs(entity)
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         if self.fail.get() {
             return Err(StoreError::Corrupted);
@@ -452,6 +459,10 @@ pub(crate) struct CountingStore {
 }
 
 impl Store for CountingStore {
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        self.inner.remove_obs(entity)
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         self.inner.insert(op)
     }

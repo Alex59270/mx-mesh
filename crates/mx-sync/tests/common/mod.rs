@@ -250,6 +250,10 @@ impl<'a> Counting<'a> {
 }
 
 impl Store for Counting<'_> {
+    fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
+        unreachable!("la réconciliation ne modifie pas le journal")
+    }
+
     fn insert(&mut self, _op: VerifiedOp) -> Result<Inserted, StoreError> {
         unreachable!("la réconciliation ne modifie pas le journal")
     }
