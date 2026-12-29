@@ -270,7 +270,12 @@ fn a_taken_socket_takes_no_epoch_and_leaves_the_file_free() {
         let taken = UdpSocket::bind("127.0.0.1:0").expect("socket");
         neighbors.addresses[2].listen = taken.local_addr().expect("adresse");
         let refused = neighbors.open(&node).map(drop);
-        assert_eq!(refused, Err(LinkError::Socket(io::ErrorKind::AddrInUse)));
+        let expected = LinkError::Socket {
+            link: Some(LinkRank(3)),
+            listen: neighbors.addresses[2].listen,
+            cause: io::ErrorKind::AddrInUse,
+        };
+        assert_eq!(refused, Err(expected));
         assert_eq!(fs::read(node.epoch_file()).ok(), before);
         drop(taken);
         // Un port neuf : un test en parallèle peut avoir pris celui qui vient d'être rendu.

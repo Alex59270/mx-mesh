@@ -331,7 +331,12 @@ fn open_link_binds_the_listen_address() {
     let taken = reserved();
     set(&dir, "listen", &format!("\"{}\"", address(&taken)));
     let refused = config(&dir).open_link(&mut io::sink()).expect_err("refus");
-    assert_eq!(refused, LinkError::Socket(io::ErrorKind::AddrInUse));
+    let expected = LinkError::Socket {
+        link: None,
+        listen: address(&taken),
+        cause: io::ErrorKind::AddrInUse,
+    };
+    assert_eq!(refused, expected);
     drop(taken);
     config(&dir).open_link(&mut io::sink()).expect("lien");
 }

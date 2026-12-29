@@ -33,7 +33,7 @@ pub use config::{Config, ConfigError, TakFix};
 pub use create::{create, system_entropy, CreateError};
 pub use epoch::EpochFileError;
 pub use files::FileError;
-pub use link::{Link, LinkCounters, LinkError};
+pub use link::{Link, LinkCounters, LinkError, LinkRank};
 pub use node::{AssembleError, Assembled};
 #[cfg(target_os = "linux")]
 pub use report::Report;
