@@ -91,6 +91,26 @@ impl MemStore {
         }
     }
 
+    /// Retire des index l'`obs` `id` de `entity`, hors `latest_obs`.
+    fn forget_obs(&mut self, entity: &EntityName, id: OpId) {
+        let Some(forgotten) = self.ops.remove(&id) else {
+            return;
+        };
+        self.op_ids.remove(&id);
+        let hlc = forgotten.op().hlc();
+        let key = SyncKey { hlc, id };
+        self.keys.remove(&key);
+        if forgotten.op().id().cell() != RESERVED_CELL {
+            self.priority_index_mut(forgotten.op().priority())
+                .remove(&key);
+        }
+        let author = forgotten.op().author();
+        if let Some(entities) = self.author_entities.get_mut(&author) {
+            entities.remove(entity);
+        }
+        self.remove_author_obs_hlc(author, hlc);
+    }
+
     fn add_author_obs_hlc(&mut self, author: PublicKey, hlc: Hlc) {
         let entry = self
             .author_obs_hlcs
@@ -139,24 +159,7 @@ impl Store for MemStore {
                 if self.obs_rank(&current).is_some_and(|latest| latest >= rank) {
                     return Ok(Inserted::AlreadyPresent);
                 }
-                if let Some(superseded) = self.ops.remove(&current) {
-                    self.op_ids.remove(&current);
-                    let prev_hlc = superseded.op().hlc();
-                    let prev_key = SyncKey {
-                        hlc: prev_hlc,
-                        id: current,
-                    };
-                    self.keys.remove(&prev_key);
-                    if superseded.op().id().cell() != RESERVED_CELL {
-                        self.priority_index_mut(superseded.op().priority())
-                            .remove(&prev_key);
-                    }
-                    let prev_author = superseded.op().author();
-                    if let Some(entities) = self.author_entities.get_mut(&prev_author) {
-                        entities.remove(&entity);
-                    }
-                    self.remove_author_obs_hlc(prev_author, prev_hlc);
-                }
+                self.forget_obs(&entity, current);
             }
             self.latest_obs.insert(entity.clone(), id);
             self.add_author_obs_hlc(author, hlc);
@@ -219,6 +222,13 @@ impl Store for MemStore {
             .get(entity)
             .and_then(|id| self.ops.get(id))
             .cloned())
+    }
+
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        if let Some(current) = self.latest_obs.remove(entity) {
+            self.forget_obs(entity, current);
+        }
+        Ok(())
     }
 
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {

@@ -63,6 +63,11 @@ struct MinimalStore {
 }
 
 impl Store for MinimalStore {
+    fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
+        // Comme `latest_obs` : ce journal ne retient aucune `obs`.
+        Ok(())
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         let id = op.id();
         if self.ops.contains_key(&id) {

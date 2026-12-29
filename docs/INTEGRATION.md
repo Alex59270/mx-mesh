@@ -564,10 +564,20 @@ for notice in node.step(clock())? {
 Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de même. Ce que le
 serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
 
+**Observation retirée par une révocation** (D-235) : le nœud l'enlève de son journal, et range une
+`obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
+`remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
+événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue ; de même au
+démarrage tant que le journal ne se lit pas ou que le retrait à achever échoue. Avec `Engine`, un
+`LinkDown` ainsi rejeté est à renvoyer. `matrix::Node` reste arrêté même si le support guérit :
+assemblez-en un neuf. Après un arrêt entre la révocation et le retrait, le premier événement
+l'achève, après avoir parcouru toutes les entités des clés révoquées. Aucun effacement des octets
+sur le support n'est promis.
+
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
-le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
+ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever, et l'hôte ne reçoit aucun
+`Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
 et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,
@@ -1062,6 +1072,12 @@ restent `enabled: false` par défaut).
   remise à zéro, `path.new`. Le dossier doit être ouvrable en lecture. Un fichier absent donne un
   journal neuf, sans erreur : ne supprimez pas le journal pour « réparer ». Une base `redb` sans
   aucune table est remplie par `open` de la même façon.
+- **Droits des fichiers du journal**, sous Unix : un journal neuf et `path.lock` sont créés en 0600
+  (moins si l'`umask` en retire au propriétaire). Un journal existant garde ses droits : s'il est
+  plus ouvert, faites `chmod 600` sur lui et sur les `path.damaged-N`. Un `path.lock` existant est
+  ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
+  ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
+  fichier ordinaire rend `RedbOpenError::LockNotAFile`.
 - **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.

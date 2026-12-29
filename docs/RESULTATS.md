@@ -4913,9 +4913,11 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   seulement (test des signes, p = 0,65 : écart compatible avec le hasard). Des deux côtés, les
   600 exécutions échouent si et seulement si `a` a écrit sur une écriture retirée. Les autres
   lignes du tableau n'ont pas été remesurées.
-- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
-  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
-  est couvert par `#521` (L-32).
+- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), les 30
+  graines finissent d'accord depuis que le journal enlève l'`obs` retirée (D-235, `#592` ; 24 sans
+  accord avant). À 22 graines un nœud honnête l'a encore et tous la publient ; aux graines 6, 8, 10,
+  13, 17, 21, 25 et 30 plus aucun ne l'a et aucun n'en publie. `t_converge` 34 / 95 s, octets émis
+  78 378 / 83 740 (médiane / p99).
 - Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
   parvenue.
 
@@ -5494,4 +5496,62 @@ la mémoire, un noyau à moins de 1 000 Hz (l'attente de 20 ms y est arrondie au
 
 ```sh
 PASSES=3 PASSES_REPOS=2 bash scripts/mesures-638.sh 0ffe545 7050000 target/mesures/638
+```
+
+## Retrait de l'`obs` révoquée : Flash, pile et démarrage (#592, avant `b742a18`)
+
+Après : le code de la chaîne de #592 (port, moteur, démarrage). Les deux arbres sont extraits à des
+chemins de même longueur.
+
+| classe 0 (émulateur, pas de carte) | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 424 656 | 427 692 | +3 036 |
+| pic de pile, `12×20` (o, plafond 24 576) | 21 572 | 21 668 | +96 |
+| pic de pile trame par trame, `8×1`, 160 cas (o) | 20 372 | 20 420 | +48 |
+| pic de tas, `12×20` (o) | 208 444 | 208 488 | +44 |
+
+La passe jetable et les durées ci-dessous ont été mesurées avant les deux corrections de relecture
+(`obs` non stockée, attente du recalcul) et n'ont pas été refaites.
+
+Les chiffres de Flash, de pile et de tas ci-dessus précèdent aussi la ligne ajoutée ensuite à
+`mark_recalculated` (une entité de la liste non stockée, regarnie, n'est plus décomptée deux fois).
+Aucune passe MCU ni mesure ne l'a suivie.
+
+**La passe `12×20` n'enlève aucune `obs`** : son corpus n'a que des `state`. Une passe jetable, non
+versée, remplace ses entités par des `obs` sans parent (12 entités, une graine). Un arrêt forcé dans
+`remove_obs` y confirme que la révocation passe par le retrait.
+
+| passe jetable en `obs` | avant | après |
+|---|---:|---:|
+| pic de pile (o) | 21 572 | 21 668 |
+| pic de tas (o) | 25 178 | 25 178 |
+| instructions émulées, trame de révocation | 2 351 052 | 2 351 207 |
+| instructions émulées, pire `Tick` du recalcul | 144 290 | 347 568 |
+| instructions émulées, révocation entière | 2 577 580 | 2 863 416 |
+
+Sur la carte, aucune des deux passes ne redémarre le nœud : le retrait au démarrage n'y est pas
+mesuré.
+
+**Durée du premier événement après une coupure**, sur l'hôte (profil `release`, journal `redb` sur
+disque, `ext4`), test jetable non versé, médiane de 6 exécutions sur une seule machine chargée.
+D'autres calculs tournaient en même temps sur 3 processeurs : ces durées sont un ordre de grandeur,
+pas une référence.
+
+| `obs` à enlever | premier événement | démarrage suivant, plus rien à enlever |
+|---:|---:|---:|
+| 100 | 0,54 s | moins de 0,2 ms |
+| 1 000 | 5,5 s | moins de 0,2 ms |
+
+Les 6 exécutions, triées : 480, 515, 515, 560, 561 et 569 ms pour 100 `obs` ; 5,29, 5,42, 5,45,
+5,47, 5,53 et 5,53 s pour 1 000.
+
+Chaque retrait fait ses deux validations `redb`, soit environ 5,5 ms ici. Ce travail n'est pas
+borné, et un recalcul immédiat après une révocation reçue en marche fait les mêmes écritures
+(déduit, non mesuré). Une carte SD n'a pas été essayée.
+
+```sh
+# Dans deux arbres extraits aux deux commits, à des chemins de même longueur.
+sh scripts/mesure-taille-classe0.sh
+MX_RENODE_BIN=renode MX_CASES=12x20 bash scripts/mesures-mcu.sh <sortie>/passe
+MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mcu.sh <sortie>/prof
 ```

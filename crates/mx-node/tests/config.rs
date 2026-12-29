@@ -16,11 +16,14 @@ fn node_a() -> (PathBuf, String) {
     (dir, text)
 }
 
-/// Le refus de `text`, le même depuis la mémoire et depuis un fichier.
+/// Le refus de `text`, le même depuis la mémoire et depuis un fichier, au nom de ce fichier près.
 fn refusal(dir: &Path, text: &str) -> ConfigError {
     let from_memory = Config::from_toml(text, dir).expect_err("refus");
     write(&dir.join("essayee.toml"), text);
-    let from_file = Config::from_file(dir.join("essayee.toml")).expect_err("refus");
+    let mut from_file = Config::from_file(dir.join("essayee.toml")).expect_err("refus");
+    if let ConfigError::Tak { config, .. } = &mut from_file {
+        assert_eq!(config.take(), Some(dir.join("essayee.toml")));
+    }
     assert_eq!(from_memory, from_file);
     from_memory
 }
@@ -119,9 +122,13 @@ fn a_missing_or_wrong_identity_is_refused_from_memory_as_from_a_file() {
 
     let elsewhere = changed(&text, "identity.key", "absente.key");
     let refused = refusal(&dir, &elsewhere);
-    assert!(
-        matches!(refused, ConfigError::File(FileError::Read { .. })),
-        "{refused:?}"
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "lecture de {:?} impossible : fichier ou dossier introuvable ; vérifier le chemin \
+             écrit dans la configuration et les droits du fichier",
+            dir.join("absente.key")
+        )
     );
 
     for length in [31, 33] {
@@ -342,31 +349,79 @@ fn each_wrong_tak_setting_is_refused() {
     let (dir, text) = node_a();
     certificates(&dir);
     write(&dir.join("tak/vide.pem"), "");
+    write(
+        &dir.join("tak/chiffree.key"),
+        common::pem("ENCRYPTED PRIVATE KEY", &[0]),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Le certificat donné pour clé doit d'abord passer le contrôle d'accès.
+        for file in ["tak/client.pem", "tak/chiffree.key"] {
+            let mode = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(dir.join(file), mode).expect("mode");
+        }
+    }
     let text = format!("{text}{TAK}");
-    for (from, to, expected) in [
-        ("127.0.0.1:8089", "127.0.0.1", Cot::Address),
-        ("\"tak.test\"", "\"tak test\"", Cot::ServerName),
-        ("tak/ca.pem", "tak/vide.pem", Cot::NoAuthority),
-        ("tak/client.key", "tak/client.pem", Cot::ClientKey),
-        ("\"mx-a\"", "\"  \"", Cot::PresentationName),
+    let file = |name: &str| format!("{:?}", dir.join(name));
+    let setting = |name: &str| format!("`tak.{name}`");
+    for (from, to, expected, fix) in [
+        (
+            "127.0.0.1:8089",
+            "127.0.0.1",
+            Cot::Address,
+            setting("address"),
+        ),
+        (
+            "\"tak.test\"",
+            "\"tak test\"",
+            Cot::ServerName,
+            setting("server_name"),
+        ),
+        (
+            "tak/ca.pem",
+            "tak/vide.pem",
+            Cot::NoAuthority,
+            file("tak/vide.pem"),
+        ),
+        (
+            "tak/client.pem",
+            "tak/vide.pem",
+            Cot::ClientCertificate,
+            file("tak/vide.pem"),
+        ),
+        (
+            "tak/client.key",
+            "tak/chiffree.key",
+            Cot::EncryptedKey,
+            file("tak/chiffree.key"),
+        ),
+        (
+            "tak/client.key",
+            "tak/client.pem",
+            Cot::ClientKey,
+            file("tak/client.pem"),
+        ),
+        (
+            "\"mx-a\"",
+            "\"  \"",
+            Cot::PresentationName,
+            setting("presentation"),
+        ),
         (
             "presentation = \"mx-a\"",
             "",
             Cot::PublicationWithoutPresentation,
+            setting("publish"),
         ),
     ] {
-        // Le certificat donné pour clé doit d'abord passer le contrôle d'accès.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                dir.join("tak/client.pem"),
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .unwrap();
-        }
         let refused = refusal(&dir, &changed(&text, from, to));
-        assert_eq!(refused, ConfigError::Tak(expected), "{to}");
+        let said = refused.to_string();
+        assert!(
+            matches!(&refused, ConfigError::Tak { error, .. } if *error == expected),
+            "{to} : {refused:?}"
+        );
+        assert_eq!(said, format!("section [tak] : {expected} ; corriger {fix}"));
     }
     for half in [
         "certificate = \"tak/client.pem\"",
@@ -550,4 +605,21 @@ fn a_configuration_or_rights_file_that_others_can_modify_is_refused() {
         chmod(0o644);
         Config::from_file(&file).expect("lisible par d'autres");
     }
+}
+
+/// Lue d'un fichier, la configuration est nommée par ce fichier.
+#[test]
+fn a_tak_refusal_names_the_configuration_file() {
+    let (dir, text) = node_a();
+    certificates(&dir);
+    let file = dir.join("node.toml");
+    write(
+        &file,
+        format!("{text}{}", TAK.replace("127.0.0.1:8089", "127.0.0.1")),
+    );
+    let said = Config::from_file(&file).expect_err("refus").to_string();
+    assert!(
+        said.starts_with(&format!("section [tak] de {file:?} : ")),
+        "{said}"
+    );
 }

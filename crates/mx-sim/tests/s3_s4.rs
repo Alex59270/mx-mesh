@@ -343,32 +343,38 @@ fn s3_converges_on_30_seeds_without_the_honest_write_on_top() {
     });
 }
 
-/// Comportement actuel : `c` écrit en plus une observation avant l'horizon. Après la révocation,
-/// les uns la publient de nouveau, les autres non, selon les graines. Cas couvert par #521.
+/// `c` écrit en plus une observation avant l'horizon, puis d'autres après, que la révocation
+/// retire. Si un nœud honnête a encore celle d'avant, tous finissent par la publier. Aux graines
+/// où plus aucun ne l'a, `b` ne l'avait pas reçue avant sa coupure et les autres l'ont supplantée
+/// par une plus récente : personne ne peut la rendre. La liste est exacte.
 #[test]
-fn s3_an_older_valid_observation_can_leave_honest_nodes_disagreeing() {
+fn s3_an_older_valid_observation_reaches_every_honest_node_while_one_still_holds_it() {
     let text = format!(
         "{}\n[[events]]\nkind = \"write\"\nat_ms = 40_000\nnode = \"c\"\n\
          entity = \"/t1/c42/obs/track/o1\"\npriority = \"routine\"\npayload_o = 12\n",
         without_the_write_on_top()
     );
-    let disagreeing = thirty_runs(&text, |seed, run| {
-        let values: Vec<_> = HONEST
-            .iter()
-            .map(|&node| published(&run.simulation, node, "/t1/c42/obs/track/o1"))
-            .collect();
-        for value in &values {
-            assert!(
-                value.is_none() || *value == Some(vec![0; 12]),
-                "graine {seed} : {value:?}"
+    let name = "/t1/c42/obs/track/o1";
+    let lost: Vec<u64> = thirty_runs(&text, |seed, run| {
+        let sim = &run.simulation;
+        let held = HONEST.iter().any(|&node| {
+            let store = sim.engine(node).expect("nœud").store();
+            let kept = store.latest_obs(&entity(name)).expect("journal");
+            kept.is_some_and(|op| op.op().payload().len() == 12)
+        });
+        for node in HONEST {
+            assert_eq!(
+                published(sim, node, name),
+                held.then(|| vec![0; 12]),
+                "graine {seed}, nœud {node}"
             );
         }
-        values.windows(2).any(|pair| pair[0] != pair[1])
-    });
-    assert!(
-        disagreeing.contains(&true),
-        "aucune graine ne montre le cas"
-    );
+        (!held).then_some(seed)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert_eq!(lost, [6, 8, 10, 13, 17, 21, 25, 30]);
 }
 
 const PAIR: &str = r#"

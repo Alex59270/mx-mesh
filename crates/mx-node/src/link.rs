@@ -17,7 +17,7 @@ use crate::epoch::{self, EpochFileError, FileEpochStore};
 use crate::Config;
 
 /// Compteurs d'un lien depuis son ouverture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkCounters {
     /// `None` sur un lien `external`.
@@ -134,6 +134,14 @@ fn exists(journal: &Path) -> bool {
 }
 
 impl Config {
+    /// Vrai si le fichier d'époque est là sans le journal : un nœud qui a déjà tourné a perdu
+    /// le sien, ou son premier démarrage s'est arrêté entre les deux. Jamais vrai en `external`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn lacks_its_journal(&self) -> bool {
+        matches!(&self.mode, Mode::AeadPsk { epoch_file, .. }
+            if exists(epoch_file) && !exists(self.journal()))
+    }
+
     /// Comme [`Config::open_link_on`], sur une socket liée à `link.listen`.
     ///
     /// # Errors
@@ -192,7 +200,8 @@ impl Config {
                     local: NodeId(self.public_key().0),
                     neighbor,
                 };
-                let link = AeadPskLink::open(udp, peers, *key_id, psk, budget, &mut epochs)?;
+                let link = AeadPskLink::open(udp, peers, *key_id, psk, budget, &mut epochs)
+                    .map_err(|error| epochs.explain(error))?;
                 Kind::Encrypted {
                     link: Box::new(link),
                     _epochs: epochs,

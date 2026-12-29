@@ -40,7 +40,7 @@ use crate::frame::{
     NameHint, ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::link_table::LinkTable;
-use crate::merge::{is_merged, Merged};
+use crate::merge::{is_merged, withdraw_authored, Merged};
 use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
@@ -565,8 +565,10 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
-    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée ou retirée par ACL :
-    /// appliquée à l'état et publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    /// Une `obs` écartée par le journal à cause d'une `obs` plus récente qu'une règle d'accès, ou
+    /// une expiration, exclut : appliquée à l'état et publiée, mais absente du journal, donc ni
+    /// relayée ni réconciliée. Celle qu'une révocation écarte est enlevée, et la plus ancienne
+    /// rend [`Self::Inserted`].
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
@@ -1167,7 +1169,10 @@ impl<
     }
 
     /// Entités dont l'état attend d'être recalculé après une révocation ou un retrait ACL, voir
-    /// [`EngineConfig::max_recalc_per_tick`].
+    /// [`EngineConfig::max_recalc_per_tick`]. Le compte n'est qu'une indication : quand l'auteur
+    /// révoqué écrit d'avant son horizon pendant le parcours, il peut tomber à 0, et
+    /// [`Engine::next_deadline`] ne plus l'annoncer, alors qu'une `obs` révoquée reste à
+    /// recalculer ; les `Tick` suivants l'achèvent, au rythme du budget.
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
         self.merged.awaiting_len()
@@ -1246,7 +1251,13 @@ impl<
             self.refill_verifs(now.monotonic);
             self.syncs.refill(now.monotonic);
         }
+        // Reprend un retrait en échec avant que l'événement n'écrive : une `obs` écartée encore au
+        // journal ferait écarter une plus ancienne.
+        self.remove_withdrawn()?;
         let dispatched = self.dispatch(event);
+        // Après tous les parcours de l'événement. Une erreur laisse les noms notés : l'événement
+        // suivant la rend avant tout traitement, alors que la rendre ici perdrait les actions.
+        let _ = self.remove_withdrawn();
         // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
         if let Some(now) = now {
             self.arm_verifs(now.unix);
@@ -1261,9 +1272,21 @@ impl<
         Ok(output)
     }
 
+    /// Enlève du journal les `obs` que les recalculs ont trouvées écartées par une révocation, et
+    /// relance alors la réconciliation : une `obs` plus ancienne d'un voisin peut être reprise.
+    fn remove_withdrawn(&mut self) -> Result<(), EngineError> {
+        if self.merged.has_withdrawn() {
+            self.syncs.restart(self.config.sync_period);
+            self.merged
+                .remove_withdrawn(&mut self.store, &self.registry)?;
+        }
+        Ok(())
+    }
+
     /// Amorce l'horloge locale à `max(date de construction, plus grand HLC des opérations de ce
-    /// signataire)`, jamais au maximum du journal entier. Une panne du stockage est rendue à
-    /// chaque événement jusqu'à ce que la lecture réussisse.
+    /// signataire)`, jamais au maximum du journal entier, puis achève les retraits d'`obs` qu'un
+    /// arrêt a laissés. Une panne du stockage est rendue à chaque événement jusqu'à ce que tout
+    /// réussisse.
     fn complete_boot(&mut self) -> Result<(), EngineError> {
         if !self.boot_pending {
             return Ok(());
@@ -1271,7 +1294,23 @@ impl<
         let local = self.store.max_local_hlc(&self.signer.public_key())?;
         self.clock = self.clock.max(local.unwrap_or_default());
         self.guard.set_floor(self.clock);
+        // Après la lecture de l'horloge : une `obs` de ce signataire peut être enlevée.
+        self.withdraw_at_boot()?;
         self.boot_pending = false;
+        Ok(())
+    }
+
+    /// Enlève les `obs` des clés que le registre tient pour révoquées, et de celles qu'un
+    /// administrateur révoqué avait enrôlées. Le travail grandit avec le nombre de leurs entités.
+    fn withdraw_at_boot(&mut self) -> Result<(), EngineError> {
+        let mut authors = BTreeSet::new();
+        for (key, _) in self.registry.revocations() {
+            authors.insert(key);
+            authors.extend(self.registry.enrolment_targets(&key));
+        }
+        for author in &authors {
+            withdraw_authored(&mut self.store, &self.registry, author)?;
+        }
         Ok(())
     }
 
@@ -1748,7 +1787,7 @@ impl<
         let mut recalculated = None;
         if merging {
             recalculated = self.merged.load(
-                &self.store,
+                &mut self.store,
                 &self.registry,
                 self.access.as_deref(),
                 &write.entity,
@@ -1781,8 +1820,8 @@ impl<
             self.end_registry_spacing();
         }
         self.apply_registry(registry, &mut actions)?;
-        if write.entity.class() == DataClass::Obs {
-            self.merged.clear_unstored(&write.entity);
+        for op in &inserted {
+            self.merged.clear_unstored(op);
         }
         if merging {
             let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
@@ -3037,7 +3076,7 @@ impl<
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(
-                &self.store,
+                &mut self.store,
                 &self.registry,
                 self.access.as_deref(),
                 &entity,
@@ -3112,7 +3151,7 @@ impl<
                     *count = count.saturating_add(1);
                 }
                 if class == DataClass::Obs {
-                    self.merged.clear_unstored(&entity);
+                    self.merged.clear_unstored(&copy);
                 }
                 if merging {
                     let update =
@@ -3320,9 +3359,10 @@ impl<
         }
     }
 
-    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qu'un horizon de
-    /// révocation ou un retrait ACL exclut : il ne sait pas retirer cette dernière, qui ne compte
-    /// plus. Sans `obs` dans le journal, ou pour une `obs` plus récente encore autorisée, rend faux.
+    /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qui ne compte plus, gardée
+    /// parce que seule une règle d'accès, ou une expiration, l'exclut : celle qu'une révocation
+    /// écarte est enlevée avant l'insertion. Sans `obs` dans le journal, ou pour une `obs` plus
+    /// récente encore autorisée, rend faux.
     fn outranked_only_by_revoked_obs(&self, op: &VerifiedOp) -> Result<bool, EngineError> {
         Ok(self.store.latest_obs(op.op().id())?.is_some_and(|held| {
             let author = held.op().author();

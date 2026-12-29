@@ -48,7 +48,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-13 | La réponse à une demande de parents n'est pas plafonnée par voisin | faible | nouvelle (#177) ; **traitée** (#289, D-163) | 5 |
 | L-14 | Une entité de registre à plus de 3 têtes concurrentes bloque l'opération d'administration finale | faible | nouvelle (#189) ; **traitée** en pré-T4 (`D-129`, `#214`) | pré-T4 |
 | L-15 | La réponse à une demande de nom parcourt tout le journal pour chaque nom demandé | faible | nouvelle (#195) ; **traitée** en pré-T4 (`D-129`, `#213`) | pré-T4 |
-| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156) | 4, après MVP |
+| L-16 | La révocation à horizon ne garde pas l'historique des `obs` | faible | nouvelle (#238) ; **acceptée** (D-156), amendée par D-235 | 4, après MVP |
 | L-17 | `mx` ne chiffre pas au repos (journal `redb` en clair sur disque) | moyenne | nouvelle (`#273`) ; **acceptée v1** (hôte responsable, D-157) ; relecture précisée par D-217 | 7a |
 | L-18 | Le cœur exige `alloc` (*bare metal* sans *heap* hors périmètre v1) | moyenne | nouvelle (`#274`) ; **acceptée v1** (D-158) | 4 |
 | L-19 | Après une révocation, l'hôte peut afficher une valeur révoquée pendant au plus `ceil(N / budget)` `Tick` | faible | nouvelle (cadrage T5) ; **acceptée** (D-162), mesurée en T5 | 5 |
@@ -69,6 +69,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
+| L-37 | Après le retrait d'une `obs` révoquée, un voisin non informé est sollicité à chaque échange | faible | nouvelle (#592) ; **acceptée** (D-235) | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -529,20 +530,22 @@ livré en T5 via `mx-sched`, `#289`).
 
 ## L-16 : la révocation à horizon ne garde pas l'historique des `obs`
 
-**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007), et `Store` ne sait
-pas supprimer. **Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
+**Constat.** Le journal ne garde que la dernière `obs` par entité (D-007). Il enlève celle qu'une
+révocation écarte (D-235), jamais celle qu'une règle d'accès écarte, qui peut être annulée.
+**Conséquence.** (1) L'état final après révocation ne dépend de l'ordre d'arrivée
 que pour les entités `state` : une `obs` honnête supplantée avant la révocation est perdue
 (D-138), et la propriété de révocation ne porte pas sur `obs`. (2) Une `obs` admise sous une
-`obs` révoquée est appliquée à l'état et publiée, mais absente du journal
-(`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
-redémarrage. (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
+`obs` écartée par une règle d'accès (retrait ACL) est appliquée à l'état et publiée, mais absente du
+journal (`Ingestion::AppliedNotStored`) : elle n'est ni relayée, ni réconciliée, et disparaît au
+redémarrage. Sous une `obs` écartée par une révocation, elle est rangée, relayée et réconciliée
+(D-235). (3) ~~`recompute` charge dans le cache d'états toutes les entités de l'auteur
 révoqué~~ : résolu par #239, `recompute` ne charge plus d'entité absente du cache, qui reste
 borné. (4) ~~L'éviction d'une `obs` perd les `obs` appliquées mais non stockées~~ : résolu par #239,
 le moteur retient, hors de la borne du cache, la dernière `obs` appliquée sans être stockée de
-chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après une révocation ; la
-purge, après le MVP (D-221), les supprimera. **Statut
-(D-156, 2026-12-17) : acceptée** ; la suppression dans `Store` viendra avec
-la purge.
+chaque entité, et l'état rechargé en part. Ces entrées n'existent qu'après un retrait par règle
+d'accès ; la purge, après le MVP (D-221), les supprimera. **Statut
+(D-156, 2026-12-17 ; D-235, 2026-12-28) : acceptée** ; le point (2) ne vaut plus que pour les
+règles d'accès.
 
 ---
 
@@ -581,7 +584,14 @@ entités par `Tick` (8 par défaut). **Conséquence.** Une entité de l'auteur r
 encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peut contenir une écriture
 révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
 révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
-d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
+d'abord. Si l'auteur révoqué écrit d'avant son horizon pendant le parcours, un nœud à budget de
+recalcul (classe 0) peut ne plus annoncer d'échéance alors qu'une `obs` révoquée reste à
+recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). #592
+y ajoute une voie, limite acceptée (choix de l'utilisateur, 2026-12-29), suivie par #668 avec la
+première : quand l'`obs` qu'un autre auteur avait sur une entité est enlevée
+du journal, l'auteur révoqué peut y ranger une écriture plus ancienne, que son parcours ne compte
+pas (essai à budget 8, hors dépôt ; `b742a18c` recalcule tout au premier `Tick`). Le
+récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
 D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
 256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). Le pic de tas
 du recalcul reste d'environ 120 o par entité de l'auteur révoqué (121 Ko pour 1 000) jusqu'à
@@ -876,8 +886,10 @@ récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des r�
 (S3, `docs/RESULTATS.md`, `#486`) : 11 graines sur 30 convergent depuis `#488` (13 avant ; sur 300
 graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 écritures honnêtes sur
 330 manquaient sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
-Cas voisin : avec une observation du nœud révoqué datée d'avant l'horizon, 24 graines sur 30
-finissent en désaccord. Aucune écriture d'après l'horizon ne reste visible à la fin. **Statut
+Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en
+désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines
+convergent, et aucun nœud ne la publie là où plus aucun ne l'a. Aucune écriture d'après l'horizon
+ne reste visible à la fin. **Statut
 (2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.** `#521`
 bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors partition simultanée »
 (D-246).
@@ -906,6 +918,10 @@ ou accepter de nouveau une clé révoquée que l'application a mise dans son `re
 (`docs/INTEGRATION.md` §10). Un journal **supprimé** repart encore de zéro sans erreur ni
 avertissement, comme un premier démarrage, de même qu'une base `redb` sans aucune table, que `open`
 remplit ; un journal de 0 octet est refusé comme abîmé.
+Une `obs` enlevée par une révocation (D-235) ne revient, après la réautorisation de la clé, que
+d'un nœud qui l'a encore, retrait d'un administrateur compris. Une remise à zéro ne reprend aucune
+`obs`, et l'ancien fichier conservé peut contenir celle qui avait été enlevée : aucun effacement des
+octets n'est promis.
 **Statut (2026-12-27) : acceptée** ; seul le premier cas reste à livrer avec la tranche 7a.
 
 ---
@@ -953,6 +969,31 @@ ce que ses voisins détiennent encore. **Parade** : l'hôte protège le support 
 
 ---
 
+## L-37 : après le retrait, un voisin non informé est sollicité à chaque échange (D-235)
+
+**Constat.** Le nœud informé n'a plus l'`obs` retirée dans son journal. Il la redemande à un voisin
+qui ignore la révocation, la refuse, et recommence à la réconciliation suivante.
+**Conséquence.** Du débit perdu, sans alerte, jusqu'à ce que le voisin apprenne la révocation ; si
+les registres diffèrent durablement, sans fin. **Simulé** (test
+`an_uninformed_neighbour_is_asked_for_the_removed_obs_until_it_learns_the_revocation` : deux
+moteurs en mémoire, sans perte, une entité, `Tick` toutes les 30 s pendant une heure) : 128 envois
+refusés et 34 023 octets en tout pour un nœud informé au profil par défaut, 126 et 30 587 pour un
+nœud informé de classe 0. La période ne s'allonge pas. Les demandes cessent quand le voisin apprend
+la révocation. Aucun filtre des refus n'est posé. **Statut (2026-12-28, choix de l'utilisateur) :
+acceptée.**
+
+Une `obs` que plus aucun nœud n'a reste perdue (D-235).
+
+Le retrait au démarrage n'a pas de limite (le nœud ne traite rien d'autre pendant ce temps) :
+**acceptée** pour le MVP (utilisateur, 2026-12-29).
+
+Au redémarrage, le premier événement parcourt toutes les entités des clés révoquées avant d'être
+traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
+l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
+(`docs/RESULTATS.md`).
+
+---
+
 ## Publication vers TAK : doublons et position plus ancienne (D-231, #183)
 
 **Constat.** La mémoire contre les boucles est par client, par connexion, bornée et non gardée.
@@ -968,9 +1009,9 @@ L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit p
 serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
 
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
-le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
+ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever (D-235), et l'hôte ne reçoit
+aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** (#588) : acceptée pour le MVP (utilisateur, 2026-12-28).
 Publié sous un nom que son UID ne donne pas, un tel contenu est ignoré et la dernière valeur valide

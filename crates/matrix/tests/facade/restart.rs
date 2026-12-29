@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::*;
-use crate::node::builder;
-use matrix::mx_core::{Hlc, Priority};
+use crate::node::{builder, run};
+use matrix::mx_core::{Hlc, Operation, Priority, VerifiedOp};
+use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
+use matrix::ports::Store;
 use matrix::{Action, EngineError, Node, Notice};
 use mx_store_redb::{RedbStore, ResetReport};
 
@@ -75,8 +77,8 @@ fn refuses_its_own_writes(node: &mut Node<Host, Wire, RedbStore>, host: &Host, n
     )
 }
 
-/// Le nœud de graine 1 reçoit sa propre révocation, puis s'arrête : elle n'est plus que dans
-/// son journal.
+/// Le nœud de graine 1 écrit un `state`, reçoit sa propre révocation, puis s'arrête : elle n'est
+/// plus que dans son journal.
 fn revoked_then_stopped(scratch: &Scratch) {
     let (wire_admin, wire) = Wire::pair(0xad, 1);
     let (host_admin, host) = (Host::default(), Host::default());
@@ -96,6 +98,11 @@ fn revoked_then_stopped(scratch: &Scratch) {
         now += 100;
     }
     assert!(!refuses_its_own_writes(&mut node, &host, now));
+    host.push(write(
+        "/t1/c42/state/track/a",
+        Priority::Routine,
+        &set(b'a'),
+    ));
     let (entity, payload) =
         mx_registry::revocation("t1", &key(1), Hlc::from_raw(0)).expect("révocation");
     host_admin.push(matrix::ports::LocalWrite {
@@ -198,8 +205,8 @@ fn a_state_written_again_after_starting_over_is_reported_as_an_equivocation_by_a
 fn a_revocation_taken_back_from_a_damaged_journal_still_applies() {
     let scratch = Scratch::new();
     revoked_then_stopped(&scratch);
-    // Le contenu de l'`obs` écrite par le nœud.
-    scratch.damage(b"ici");
+    // Le contenu du `state` écrit par le nœud : la révocation a enlevé son `obs`.
+    scratch.damage(&set(b'a'));
 
     let (journal, report) = scratch.reset();
     assert_eq!(report.recovered, 1);
@@ -220,4 +227,68 @@ fn a_revocation_taken_back_from_a_damaged_journal_still_applies() {
         ),
         "la clé révoquée reste refusée, sans `RevocationIneffective` : {notices:?}"
     );
+}
+
+fn sealed_by(seed: u8, entity: &str, payload: &[u8], hlc: Hlc) -> VerifiedOp {
+    let op = Operation::new(
+        entity.parse().expect("nom"),
+        Vec::new(),
+        hlc,
+        key(seed),
+        Priority::Flash,
+        payload.to_vec(),
+    )
+    .expect("opération");
+    open(seal(&op, &signer(seed)).expect("scellement")).expect("ouverture")
+}
+
+/// Journal coupé entre la révocation de la clé 2 rangée et le retrait de son `obs` : le nœud
+/// relancé l'enlève, range l'`obs` plus ancienne d'un voisin, et la garde au redémarrage suivant.
+#[test]
+fn a_node_cut_before_the_removal_stores_the_older_observation_and_keeps_it_on_disk() {
+    let entity = "/t1/c42/obs/track/a";
+    let scratch = Scratch::new();
+    let mut journal = scratch.journal();
+    let later = Hlc::from_raw((START + 10_000) << 16);
+    journal
+        .insert(sealed_by(2, entity, b"retiree", later))
+        .expect("obs");
+    let (name, payload) =
+        mx_registry::revocation("t1", &key(2), Hlc::from_raw(0)).expect("révocation");
+    journal
+        .insert(sealed_by(
+            0xad,
+            name.as_str(),
+            &payload,
+            Hlc::from_raw(2_000),
+        ))
+        .expect("révocation rangée");
+    drop(journal);
+
+    let (wire_peer, wire) = Wire::pair(3, 1);
+    let (host_peer, host) = (Host::default(), Host::default());
+    let mut peer = builder(3, &host_peer, &wire_peer)
+        .registry(registry(&[1, 2, 3]))
+        .neighbor(neighbor(1))
+        .build()
+        .expect("voisin");
+    {
+        let mut node = builder(1, &host, &wire)
+            .registry(registry(&[1, 2, 3]))
+            .neighbor(neighbor(3))
+            .store(scratch.journal())
+            .build()
+            .expect("nœud relancé");
+        node.step(at(0)).expect("premier pas");
+        host_peer.push(write(entity, Priority::Flash, b"ici"));
+        run(&mut node, &mut peer, 100, 10);
+        assert_eq!(host.published(), vec![(entity.to_owned(), b"ici".to_vec())]);
+    }
+
+    let journal = scratch.journal();
+    let held = journal
+        .latest_obs(&entity.parse().expect("nom"))
+        .expect("journal")
+        .expect("obs");
+    assert_eq!(held.op().payload(), b"ici");
 }

@@ -76,7 +76,9 @@ impl RedbStore {
     /// garde ses droits et s'ouvre tel quel : s'il est plus ouvert, faire `chmod 600` sur lui et
     /// sur les `<path>.damaged-N`. Un `<path>.lock` existant est ramené à 0600, sauf s'il est un
     /// lien symbolique, s'il a un autre nom ou si le système le refuse ; `Ok` ne dit donc pas
-    /// qu'il est privé. Sous Windows, ces fichiers reçoivent les droits que leur donne leur
+    /// qu'il est privé. Ce retour à 0600 ferme un journal partagé par un groupe au second compte,
+    /// qui ne peut plus ouvrir le verrou. Le verrou est ouvert en lecture et en écriture : en
+    /// 0200, il est refusé. Sous Windows, ces fichiers reçoivent les droits que leur donne leur
     /// dossier, sans contrôle.
     ///
     /// `Ok` ne dit pas que le journal est authentique ni complet. La somme de contrôle détecte
@@ -518,6 +520,21 @@ impl Store for RedbStore {
         self.memory.latest_obs(entity)
     }
 
+    /// Au retour, le retrait est durable. Sur une erreur, la mémoire est inchangée, mais rien ne
+    /// dit que le disque le soit : la réouverture tranche.
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        let Some(&arrival) = self.observations.get(entity) else {
+            return Ok(());
+        };
+        self.durably(|write| {
+            write.open_table(OPERATIONS)?.remove(arrival.0)?;
+            Ok(())
+        })
+        .map_err(backend)?;
+        self.observations.remove(entity);
+        self.memory.remove_obs(entity)
+    }
+
     fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
         self.memory.missing_parents()
     }
@@ -679,6 +696,47 @@ mod tests {
             assert_eq!(store.get(&new.id()), Ok(None));
             assert_eq!(store.latest_obs(old.op().id()), Ok(Some(old)));
         }
+    }
+
+    #[test]
+    fn a_failed_disk_removal_leaves_the_memory_unchanged() {
+        for allowed in [0, 1] {
+            let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
+            let backend = Failing {
+                inner: Arc::default(),
+                syncs_left: syncs_left.clone(),
+            };
+            let database = Database::builder()
+                .create_with_backend(backend)
+                .expect("redb");
+            let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+            let kept = observation(10);
+            assert_eq!(store.insert(kept.clone()), Ok(Inserted::New));
+
+            syncs_left.store(allowed, Ordering::Relaxed);
+            let refused = store.remove_obs(kept.op().id());
+            assert!(
+                matches!(refused, Err(StoreError::Backend(_))),
+                "{allowed} : {refused:?}"
+            );
+            assert_eq!(store.latest_obs(kept.op().id()), Ok(Some(kept)));
+        }
+    }
+
+    /// Sans `obs` retenue, rien n'est écrit : un support qui refuse tout ne le voit pas.
+    #[test]
+    fn removing_nothing_does_not_write() {
+        let syncs_left = Arc::new(AtomicUsize::new(usize::MAX));
+        let backend = Failing {
+            inner: Arc::default(),
+            syncs_left: syncs_left.clone(),
+        };
+        let database = Database::builder()
+            .create_with_backend(backend)
+            .expect("redb");
+        let mut store = RedbStore::load(database, "t1", PublicKey([7; 32])).expect("journal");
+        syncs_left.store(0, Ordering::Relaxed);
+        assert_eq!(store.remove_obs(observation(10).op().id()), Ok(()));
     }
 
     /// Le fichier mis en place par renommage garde les droits de sa création.

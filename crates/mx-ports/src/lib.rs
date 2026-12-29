@@ -396,6 +396,17 @@ pub trait Store {
     /// [`StoreError`] si le stockage échoue.
     fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError>;
 
+    /// Enlève du journal l'`obs` retenue pour `entity` : plus aucune lecture ne la rend, et une
+    /// `obs` plus ancienne, comme elle, est de nouveau acceptée. Sans `obs` retenue sous ce nom,
+    /// rien n'est fait et c'est `Ok` : une `state` n'est jamais enlevée.
+    ///
+    /// `Ok` ne dit pas que ses octets sont effacés du support.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] si le stockage échoue ; les lectures rendent alors encore l'`obs`.
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError>;
+
     /// Parents cités par des opérations stockées mais absents du `Store`.
     ///
     /// # Errors
