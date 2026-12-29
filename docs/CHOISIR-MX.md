@@ -38,8 +38,9 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 ## Ce qui marche, ce qui est simulé, ce qui n'est pas essayé
 
 - **Marche (code et tests sur PC)** : signature et vérification, fusion, journal sur disque relu au
-  démarrage, lien UDP chiffré à clé partagée, client d'un serveur TAK. Après un redémarrage,
-  l'application hôte ne reçoit pas encore d'emblée tout l'état relu.
+  démarrage, lien UDP chiffré à clé partagée, client d'un serveur TAK. Au redémarrage, les valeurs
+  du journal sont republiées à l'application hôte, sauf celles écartées par une révocation, un
+  retrait de droit ou un enrôlement expiré, et sauf contenu illisible.
 - **Simulé** : coupures, pertes, débits lents, révocation, profils radio Meshtastic.
 - **Pas essayé** : carte réelle (microcontrôleur, Raspberry Pi), vraie radio, consommation
   d'énergie, essai de terrain.

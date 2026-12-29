@@ -113,7 +113,7 @@ alerte.
 | Dernière position au retour | oui | convergence après 10 min de coupure à 1 kbit/s, 12/12 graines, simulé | aucun |
 | Alertes de la coupure | oui, réglé | `mx-node` : aucune ; délai `Flash` seulement simulé, sans coupure | l'existant devant aujourd'hui |
 | Historique des positions | oui, si demandé | non : dernière `obs` seule | l'existant devant |
-| Après un redémarrage à bord | perdu | journal sur disque relu, non mesuré ici ; l'état n'est pas encore réaffiché d'emblée à l'hôte | mx |
+| Après un redémarrage à bord | perdu | journal sur disque relu, non mesuré ici ; à la date de l'essai, avant #669, l'état n'était pas réaffiché d'emblée à l'hôte | mx |
 | Accord des deux côtés | non | même valeur partout, pas forcément la plus récente, simulé | mx |
 | Auteur vérifiable | certificat du lien | opération signée, auteur non transmis à l'hôte | mx, à moitié |
 | Participant compromis | accepté ; retrait non essayé | écritures acceptées jusqu'à la révocation (L-3, L-32, L-33), non mesuré ; la révocation ne coupe pas sa lecture | mx |

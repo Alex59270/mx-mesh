@@ -58,8 +58,10 @@ Oui, c'est possible : le journal n'est pas purgé (L-35). Un voisin fautif peut 
 mémoire d'une petite cible en quelques minutes, en simulation (L-27).
 
 **14. Que se passe-t-il après un redémarrage ?**
-Le journal sur disque est relu et les révocations qu'il contient sont reprises. L'application ne
-reçoit pas encore d'emblée tout l'état relu.
+Le journal sur disque est relu et les révocations qu'il contient sont reprises. Les valeurs du
+journal sont republiées à l'application au premier événement traité avec succès, sauf celles
+écartées par une révocation, un retrait de droit ou un enrôlement expiré, et sauf contenu
+illisible.
 
 ## Sécurité
 
