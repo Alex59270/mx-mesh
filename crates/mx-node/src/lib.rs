@@ -11,6 +11,8 @@ mod files;
 mod hex;
 mod link;
 mod node;
+#[cfg(target_os = "linux")]
+mod report;
 mod rights;
 #[cfg(target_os = "linux")]
 mod run;
@@ -29,6 +31,8 @@ pub use epoch::EpochFileError;
 pub use files::FileError;
 pub use link::{Link, LinkCounters, LinkError};
 pub use node::{AssembleError, Assembled};
+#[cfg(target_os = "linux")]
+pub use report::Report;
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
 pub use run::{run, Host, Paths, RunError, STEP_PERIOD};
