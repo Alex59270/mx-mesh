@@ -895,9 +895,14 @@ fn an_unbounded_cache_still_emits_real_changes_after_an_ineffective_revocation()
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
+    let publish = vec![Action::Publish(EntityUpdate {
+        entity: name(REGISTER),
+        hlc: Hlc::from_raw(REFERENCE_HLC + 100),
+        value: b"v1".to_vec(),
+    })];
     // La republication du démarrage, avant les révocations.
     let booted = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
-    assert_eq!(booted.actions.len(), 1);
+    assert_eq!(booted.actions, publish);
     let mut receive = |op: &mx_core::Operation| {
         let frame = encode_envelope_frame(&sealed(op, ADMIN2_SEED), 400).expect("tient");
         engine
@@ -910,11 +915,6 @@ fn an_unbounded_cache_still_emits_real_changes_after_an_ineffective_revocation()
             .expect("réception")
             .actions
     };
-    let publish = vec![Action::Publish(EntityUpdate {
-        entity: name(REGISTER),
-        hlc: Hlc::from_raw(REFERENCE_HLC + 100),
-        value: b"v1".to_vec(),
-    })];
 
     let noop = |horizon: u64, hlc: u64| {
         revocation_op_by(

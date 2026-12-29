@@ -76,6 +76,9 @@ fn mono_of(now_ms: u64) -> u64 {
     now_ms.saturating_sub(NOW_MS)
 }
 
+/// Valeur écrite par [`write_dated`], absente des journaux préparés par ces tests.
+const WRITTEN: &[u8] = &[2];
+
 fn write_at(engine: &mut TestEngine, now_ms: u64) -> Output {
     write_dated(engine, now_ms, mono_of(now_ms))
 }
@@ -86,21 +89,20 @@ fn write_dated(engine: &mut TestEngine, now_ms: u64, mono_ms: u64) -> Output {
             write: LocalWrite {
                 entity: name(STATE),
                 priority: Priority::Routine,
-                payload: set(&[1]),
+                payload: set(WRITTEN),
             },
             now: HostTime::new(UnixMillis(now_ms), Millis(mono_ms)),
         })
         .expect("écriture locale")
 }
 
-/// Le dernier : au démarrage, les valeurs du journal sont republiées avant l'écriture.
+/// HLC de l'écriture : au démarrage, les valeurs du journal sont republiées avant elle.
 fn written_hlc(output: &Output) -> Hlc {
     output
         .actions
         .iter()
-        .rev()
         .find_map(|action| match action {
-            Action::Publish(update) => Some(update.hlc),
+            Action::Publish(update) if update.value == WRITTEN => Some(update.hlc),
             _ => None,
         })
         .expect("un Publish attendu")
