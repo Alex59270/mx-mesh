@@ -1172,7 +1172,7 @@ impl<
     /// [`EngineConfig::max_recalc_per_tick`]. Le compte n'est qu'une indication : quand l'auteur
     /// révoqué écrit d'avant son horizon pendant le parcours, il peut tomber à 0, et
     /// [`Engine::next_deadline`] ne plus l'annoncer, alors qu'une `obs` révoquée reste à
-    /// recalculer ; le `Tick` suivant l'achève.
+    /// recalculer ; les `Tick` suivants l'achèvent, au rythme du budget.
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
         self.merged.awaiting_len()
