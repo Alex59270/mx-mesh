@@ -9,9 +9,10 @@ use std::time::Duration;
 use matrix::HostTime;
 use signal_hook::consts::{SIGINT, SIGTERM};
 
+use crate::cause::Cause;
 use crate::clock::{boot_time, wall_time};
 use crate::run::Host;
-use crate::start::{Cause, StartError};
+use crate::start::StartError;
 
 /// Horloges du système, arrêt demandé par `SIGINT` (Ctrl+C) ou `SIGTERM`.
 #[derive(Debug)]

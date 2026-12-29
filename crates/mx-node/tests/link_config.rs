@@ -199,16 +199,6 @@ fn addresses_are_two_of_one_family_with_a_reachable_remote() {
             "\"hote:7401\"",
             LinkSettingError::Address("link.remote"),
         ),
-        (
-            remote,
-            "\"0.0.0.0:7401\"",
-            LinkSettingError::Address("link.remote"),
-        ),
-        (
-            remote,
-            "\"127.0.0.1:0\"",
-            LinkSettingError::Address("link.remote"),
-        ),
         (remote, "\"[::1]:7401\"", LinkSettingError::Families),
     ] {
         let refused = refused_setting(&dir, &changed(&text, from, to));
@@ -315,4 +305,114 @@ fn a_refused_link_setting_never_copies_the_value() {
             );
         }
     }
+}
+
+#[test]
+fn a_remote_where_nothing_can_be_sent_is_refused() {
+    let (dir, text) = node_a();
+    let at = |listen: &str, remote: &str| {
+        let text = changed(&text, "\"127.0.0.1:7400\"", &format!("\"{listen}\""));
+        changed(&text, "\"127.0.0.1:7401\"", &format!("\"{remote}\""))
+    };
+    for (listen, remote) in [
+        ("127.0.0.1:7400", "127.0.0.1:7400"),
+        ("127.0.0.1:7400", "127.0.0.1:0"),
+        ("127.0.0.1:7400", "0.0.0.0:7401"),
+        ("127.0.0.1:7400", "255.255.255.255:7401"),
+        ("127.0.0.1:7400", "224.0.0.1:7401"),
+        ("127.0.0.1:7400", "239.255.255.255:7401"),
+        ("[::1]:7400", "[::1]:7400"),
+        ("[::1]:7400", "[::]:7401"),
+        ("[::1]:7400", "[ff02::1]:7401"),
+        ("[::1]:7400", "[::ffff:239.1.2.3]:7401"),
+    ] {
+        assert_eq!(
+            refused_setting(&dir, &at(listen, remote)),
+            LinkSettingError::Remote,
+            "{listen} {remote}"
+        );
+    }
+    // La boucle locale reste permise : un essai sur une seule machine.
+    for (listen, remote) in [
+        ("127.0.0.1:7400", "127.0.0.1:7401"),
+        ("127.0.0.1:7400", "127.0.0.2:7400"),
+        ("[::1]:7400", "[::1]:7401"),
+    ] {
+        Config::from_toml(&at(listen, remote), &dir).expect(remote);
+    }
+    assert_eq!(
+        LinkSettingError::Remote.to_string(),
+        "`link.remote` : rien ne peut y être envoyé au voisin (égale à `link.listen`, adresse \
+         nulle, de diffusion ou de groupe, ou port 0) : donner l'adresse et le port où le voisin \
+         écoute"
+    );
+}
+
+#[test]
+fn a_neighbor_of_zeros_is_refused() {
+    let (dir, text) = node_a();
+    let text = changed(&text, &hex(&key(NODE_B).0), &"0".repeat(64));
+    let refused = refused_setting(&dir, &text);
+    assert_eq!(refused, LinkSettingError::ZeroNeighbor);
+    assert_eq!(
+        refused.to_string(),
+        "`link.neighbor` est tout à zéro : y mettre la clé publique du voisin, que `mx-node \
+         check` affiche sur sa machine"
+    );
+}
+
+#[test]
+fn a_shared_key_of_identical_bytes_is_refused() {
+    let (dir, text) = node_a();
+    let path = dir.join("link.key");
+    for byte in [0, 7, 0xff] {
+        write(&path, [byte; 32]);
+        let refused = refusal(&dir, &text);
+        assert_eq!(refused, ConfigError::WeakKey { path: path.clone() });
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "{path:?} : 32 octets identiques, ce n'est pas une clé tirée au hasard ; en faire \
+                 une avec « head -c 32 /dev/urandom »"
+            )
+        );
+    }
+    // Le dernier octet seul suffit à la tenir pour tirée.
+    let mut drawn = [7; 32];
+    drawn[31] = 8;
+    write(&path, drawn);
+    Config::from_toml(&text, &dir).expect("accepté");
+}
+
+#[test]
+fn a_shared_key_that_is_the_identity_of_the_node_is_refused() {
+    let (dir, text) = node_a();
+    // Le contenu est comparé : une copie comme le fichier lui-même.
+    let path = dir.join("link.key");
+    write(&path, seed(NODE_A));
+    let renamed = changed(&text, "\"link.key\"", "\"identity.key\"");
+    for (text, path) in [(&text, path), (&renamed, dir.join("identity.key"))] {
+        let refused = refusal(&dir, text);
+        assert_eq!(refused, ConfigError::KeyIsIdentity { path: path.clone() });
+        assert_eq!(
+            refused.to_string(),
+            format!(
+                "{path:?} a le même contenu que l'identité du nœud : en faire une neuve avec \
+                 « head -c 32 /dev/urandom » et la copier sur les deux nœuds"
+            )
+        );
+    }
+}
+
+/// Un tel nom est accepté par le système de fichiers pour un dossier seulement : chaque
+/// démarrage échouerait ensuite.
+#[test]
+fn a_written_file_named_with_a_trailing_separator_is_refused() {
+    let (dir, text) = node_a();
+    let journal = changed(&text, "\"journal.redb\"", "\"journal.redb/\"");
+    let path = dir.join("journal.redb/");
+    assert_eq!(refusal(&dir, &journal), ConfigError::Journal { path });
+    let epoch = changed(&text, "\"link.epoch\"", "\"link.epoch/\"");
+    let path = dir.join("link.epoch/");
+    assert_eq!(refusal(&dir, &epoch), ConfigError::EpochFile { path });
 }

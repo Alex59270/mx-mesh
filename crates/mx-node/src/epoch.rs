@@ -5,9 +5,11 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use mx_crypto_link::{Epoch, EpochError, EpochStore};
+use mx_crypto_link::{Epoch, EpochError, EpochStore, OpenError};
 
+use crate::cause::Cause;
 use crate::files::{self, FileError};
+use crate::LinkError;
 
 /// Plus long que toute ligne valide.
 const LINE_LIMIT: u64 = 64;
@@ -18,6 +20,13 @@ const LINE_LIMIT: u64 = 64;
 pub enum EpochFileError {
     #[error("{path:?} est déjà tenu par un autre lien ou un autre processus")]
     Locked { path: PathBuf },
+    #[error("{path:?} n'est pas un fichier ordinaire")]
+    NotAFile { path: PathBuf },
+    #[error(
+        "fichier d'époque {path:?} : écriture impossible ({cause}), le lien ne s'ouvre pas ; \
+         vérifier la place libre et les droits du dossier"
+    )]
+    NotWritten { path: PathBuf, cause: Cause },
     #[error("{path:?} est un lien symbolique : donner le fichier lui-même")]
     Symlink { path: PathBuf },
     #[error("{path:?} : {kind}")]
@@ -119,10 +128,15 @@ fn lock(path: &Path) -> Result<Lock, EpochFileError> {
         path: path.to_owned(),
         kind: error.kind(),
     };
+    let lock = beside(path, ".lock");
+    // Un tube nommé bloquerait à l'ouverture.
+    if fs::metadata(&lock).is_ok_and(|it| !it.is_file()) {
+        return Err(EpochFileError::NotAFile { path: lock });
+    }
     let file = owner_only()
         .create(true)
         .truncate(false)
-        .open(beside(path, ".lock"))
+        .open(lock)
         .map_err(unusable)?;
     match file.try_lock() {
         Ok(()) => Ok(Lock(file)),
@@ -206,6 +220,8 @@ pub(crate) struct FileEpochStore {
     /// Le fichier manquait à l'ouverture, sans journal : premier démarrage.
     first_start: bool,
     issued: Option<Epoch>,
+    /// Ce qui a empêché la dernière écriture, que [`EpochError::NotWritten`] ne porte pas.
+    failure: Option<io::ErrorKind>,
     disk: Box<dyn Disk>,
     _lock: Lock,
 }
@@ -231,9 +247,23 @@ impl FileEpochStore {
             path: path.to_owned(),
             first_start,
             issued: None,
+            failure: None,
             disk: Box::new(SystemDisk),
             _lock: lock,
         })
+    }
+
+    /// L'erreur à dire pour `refused`, avec le fichier et la cause d'une écriture manquée.
+    pub(crate) fn explain(&self, refused: OpenError) -> LinkError {
+        match (refused, self.failure) {
+            (OpenError::Epoch(EpochError::NotWritten), Some(kind)) => {
+                LinkError::Epoch(EpochFileError::NotWritten {
+                    path: self.path.clone(),
+                    cause: Cause(kind),
+                })
+            }
+            (refused, _) => LinkError::Open(refused),
+        }
     }
 
     #[cfg(test)]
@@ -272,7 +302,10 @@ impl EpochStore for FileEpochStore {
         if self.issued.is_some_and(|issued| next <= issued) {
             return Err(EpochError::NotWritten);
         }
-        install(self.disk.as_mut(), &self.path, next).map_err(|_| EpochError::NotWritten)?;
+        install(self.disk.as_mut(), &self.path, next).map_err(|error| {
+            self.failure = Some(error.kind());
+            EpochError::NotWritten
+        })?;
         self.issued = Some(next);
         Ok(next)
     }

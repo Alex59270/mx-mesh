@@ -234,17 +234,54 @@ fn a_journal_without_its_epoch_file_opens_no_link() {
 }
 
 #[test]
-fn an_epoch_that_cannot_be_written_opens_no_link() {
+fn an_epoch_that_cannot_be_written_names_the_file_and_the_cause() {
     let dir = trial().join("a");
     // Un dossier à la place du fichier écrit à part : l'écriture échoue.
     std::fs::create_dir_all(dir.join("link.epoch.new/plein")).expect("dossier");
     let (refused, received) = refused_opening(&dir);
-    assert!(
-        matches!(&refused, LinkError::Open(cause) if cause.to_string() == "époque non écrite"),
-        "{refused:?}"
+    let path = dir.join("link.epoch");
+    // Retirer un dossier comme un fichier : Windows répond « accès refusé ».
+    let cause = if cfg!(windows) {
+        "accès refusé"
+    } else {
+        "est un dossier"
+    };
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "fichier d'époque {path:?} : écriture impossible ({cause}), le lien ne s'ouvre pas ; \
+             vérifier la place libre et les droits du dossier"
+        )
     );
     assert_eq!(received, None);
     assert!(!dir.join("link.epoch").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_as_epoch_lock_is_refused() {
+    let dir = trial().join("a");
+    let lock = dir.join("link.epoch.lock");
+    let made = std::process::Command::new("mkfifo").arg(&lock).status();
+    assert!(made.expect("mkfifo").success());
+    // Sans le refus, l'ouverture attendrait un lecteur : l'attente est bornée.
+    let (done, result) = std::sync::mpsc::channel();
+    let file = dir.join("node.toml");
+    std::thread::spawn(move || {
+        let config = Config::from_file(file).expect("configuration");
+        let opened = config.open_link_on(socket(), &mut Vec::new()).map(drop);
+        let _ = done.send((opened, config.reset_epoch()));
+    });
+    let (opened, reset) = result
+        .recv_timeout(Duration::from_secs(5))
+        .expect("bloqué sur le tube");
+    let refusal = EpochFileError::NotAFile { path: lock.clone() };
+    assert_eq!(
+        refusal.to_string(),
+        format!("{lock:?} n'est pas un fichier ordinaire")
+    );
+    assert_eq!(opened, Err(LinkError::Epoch(refusal.clone())));
+    assert_eq!(reset, Err(refusal));
 }
 
 #[test]

@@ -17,6 +17,7 @@ use std::io::{self, Read, Write};
 use std::net::UdpSocket;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -27,11 +28,15 @@ use program::Program;
 use rustix::process::Signal;
 use server::{Server, Session};
 
-/// Deux ports UDP libres. Ils sont relâchés avant que le programme les prenne : un autre peut
-/// passer entre les deux.
+/// Deux ports UDP libres, relâchés avant que le programme les prenne. Ils sont pris sous la plage
+/// que le système distribue, à partir du numéro du processus : une socket liée au port 0 par un
+/// autre test ne peut pas passer entre les deux.
 fn free_ports() -> [u16; 2] {
-    let sockets = [(); 2].map(|()| UdpSocket::bind("127.0.0.1:0").expect("port"));
-    sockets.map(|socket| socket.local_addr().expect("adresse").port())
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + u16::try_from(std::process::id() % 500).expect("sous 500") * 20;
+    let mut free = std::iter::from_fn(|| Some(first + NEXT.fetch_add(1, Ordering::Relaxed)))
+        .filter(|&port| UdpSocket::bind(("127.0.0.1", port)).is_ok());
+    [(); 2].map(|()| free.next().expect("port"))
 }
 
 fn change(file: &Path, from: &str, to: &str) {
@@ -315,6 +320,24 @@ fn a_pending_reset_is_shown_then_acknowledged_before_the_node_gets_the_journal()
     assert!(!said.contains("ATTENTION"), "{said}");
 }
 
+#[test]
+fn a_journal_gone_while_the_epoch_file_stays_is_said_at_the_start() {
+    let (_, [file, _]) = essai();
+    let journal = file.with_file_name("journal.redb");
+    let warning = format!(
+        "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un journal \
+         neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il tenait \
+         sont oubliés\n"
+    );
+    let said = stopped(launched(&file));
+    assert!(!said.contains("ATTENTION"), "{said}");
+    std::fs::remove_file(&journal).expect("retrait");
+    let said = stopped(launched(&file));
+    assert!(said.starts_with(&warning), "{said}");
+    let said = stopped(launched(&file));
+    assert!(!said.contains("ATTENTION"), "{said}");
+}
+
 /// `/dev/full` refuse toute écriture : le démarrage écrit en direct et le sait.
 #[test]
 fn a_reset_that_the_program_cannot_show_is_not_acknowledged() {
@@ -404,7 +427,7 @@ fn each_start_refusal_names_the_file_and_the_gesture() {
         &format!(
             "journal {journal:?} refusé : journal d'un autre nœud : {:?} ; mx-node ne démarre pas \
              et n'y a pas touché. Vérifier que ce dossier est bien celui de ce nœud (identité, \
-             théâtre) et les droits du fichier",
+             théâtre), les droits du fichier, la place libre et le disque",
             key(NODE_B)
         ),
     );
