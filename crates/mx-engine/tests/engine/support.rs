@@ -87,7 +87,13 @@ pub(crate) fn open_link_at<
             now: host(now),
         })
         .expect("LinkUp");
-    let [Action::Send { to, frame }] = output.actions.as_slice() else {
+    // Un moteur démarré sur un journal rempli republie d'abord ses valeurs.
+    let sent: Vec<&Action> = output
+        .actions
+        .iter()
+        .filter(|action| !matches!(action, Action::Publish(_)))
+        .collect();
+    let [Action::Send { to, frame }] = sent.as_slice() else {
         panic!(
             "une trame d'empreinte attendue au LinkUp, obtenu {:?}",
             output.actions

@@ -958,6 +958,10 @@ impl mx_ports::Store for NoScanStore {
         _after: Option<&mx_ports::SyncKey>,
         _limit: usize,
     ) -> Result<Vec<mx_ports::SyncKey>, mx_ports::StoreError> {
+        // La republication du démarrage parcourt un journal encore vide.
+        if self.inner.sync_keys(None, 1)?.is_empty() {
+            return Ok(Vec::new());
+        }
         Err(mx_ports::StoreError::Backend(
             "scan complet du journal interdit".into(),
         ))

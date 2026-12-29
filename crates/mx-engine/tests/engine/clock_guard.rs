@@ -93,10 +93,12 @@ fn write_dated(engine: &mut TestEngine, now_ms: u64, mono_ms: u64) -> Output {
         .expect("écriture locale")
 }
 
+/// Le dernier : au démarrage, les valeurs du journal sont republiées avant l'écriture.
 fn written_hlc(output: &Output) -> Hlc {
     output
         .actions
         .iter()
+        .rev()
         .find_map(|action| match action {
             Action::Publish(update) => Some(update.hlc),
             _ => None,

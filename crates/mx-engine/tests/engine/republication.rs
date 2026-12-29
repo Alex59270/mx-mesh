@@ -345,10 +345,11 @@ fn a_first_event_that_fails_leaves_the_republication_to_the_next_one() {
     let obs = obs_at(OTHER_SEED, OBS, BASE + 10, vec![1]);
     // La clé du nœud n'est pas enrôlée et sa politique est celle du registre : il ne peut rien
     // écrire.
+    let other = signer(OTHER_SEED).public_key();
     let mut engine = Engine::new(
         journal(&[(obs, OTHER_SEED)]),
         signer(NODE_SEED),
-        registry_enrolling(&[signer(OTHER_SEED).public_key()]),
+        registry_with_grants(&[other], &[(other, "c42/obs")]),
         EngineConfig::default(),
         mx_custody::StaticPolicy::unsecured(),
     );

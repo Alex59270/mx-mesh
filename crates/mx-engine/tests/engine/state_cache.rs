@@ -833,6 +833,9 @@ fn after_a_restart_an_ineffective_revocation_republishes_unchanged_entities() {
             mx_custody::StaticPolicy::unsecured(),
             AllowAll,
         );
+        // La republication du démarrage, avant les révocations.
+        let booted = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
+        assert_eq!(booted.actions, expected, "cap={capacity:?}, n={count}");
         let mut revoke = |horizon: u64, hlc: u64| {
             let op = revocation_op(&target, horizon, hlc, Vec::new());
             let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 400).expect("tient");
@@ -892,6 +895,9 @@ fn an_unbounded_cache_still_emits_real_changes_after_an_ineffective_revocation()
         mx_custody::StaticPolicy::unsecured(),
         AllowAll,
     );
+    // La republication du démarrage, avant les révocations.
+    let booted = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
+    assert_eq!(booted.actions.len(), 1);
     let mut receive = |op: &mx_core::Operation| {
         let frame = encode_envelope_frame(&sealed(op, ADMIN2_SEED), 400).expect("tient");
         engine
