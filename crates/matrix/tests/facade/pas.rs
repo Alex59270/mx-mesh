@@ -204,10 +204,9 @@ impl Failing {
     fn read(&self) -> Result<(), StoreError> {
         match *self.faults.borrow() {
             Fault::All => Err(disk_full()),
-            Fault::None
-            | Fault::Inserts { .. }
-            | Fault::Reconciliation
-            | Fault::AfterInsert => Ok(()),
+            Fault::None | Fault::Inserts { .. } | Fault::Reconciliation | Fault::AfterInsert => {
+                Ok(())
+            }
         }
     }
 
@@ -263,7 +262,9 @@ impl Store for Failing {
         limit: usize,
     ) -> Result<Vec<SyncKey>, StoreError> {
         self.reconciliation_read()?;
-        self.inner.borrow().sync_keys_by_priority(priority, after, limit)
+        self.inner
+            .borrow()
+            .sync_keys_by_priority(priority, after, limit)
     }
     fn sync_digest(&self, range: SyncRange, priority: Priority) -> Result<SyncDigest, StoreError> {
         self.reconciliation_read()?;
@@ -433,7 +434,11 @@ fn a_value_lost_by_a_read_failing_after_its_insertion_is_published_again_on_rest
         })
     );
     let written = vec![(REGISTER.to_owned(), b"a".to_vec())];
-    assert_eq!(net.host_a.published(), written, "la seconde n'est pas publiée");
+    assert_eq!(
+        net.host_a.published(),
+        written,
+        "la seconde n'est pas publiée"
+    );
 
     let journal = Failing {
         inner: net.journal,

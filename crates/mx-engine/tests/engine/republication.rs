@@ -17,9 +17,9 @@ use mx_store_mem::MemStore;
 use proptest::prelude::*;
 
 use crate::support::{
-    acl_retraction_op, host, name, obs_at, registry_enrolling, registry_with_grants,
-    revocation_op, sealed, set, signer, state_at, stored_ops, verified, FlakyStore, ADMIN_SEED,
-    REFERENCE_HLC, REFERENCE_SEED,
+    acl_retraction_op, host, name, obs_at, registry_enrolling, registry_with_grants, revocation_op,
+    sealed, set, signer, state_at, stored_ops, verified, FlakyStore, ADMIN_SEED, REFERENCE_HLC,
+    REFERENCE_SEED,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -75,9 +75,7 @@ fn copy(store: &MemStore) -> MemStore {
 }
 
 fn tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Output {
-    engine
-        .handle(Event::Tick { now: host(NOW) })
-        .expect("tick")
+    engine.handle(Event::Tick { now: host(NOW) }).expect("tick")
 }
 
 fn publish(entity: &str, hlc: u64, value: Vec<u8>) -> Action {
@@ -186,12 +184,7 @@ fn every_entity_of_a_journal_longer_than_a_page_is_published() {
         .collect();
     let ops: Vec<_> = (0..)
         .zip(&entities)
-        .map(|(rank, entity)| {
-            (
-                obs_at(OTHER_SEED, entity, BASE + rank, vec![1]),
-                OTHER_SEED,
-            )
-        })
+        .map(|(rank, entity)| (obs_at(OTHER_SEED, entity, BASE + rank, vec![1]), OTHER_SEED))
         .collect();
     let mut engine = restarted_on(journal(&ops));
     let expected: Vec<Action> = (0..)
@@ -255,7 +248,12 @@ fn kept_before_the_horizon() -> Vec<Action> {
 
 #[test]
 fn a_value_cut_by_a_revocation_is_not_published_again() {
-    let revocation = revocation_op(&signer(REFERENCE_SEED).public_key(), BASE + 50, 2_000, vec![]);
+    let revocation = revocation_op(
+        &signer(REFERENCE_SEED).public_key(),
+        BASE + 50,
+        2_000,
+        vec![],
+    );
     let mut store = journal(&around_a_horizon());
     store
         .insert(verified(&revocation, ADMIN_SEED))
@@ -291,9 +289,7 @@ fn a_value_cut_by_an_acl_retraction_is_not_published_again() {
         mx_custody::StaticPolicy::unsecured(),
     );
 
-    let output = engine
-        .handle(Event::Tick { now: host(NOW) })
-        .expect("tick");
+    let output = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
 
     assert_eq!(output.actions, kept_before_the_horizon());
 }
@@ -363,9 +359,7 @@ fn a_first_event_that_fails_leaves_the_republication_to_the_next_one() {
     );
 
     for expected in [vec![publish(OBS, BASE + 10, vec![1])], Vec::new()] {
-        let output = engine
-            .handle(Event::Tick { now: host(NOW) })
-            .expect("tick");
+        let output = engine.handle(Event::Tick { now: host(NOW) }).expect("tick");
         assert_eq!(output.actions, expected);
     }
 }
@@ -393,7 +387,11 @@ fn a_read_failing_at_any_point_publishes_nothing_and_the_next_event_publishes_al
         failures += 1;
         gets_left.set(usize::MAX);
         assert_eq!(tick(&mut engine).actions, before, "après {reads} lectures");
-        assert_eq!(tick(&mut engine).actions, Vec::new(), "après {reads} lectures");
+        assert_eq!(
+            tick(&mut engine).actions,
+            Vec::new(),
+            "après {reads} lectures"
+        );
     }
     assert!((1..200).contains(&failures), "{failures}");
 }
@@ -402,9 +400,7 @@ fn a_read_failing_at_any_point_publishes_nothing_and_the_next_event_publishes_al
 fn a_failing_journal_scan_fails_the_event_until_it_answers() {
     let mut store = FlakyStore::new(Rc::default());
     let obs = obs_at(OTHER_SEED, OBS, BASE + 10, vec![1]);
-    store
-        .insert(verified(&obs, OTHER_SEED))
-        .expect("insertion");
+    store.insert(verified(&obs, OTHER_SEED)).expect("insertion");
     let fail_scan = store.fail_scan.clone();
     fail_scan.set(true);
     let mut engine = engine_on(store, registry_enrolling(&keys()), None);
