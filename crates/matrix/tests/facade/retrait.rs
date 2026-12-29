@@ -185,7 +185,7 @@ fn a_value_cancels_the_retraction_of_its_entity_only() {
     net.host.push(revoke(1));
     assert_eq!(
         net.step(),
-        [retract(OTHER), Notice::UnknownPeer(neighbor(9))]
+        [Notice::UnknownPeer(neighbor(9)), retract(OTHER)]
     );
 }
 
@@ -220,9 +220,10 @@ fn a_value_cancels_a_retraction_kept_by_a_failed_step() {
 }
 
 #[test]
-fn a_storage_failure_after_the_value_does_not_carry_the_cancelled_retraction() {
+fn a_storage_failure_hands_back_the_retraction_whose_new_value_is_dropped() {
     let faults = Faults::default();
     let store = Failing {
+        watch: None,
         inner: Rc::new(RefCell::new(written_by_1(&[OBS]))),
         faults: faults.clone(),
     };
@@ -236,10 +237,11 @@ fn a_storage_failure_after_the_value_does_not_carry_the_cancelled_retraction() {
         net.node.step(at(NOW)),
         Err(NodeError::Storage {
             error: disk_full(),
-            notices: Vec::new(),
+            notices: vec![retract(OBS)],
         })
     );
-    assert_eq!(net.values(OBS), [b"de 1".to_vec(), b"de 2".to_vec()]);
+    // Le tour est jeté : la valeur qu'il apportait n'est pas publiée, le retrait reste dû.
+    assert_eq!(net.values(OBS), [b"de 1".to_vec()]);
 }
 
 /// Le pas échoue sur le `state` illisible après avoir reçu la révocation de la clé 1.

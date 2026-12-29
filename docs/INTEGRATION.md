@@ -56,8 +56,8 @@ entrées-sorties, qui ne lit jamais l'horloge elle-même.
 Si vous employez `Engine` sans la façade `matrix` : le journal `redb` n'est écrit qu'à
 `Engine::commit` (ou `Store::commit`). Appelez-le après chaque `handle`, erreur comprise, avant
 d'envoyer, de publier ou de tenir pour durable quoi que ce soit ; s'il échoue, jetez les actions et
-arrêtez. Sans cet appel, rien de ce que le moteur a rangé n'est gardé au redémarrage. La façade le
-fait.
+arrêtez. Sans cet appel, rien de ce que le moteur a rangé n'est gardé au redémarrage. La façade
+valide elle-même, au plus une fois par tour (D-225, D-259 ; voir `Node::step`).
 
 ## 4. Configuration TOML
 
@@ -742,9 +742,10 @@ il n'écrit, n'émet et ne publie plus rien, `obs` comprises, même si le stocka
 Tout appel suivant rend la même cause, avec `notices` vide, et `next_deadline` rend `None`. Une
 écriture refusée pour un droit ou une taille reste un simple `WriteRejected`.
 
-- Rien de ce qui a échoué n'est émis ni publié. Ne concluez pas que rien n'est enregistré : une
-  écriture peut donner plusieurs opérations, dont les premières sont déjà dans le journal.
-- Ce qui a été émis ou publié plus tôt dans le même appel l'était.
+- Aucun `state` que le journal n'a pas validé n'est émis ni publié. Une `obs` a pu l'être avant la
+  validation, et n'est pas reprise. Les retraits pas encore rendus figurent dans `notices`.
+- Ne concluez pas que rien n'est enregistré : une écriture peut donner plusieurs opérations, dont
+  les premières sont déjà dans le journal.
 
 **Mode B, la boucle de mx** (fonctionnalité `zenoh`) :
 

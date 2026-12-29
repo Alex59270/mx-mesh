@@ -70,6 +70,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
 | L-36 | Un journal remplacé par une ancienne copie, ou amputé d'opérations, n'est pas détecté au démarrage | moyenne | nouvelle (2026-12-28), extraite de L-17 ; **acceptée** (D-217) | 7a |
 | L-37 | Après le retrait d'une `obs` révoquée, un voisin non informé est sollicité à chaque échange | faible | nouvelle (#592) ; **acceptée** (D-235) | 6 |
+| L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -991,6 +992,22 @@ Au redémarrage, le premier événement parcourt toutes les entités des clés r
 traité : ce travail grandit avec leur nombre, sans le budget par `Tick` de D-162. Mesuré sur
 l'hôte avec un journal `redb`, machine chargée : de l'ordre de 5,5 s pour 1 000 `obs` à enlever
 (`docs/RESULTATS.md`).
+
+---
+
+## L-41 : une `obs` perdue à la coupure fait reculer l'horloge locale (#544, D-225)
+
+**Constat.** Une `obs` peut être envoyée avant d'être durable. Au démarrage, l'horloge locale
+reprend au plus grand HLC des opérations du nœud **au journal** : une `obs` envoyée puis perdue n'y
+est plus. Si l'horloge murale de l'hôte est juste, sans effet. Si elle retarde, les valeurs que le
+nœud écrit ensuite sur la même entité sont plus anciennes que celle que ses voisins ont gardée, et
+ils les ignorent. La réconciliation rend au nœud l'`obs` perdue, qui remplace alors la valeur écrite
+depuis, et son horloge repasse devant. Une `obs` `Flash`, au journal dès la fin de son tour (D-259),
+n'est pas concernée. **Portée.** L'`obs` perdue a au plus 30 s ; le retard subi, au plus celui de
+l'horloge de l'hôte. **Essayé** (test
+`a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost` : deux nœuds,
+horloge en retard de 10 s) ; sans voisin qui ait gardé l'`obs`, non essayé. Le moteur est inchangé.
+**Statut : ouverte.**
 
 ---
 

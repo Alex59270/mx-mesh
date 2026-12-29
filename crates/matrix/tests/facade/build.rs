@@ -465,6 +465,7 @@ fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
     ];
     let faults = Faults::default();
     let store = Failing {
+        watch: None,
         inner: Rc::new(RefCell::new(journal([
             enrolment,
             revocation(REMOVED, 5, 500),

@@ -16,7 +16,13 @@ use crate::attente::{receiver, START_MS};
 use crate::common::*;
 use crate::node::{builder, connected, run, TestNode};
 
-const OBS: &str = "/t1/c42/obs/track/a";
+pub(crate) const OBS: &str = "/t1/c42/obs/track/a";
+pub(crate) const STATE: &str = "/t1/c42/state/track/a";
+
+/// Contenu d'une écriture `state` « poser » d'un octet : `[0, h'xx']` en CBOR.
+pub(crate) fn set(value: u8) -> [u8; 4] {
+    [0x82, 0x00, 0x41, value]
+}
 
 fn immediately() -> Option<UnixMillis> {
     Some(UnixMillis(0))
@@ -39,7 +45,11 @@ fn a_step_makes_64_writes_and_asks_to_be_called_again() {
     assert_eq!(node.next_deadline(), immediately());
     node.step(at(1_000)).expect("pas");
     assert_eq!((host.published().len(), host.pending()), (65, 0));
-    assert_eq!(node.next_deadline(), None, "plus rien n'attend");
+    assert_eq!(
+        node.next_deadline(),
+        Some(at(30_000).unix),
+        "seules les `obs` à valider attendent"
+    );
 }
 
 #[test]
@@ -196,7 +206,18 @@ pub(crate) fn disk_full() -> StoreError {
     StoreError::Backend("disque plein".to_owned())
 }
 
+/// À chaque validation demandée au journal : les trames émises et les publications déjà faites.
+pub(crate) type Commits = Rc<RefCell<Vec<(usize, usize)>>>;
+
+/// Ce que [`Failing`] regarde à chaque validation.
+pub(crate) struct Watch {
+    pub(crate) wire: Wire,
+    pub(crate) host: Host,
+    pub(crate) commits: Commits,
+}
+
 pub(crate) struct Failing {
+    pub(crate) watch: Option<Watch>,
     /// Partagé : le test le garde quand le nœud est détruit.
     pub(crate) inner: Rc<RefCell<MemStore>>,
     pub(crate) faults: Faults,
@@ -224,6 +245,10 @@ impl Failing {
 
 impl Store for Failing {
     fn commit(&mut self) -> Result<(), StoreError> {
+        if let Some(watch) = &self.watch {
+            let seen = (watch.wire.sent.borrow().len(), watch.host.published().len());
+            watch.commits.borrow_mut().push(seen);
+        }
         if matches!(*self.faults.borrow(), Fault::All | Fault::Commits) {
             return Err(disk_full());
         }
@@ -295,6 +320,7 @@ pub(crate) struct Linked {
     pub(crate) b: TestNode,
     pub(crate) host_b: Host,
     pub(crate) now: u64,
+    pub(crate) commits: Commits,
 }
 
 pub(crate) fn linked() -> Linked {
@@ -302,9 +328,15 @@ pub(crate) fn linked() -> Linked {
     let (host_a, host_b) = (Host::default(), Host::default());
     let faults = Faults::default();
     let journal = Rc::<RefCell<MemStore>>::default();
+    let commits = Commits::default();
     let mut a = builder(1, &host_a, &wire_a)
         .neighbor(neighbor(2))
         .store(Failing {
+            watch: Some(Watch {
+                wire: wire_a.clone(),
+                host: host_a.clone(),
+                commits: commits.clone(),
+            }),
             inner: journal.clone(),
             faults: faults.clone(),
         })
@@ -324,6 +356,7 @@ pub(crate) fn linked() -> Linked {
         b,
         host_b,
         now,
+        commits,
     }
 }
 
@@ -348,22 +381,18 @@ fn a_write_the_journal_cannot_record_stops_the_node() {
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
 }
 
-/// La validation qui suit une écriture de l'hôte échoue : rien n'en sort.
+/// La validation d'un tour qui porte un `state` échoue : rien n'en sort.
 #[test]
 fn a_local_write_the_journal_cannot_commit_is_neither_sent_nor_published() {
     let mut net = linked();
-    let lost = write(OBS, Priority::Flash, b"perdue");
     let sent = net.wire_a.sent.borrow().len();
     *net.faults.borrow_mut() = Fault::Commits;
-    net.host_a.push(lost.clone());
+    net.host_a.push(write(STATE, Priority::Flash, &set(b'a')));
     assert_eq!(
         net.a.step(at(net.now)),
         Err(NodeError::Storage {
             error: disk_full(),
-            notices: vec![Notice::WriteRejected {
-                write: lost,
-                error: EngineError::Store(disk_full()),
-            }],
+            notices: Vec::new(),
         })
     );
     assert_eq!(net.wire_a.sent.borrow().len(), sent, "rien n'est émis");
@@ -373,7 +402,7 @@ fn a_local_write_the_journal_cannot_commit_is_neither_sent_nor_published() {
 #[test]
 fn a_received_operation_the_journal_cannot_commit_is_neither_sent_nor_published() {
     let mut net = linked();
-    net.host_b.push(write(OBS, Priority::Flash, b"de b"));
+    net.host_b.push(write(STATE, Priority::Flash, &set(b'b')));
     net.b.step(at(net.now)).expect("b");
     let sent = net.wire_a.sent.borrow().len();
     *net.faults.borrow_mut() = Fault::Commits;
@@ -388,35 +417,15 @@ fn a_received_operation_the_journal_cannot_commit_is_neither_sent_nor_published(
     assert!(net.host_a.published().is_empty(), "rien n'est publié");
 }
 
-/// L'échéance, sans écriture ni trame, et l'ouverture des liens valident aussi.
+/// Rien d'écrit, rien à valider : ni l'ouverture des liens ni l'échéance ne le demandent.
 #[test]
-fn a_tick_or_a_link_opening_is_committed_before_anything_is_sent() {
+fn a_turn_that_wrote_nothing_asks_no_commit() {
     let mut net = linked();
     net.wire_a.inbox.borrow_mut().clear();
+    net.commits.borrow_mut().clear();
     *net.faults.borrow_mut() = Fault::Commits;
-    let sent = net.wire_a.sent.borrow().len();
-    let stopped = Err(NodeError::Storage {
-        error: disk_full(),
-        notices: Vec::new(),
-    });
-    assert_eq!(net.a.step(at(net.now + 3_600_000)), stopped, "échéance");
-    assert_eq!(net.wire_a.sent.borrow().len(), sent);
-
-    let faults = Faults::default();
-    *faults.borrow_mut() = Fault::Commits;
-    let (host, wire) = (Host::default(), Wire::alone(1));
-    let mut node = builder(1, &host, &wire)
-        .neighbor(neighbor(2))
-        .store(Failing {
-            inner: Rc::default(),
-            faults,
-        })
-        .build()
-        .expect("nœud");
-    host.push(write(OBS, Priority::Routine, b"v"));
-    assert_eq!(node.step(at(0)), stopped, "ouverture");
-    assert!(wire.sent.borrow().is_empty());
-    assert_eq!(host.pending(), 1);
+    net.a.step(at(net.now + 3_600_000)).expect("échéance");
+    assert_eq!(*net.commits.borrow(), []);
 }
 
 #[test]
@@ -426,6 +435,7 @@ fn a_failing_journal_stops_the_node_even_once_it_answers_again() {
     let mut node = builder(1, &host, &wire)
         .neighbor(neighbor(2))
         .store(Failing {
+            watch: None,
             inner: Rc::default(),
             faults: faults.clone(),
         })
@@ -496,8 +506,7 @@ fn a_received_operation_the_journal_cannot_record_stops_the_node() {
 /// insertion, et cette lecture échoue.
 #[test]
 fn a_value_lost_by_a_read_failing_after_its_insertion_is_published_again_on_restart() {
-    const REGISTER: &str = "/t1/c42/state/track/a";
-    let set = |value: u8| [0x82, 0x00, 0x41, value];
+    const REGISTER: &str = STATE;
     let mut net = linked();
     net.host_a
         .push(write(REGISTER, Priority::Flash, &set(b'a')));
@@ -523,6 +532,7 @@ fn a_value_lost_by_a_read_failing_after_its_insertion_is_published_again_on_rest
     );
 
     let journal = Failing {
+        watch: None,
         inner: net.journal,
         faults: Faults::default(),
     };

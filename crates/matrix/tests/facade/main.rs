@@ -12,3 +12,4 @@ mod rafale;
 mod restart;
 mod retrait;
 mod shutdown;
+mod tour;

@@ -1,10 +1,10 @@
 use std::collections::{HashMap, VecDeque};
 
-use mx_core::{EntityName, NodeId, OpId, PublicKey, UnixMillis};
+use mx_core::{EntityName, Millis, NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
-    Ingestion, LinkId, Output, DEFAULT_SYNC_PERIOD,
+    Ingestion, LinkId, Output, Uncommitted, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
     Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
@@ -27,6 +27,8 @@ const OVERFLOW_PER_STEP: usize = 128;
 const COMPOSITE: u8 = 0x02;
 /// Trames qu'un voisin peut avoir en attente.
 const QUEUE_FRAMES: usize = 1_000;
+/// Âge auquel une `obs` pas encore validée déclenche la validation.
+const OBS_COMMIT_DELAY: Millis = Millis(30_000);
 
 /// Appel refusé ou en échec.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -63,7 +65,9 @@ pub enum Notice {
     Action(Action),
     /// Écriture retirée de l'adaptateur sur laquelle le moteur a échoué. Refusée, elle n'a rien
     /// changé. Sur une panne du stockage, elle est rendue dans [`NodeError::Storage`] : ni émise
-    /// ni publiée, elle a pu être enregistrée en partie.
+    /// ni publiée, elle a pu être enregistrée en partie. Une écriture que le moteur a acceptée et
+    /// que la validation de son tour n'a pas pu garder n'est pas signalée ainsi, même déjà
+    /// publiée.
     WriteRejected {
         write: LocalWrite,
         error: EngineError,
@@ -150,8 +154,12 @@ pub struct Node<A, T, S = MemStore> {
     turn: usize,
     /// Plafond en octets de la file d'un voisin.
     queue_bytes: usize,
-    /// Heure murale du dernier appel daté.
-    last: Option<UnixMillis>,
+    /// Instant du dernier appel daté.
+    last: Option<HostTime>,
+    /// Temps monotone de la fin du tour qui a laissé le plus ancien changement pas encore validé.
+    uncommitted_since: Option<Millis>,
+    /// Actions du tour en cours, pas encore sorties.
+    held: Vec<Action>,
     stopped: Option<Stop>,
     notices: Notices,
 }
@@ -219,6 +227,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             turn: 0,
             queue_bytes: frame_bytes.saturating_mul(QUEUE_FRAMES),
             last: None,
+            uncommitted_since: None,
+            held: Vec::new(),
             stopped: None,
             notices: held,
         }
@@ -242,8 +252,19 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// seule. Rien ne signale une trame jetée. Les éléments d'une composite entamée, 7 au plus par
     /// voisin, sont hors de ces plafonds.
     ///
-    /// Le journal est validé après chaque ouverture de lien, chaque écriture, chaque trame et chaque
-    /// échéance, avant que ce qui en découle soit émis ou publié.
+    /// Un appel est un tour : aucune trame n'est émise avant sa fin, et le journal y est validé une
+    /// fois au plus. S'il porte un `state` (`_mx` compris), la validation précède les envois, les
+    /// accusés compris. Sinon le tour émet d'abord, puis valide s'il porte une `obs` `Flash`, écrite
+    /// ici ou reçue, ou si le plus ancien changement pas encore validé a 30 s au temps monotone. Une
+    /// `obs` peut donc être partie avant d'être durable, et un arrêt brutal perdre du journal local
+    /// jusqu'à 30 s d'`obs`, à condition que l'hôte rappelle `step` à l'instant annoncé par
+    /// [`next_deadline`](Self::next_deadline).
+    ///
+    /// Après chaque écriture de l'hôte, et tant qu'aucun `state` n'attend, les publications du tour
+    /// sont faites sans attendre sa fin, et ses retraits rangés parmi les notifications, dans leur
+    /// ordre : l'adaptateur revoit son écriture avant le `poll_write` suivant. Dès qu'un `state`
+    /// attend, plus rien ne sort avant la validation, et il ne revoit ses écritures qu'à la fin du
+    /// tour.
     ///
     /// Les écritures et les échéances ne sont pas retenues. Ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal est rendu une fois, en
@@ -264,15 +285,29 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`NodeError::Stopped`] après [`shutdown`](Self::shutdown). [`NodeError::Storage`] si le
     /// stockage échoue : le nœud s'arrête à cet échec, sans autre écriture, trame ni échéance, et
     /// tout appel suivant rend la même cause. Ce qui n'a pas été retiré de l'adaptateur ou du
-    /// transport y reste ; les trames déjà lues et pas encore traitées ne le seront pas. Rien de
-    /// ce qui a échoué n'est émis ni publié, mais le journal peut l'avoir enregistré, en tout ou
-    /// partie ; ce qui a été émis ou publié plus tôt dans le même `step` l'était.
+    /// transport y reste ; les trames déjà lues et pas encore traitées ne le seront pas. Les
+    /// actions du tour pas encore sorties sont jetées : ni trame, ni publication, ni avis qu'elles
+    /// portaient, sauf les [`Action::Retract`], rendus dans l'erreur. Ce qui est sorti n'est pas
+    /// repris : les publications faites après une écriture de l'hôte et, dans un tour sans `state`,
+    /// tout ce qui précède la validation. Ce que le tour avait retiré de l'adaptateur et du
+    /// transport peut être perdu ou enregistré, en tout ou partie, sans qu'un avis le dise.
     /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien, une trame ou
-    /// l'échéance : le nœud continue, et les notifications déjà recueillies sont rendues par le
-    /// prochain `step` ou `shutdown` réussi.
+    /// l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme ci-dessus, le
+    /// nœud continue, et les notifications sont rendues par le prochain `step` ou `shutdown`
+    /// réussi.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
-        self.last = Some(now.unix);
+        self.last = Some(now);
+        let turn = self.run_turn(now);
+        if !matches!(turn, Err(NodeError::Storage { .. })) {
+            self.end_turn(now.monotonic, false)?;
+        }
+        turn?;
+        Ok(self.notices.take())
+    }
+
+    /// Ce que [`step`](Self::step) donne au moteur ; les actions restent dans `held`.
+    fn run_turn(&mut self, now: HostTime) -> Result<(), NodeError> {
         if !self.opened {
             let links: Vec<LinkId> = self.neighbors.iter().map(|n| n.link).collect();
             for link in links {
@@ -305,13 +340,42 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         self.serve(&mut served, now)?;
         self.backlog =
             writes == WRITES_PER_STEP || reads == READS_PER_STEP || self.ready().is_some();
-        Ok(self.notices.take())
+        Ok(())
+    }
+
+    /// Clôt un tour : au plus une validation. Seul un `state` retient les actions jusqu'à elle.
+    /// `stopping` valide les `obs` sans attendre l'échéance.
+    fn end_turn(&mut self, now: Millis, stopping: bool) -> Result<(), NodeError> {
+        let uncommitted = self.engine.uncommitted();
+        if uncommitted != Uncommitted::State {
+            self.emit();
+        }
+        let aged = self
+            .uncommitted_since
+            .is_some_and(|since| now.0.saturating_sub(since.0) >= OBS_COMMIT_DELAY.0);
+        if uncommitted >= Uncommitted::FlashObs
+            || (uncommitted == Uncommitted::Obs && (stopping || aged))
+        {
+            self.commit()?;
+        } else if uncommitted == Uncommitted::Obs {
+            self.uncommitted_since.get_or_insert(now);
+        }
+        self.emit();
+        Ok(())
+    }
+
+    /// Valide le journal ; un échec arrête le nœud et jette les actions pas encore sorties.
+    fn commit(&mut self) -> Result<(), NodeError> {
+        self.engine.commit().map_err(|error| self.halt(error))?;
+        self.uncommitted_since = None;
+        Ok(())
     }
 
     /// Arrête le nœud : fait les écritures que l'adaptateur a en attente, jusqu'à ce que
-    /// `poll_write` rende `None` (l'hôte doit donc avoir cessé d'en produire), puis refuse tout
-    /// appel. Aucune trame reçue n'est plus lue, et celles qui attendaient sont perdues. Appelé
-    /// avant tout `step`, il rend aussi ce que
+    /// `poll_write` rende `None` (l'hôte doit donc avoir cessé d'en produire), valide ce qui ne
+    /// l'est pas encore, `obs` comprises, puis refuse tout appel. L'arrêt est un tour, avec l'ordre
+    /// de validation et d'émission de [`step`](Self::step). Aucune trame reçue n'est plus lue, et
+    /// celles qui attendaient sont perdues. Appelé avant tout `step`, il rend aussi ce que
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal.
     ///
     /// `Ok` ne dit pas que les voisins les ont reçues : une écriture `Routine` reste dans la file
@@ -321,14 +385,17 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// # Errors
     ///
     /// [`NodeError::Stopped`] si le nœud est déjà arrêté par `shutdown`. [`NodeError::Storage`]
-    /// s'il l'a été par une panne du stockage, ou si une des écritures en attente échoue sur le
-    /// stockage : les suivantes restent alors chez l'hôte. Une écriture refusée pour une autre
-    /// raison n'est pas une erreur : c'est un [`Notice::WriteRejected`].
+    /// s'il l'a été par une panne du stockage, ou si une des écritures en attente ou la validation
+    /// échoue sur le stockage : ce qui n'a pas été retiré de l'adaptateur reste chez l'hôte, et les
+    /// actions pas encore sorties sont jetées, sauf les [`Action::Retract`], rendus dans l'erreur.
+    /// Ce qui est sorti avant, comme dans [`step`](Self::step), n'est pas repris. Une écriture
+    /// refusée pour une autre raison n'est pas une erreur : c'est un [`Notice::WriteRejected`].
     pub fn shutdown(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         while let Some(write) = self.adapter.poll_write() {
             self.local_write(write, now)?;
         }
+        self.end_turn(now.monotonic, true)?;
         self.stopped = Some(Stop::Shutdown);
         Ok(self.notices.take())
     }
@@ -343,13 +410,16 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     pub fn confirm_wall_clock(&mut self, now: HostTime) -> Result<(), NodeError> {
         self.running()?;
         self.engine.confirm_wall_clock(now);
-        self.last = Some(now.unix);
+        self.last = Some(now);
         Ok(())
     }
 
     /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ;
     /// `0` pour tout de suite. Avec des voisins, au plus une période de réconciliation après le
-    /// dernier appel. `None` après l'arrêt, ou quand rien n'attend sur un nœud sans voisin.
+    /// dernier appel. Tant qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard
+    /// 30 s après le tour du plus ancien ; cette durée se compte au temps monotone et s'annonce
+    /// depuis l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien n'attend sur un
+    /// nœud sans voisin.
     ///
     /// Tant qu'une trame différée attend un jeton (voir [`step`](Self::step)), l'instant annoncé
     /// n'est pas plus tardif que celui de ce jeton.
@@ -367,8 +437,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         let sync = self
             .last
             .filter(|_| !self.neighbors.is_empty())
-            .map(|last| UnixMillis(last.0.saturating_add(DEFAULT_SYNC_PERIOD.0)));
-        [self.engine.next_deadline(), sync]
+            .map(|last| UnixMillis(last.unix.0.saturating_add(DEFAULT_SYNC_PERIOD.0)));
+        let obs = self.uncommitted_since.zip(self.last).map(|(since, last)| {
+            let age = last.monotonic.0.saturating_sub(since.0);
+            let left = OBS_COMMIT_DELAY.0.saturating_sub(age);
+            UnixMillis(last.unix.0.saturating_add(left))
+        });
+        [self.engine.next_deadline(), sync, obs]
             .into_iter()
             .flatten()
             .min()
@@ -385,9 +460,15 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         }
     }
 
-    /// Arrête le nœud sur `error` et lui fait emporter les notifications en attente.
+    /// Arrête le nœud sur `error` et lui fait emporter les notifications en attente. Des actions
+    /// pas encore émises, seuls les `Retract` restent : ils enlèvent, ne montrent rien.
     fn halt(&mut self, error: StoreError) -> NodeError {
         self.stopped = Some(Stop::Storage(error.clone()));
+        for action in core::mem::take(&mut self.held) {
+            if matches!(action, Action::Retract(_)) {
+                self.notices.push(Notice::Action(action));
+            }
+        }
         NodeError::Storage {
             error,
             notices: self.notices.take(),
@@ -483,7 +564,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         };
         let (from, peer) = (neighbor.link, neighbor.id);
         let output = self
-            .committed(Event::FrameReceived {
+            .engine
+            .handle(Event::FrameReceived {
                 from,
                 peer,
                 frame,
@@ -495,7 +577,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                 neighbor.waiting = true;
             }
         }
-        self.apply(output);
+        self.hold(output);
         Ok(usize::from(started))
     }
 
@@ -533,11 +615,14 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     fn local_write(&mut self, write: LocalWrite, now: HostTime) -> Result<(), NodeError> {
-        match self.committed(Event::LocalWrite {
+        match self.engine.handle(Event::LocalWrite {
             write: write.clone(),
             now,
         }) {
-            Ok(output) => self.apply(output),
+            Ok(output) => {
+                self.hold(output);
+                self.show_to_host();
+            }
             Err(error) => {
                 let storage = storage_failure(&error).cloned();
                 self.notices.push(Notice::WriteRejected { write, error });
@@ -549,22 +634,37 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Ok(())
     }
 
-    /// Traite l'événement puis valide le journal, erreur comprise : rien de ce que l'événement
-    /// rend ne sort avant.
-    fn committed(&mut self, event: Event) -> Result<Output, EngineError> {
-        let output = self.engine.handle(event);
-        self.engine.commit()?;
-        output
-    }
-
     fn handle(&mut self, event: Event) -> Result<(), EngineError> {
-        let output = self.committed(event)?;
-        self.apply(output);
+        let output = self.engine.handle(event)?;
+        self.hold(output);
         Ok(())
     }
 
-    fn apply(&mut self, output: Output) {
-        for action in output.actions {
+    fn hold(&mut self, output: Output) {
+        self.held.extend(output.actions);
+    }
+
+    /// Sans `state` à valider, rend les publications et les retraits gardés ; les trames restent.
+    /// Tous ensemble : une valeur plus ancienne, encore gardée, sortirait sinon après la neuve.
+    fn show_to_host(&mut self) {
+        if self.engine.uncommitted() == Uncommitted::State {
+            return;
+        }
+        let (shown, kept) = core::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|a| matches!(a, Action::Publish(_) | Action::Retract(_)));
+        self.held = kept;
+        self.perform(shown);
+    }
+
+    /// Publie, envoie ou signale les actions gardées, dans leur ordre.
+    fn emit(&mut self) {
+        let held = core::mem::take(&mut self.held);
+        self.perform(held);
+    }
+
+    fn perform(&mut self, actions: Vec<Action>) {
+        for action in actions {
             match action {
                 Action::Send { to, frame } => {
                     // Le moteur n'émet que sur les liens des voisins, ouverts par `step` ou

@@ -5636,7 +5636,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-225 : `state` et `_mx` durables avant tout envoi, `obs` validées au plus tard à 30 s
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-051
+  D-051 ; amendée par D-259
 - **Contexte** : une validation par opération écrit environ 33 Ko sur disque pour 214 o utiles et
   sature vers 330 op/s. Une étude jetable a comparé regroupement fixe, naturel et adaptatif avec
   `redb` 5.0.1. À l'usage plausible (2 `obs` et 0,33 `state` par seconde), la règle retenue écrit
@@ -6358,3 +6358,33 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `CLAUDE.md` et `AGENTS.md` sont mis à jour.
 - **On y revient si** : une machine manque de mémoire, ou des vérifications attendent plus de
   30 min, ou une machine s'ajoute.
+
+## D-259 : une `obs` `Flash` va sur le disque à la fin du tour, sans attendre pour partir
+
+- **Statut** : acceptée (2026-12-29, choix de l'utilisateur) ; amende D-225 ; ajout au port `Store`
+  au titre de D-051
+- **Contexte** : D-225 ne déclenche la validation que pour `state` et `_mx`. Une alerte écrite en
+  `obs` `Flash` pouvait rester 30 s hors du disque, et disparaître si l'engin s'arrêtait brutalement
+  avant d'avoir vu un voisin.
+- **Décision** :
+  - une `obs` `Flash`, écrite ici ou reçue, déclenche aussi la validation du tour ;
+  - dans un tour sans `state` ni `_mx`, elle est envoyée et publiée sans attendre cette validation,
+    faite à la fin du tour ; avec un `state` ou un `_mx`, elle peut attendre, comme toute `obs` ;
+  - une validation au plus par tour, quel que soit le nombre d'alertes ;
+  - si cette validation échoue, le nœud s'arrête (D-220) ; l'alerte déjà partie ne peut pas être
+    reprise ;
+  - la demande de validation du port `Store` n'a pas de corps par défaut, comme `remove_obs`
+    (D-235) ; le journal en mémoire l'écrit vide.
+- **Alternatives écartées** : laisser les alertes à 30 s et conseiller le `state` (chaque
+  développeur devrait y penser, et l'alerte attendrait le disque à chaque saut) ; ne valider que les
+  alertes écrites ici (un relais qui s'arrête perdrait l'alerte d'un engin déjà détruit) ; un corps
+  par défaut vide (un journal qui oublie d'écrire ne se verrait pas).
+- **Conséquences** :
+  - une coupure pendant le tour ou pendant sa validation peut encore perdre l'alerte du journal
+    local ;
+  - les autres `obs` gardent la règle de D-225 : 30 s au plus ;
+  - environ 41 Ko écrits par validation avec peu d'objets (essai jetable, un passage) : une alerte
+    par minute ferait 60 Mo par jour (calculé) ; à remplacer par la mesure de #544 ;
+  - un hôte ou un voisin qui marque tout `Flash` ramène une validation par tour.
+- **On y revient si** : une mesure sur la carte SD visée montre une validation de plus de 100 ms, ou
+  si les alertes d'un usage réel écrivent plus de 1 Go par jour sur un nœud.
