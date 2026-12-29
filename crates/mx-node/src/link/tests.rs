@@ -349,3 +349,15 @@ fn each_neighbor_has_its_own_counters() {
     }
     assert_eq!(link.counters(NodeId([99; 32])), None);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_status_reads_the_counters_of_every_link() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let link = neighbors.open(&node).expect("liens");
+    let read: Vec<_> = crate::status::Counted::each_counters(&link)
+        .map(|(neighbor, _)| neighbor)
+        .collect();
+    let declared: Vec<_> = neighbors.addresses.iter().map(|it| it.neighbor).collect();
+    assert_eq!(read, declared);
+}
