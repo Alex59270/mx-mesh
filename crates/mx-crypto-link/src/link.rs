@@ -76,6 +76,8 @@ pub enum OpenError {
     /// Ne se produit pas : HKDF-SHA-256 donne toujours les 32 octets demandés.
     #[error("dérivation de la sous-clé refusée")]
     Derivation,
+    #[error("le voisin est le nœud lui-même")]
+    SelfNeighbor,
 }
 
 /// Lien chiffré vers un seul voisin : toute autre destination, diffusion comprise, est
@@ -133,10 +135,11 @@ impl<T: Transport> AeadPskLink<T> {
     /// Ouvre le lien en prenant une époque neuve. Rien n'est échangé avec le voisin.
     ///
     /// # Errors
-    /// [`OpenError::Budget`] si le budget du lien interne moins [`AEAD_OVERHEAD`] est sous
-    /// [`crate::MIN_BUDGET`], sans prendre d'époque ; [`OpenError::Epoch`] si l'hôte n'en
-    /// donne pas ; [`OpenError::Derivation`] ne se produit pas. `inner` est alors détruit, sans
-    /// qu'aucune trame ait été émise.
+    /// [`OpenError::SelfNeighbor`] si le voisin de `peers` est son nœud local, avant tout autre
+    /// contrôle et sans prendre d'époque ; [`OpenError::Budget`] si le budget du lien interne
+    /// moins [`AEAD_OVERHEAD`] est sous [`crate::MIN_BUDGET`], sans prendre d'époque ;
+    /// [`OpenError::Epoch`] si l'hôte n'en donne pas ; [`OpenError::Derivation`] ne se produit
+    /// pas. `inner` est alors détruit, sans qu'aucune trame ait été émise.
     pub fn open(
         inner: T,
         peers: LinkPeers,
@@ -145,6 +148,9 @@ impl<T: Transport> AeadPskLink<T> {
         inner_budget: LinkBudget,
         epochs: &mut impl EpochStore,
     ) -> Result<Self, OpenError> {
+        if peers.neighbor == peers.local {
+            return Err(OpenError::SelfNeighbor);
+        }
         let budget = mx_budget(inner_budget, AEAD_OVERHEAD)?;
         let epoch = epochs.next_epoch()?;
         let core =
