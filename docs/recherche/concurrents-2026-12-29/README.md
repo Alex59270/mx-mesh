@@ -39,6 +39,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 | MeshCore (radio LoRa, MIT) | non vérifié | non vérifié (transport : pas d'état fusionné) | documenté : routage à plusieurs sauts | non vérifié | non vérifié |
 | OpenTAKServer | non vérifié (serveur central ; fédération annoncée comme prévue) | non vérifié | documenté : le serveur central | non vérifié | non vérifié |
 | AP_SwarmMesh (ArduPilot, brouillon non fusionné) | documenté : table d'état relue après un redémarrage, depuis des copies périodiques | non vérifié : arbitrage non trouvé | documenté : routage entre drones, sans station au sol | non vérifié | non vérifié : retrait d'un participant non trouvé |
+| Adyton : Atlas et AOK (non essayé par nous) | documenté (Atlas) : synchronisation pair à pair annoncée | documenté (AOK) : CRDT, règles de fusion par domaine | non vérifié | non vérifié : non trouvé | non vérifié : autorisation hors ligne annoncée (Atlas) ; recalcul de l'état après révocation non trouvé |
 
 ## Sources et dates
 
@@ -60,6 +61,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 | MeshCore | 2026-12-29 | [dépôt](https://github.com/meshcore-dev/MeshCore) |
 | OpenTAKServer | 2026-12-29 | [dépôt](https://github.com/brian7704/OpenTAKServer) |
 | AP_SwarmMesh | 2026-12-29 | [PR 33881](https://github.com/ArduPilot/ardupilot/pull/33881) |
+| Adyton | 2026-12-28 | [page produit Atlas](https://www.adyton.com/products/atlas-platform), [article Atlas](https://www.adyton.com/post/atlas), [article AOK du 14/11/2025](https://www.adyton.com/post/the-adyton-solutions-platform) |
 
 D'autres projets voisins, dont p2panda, Peat et iroh-docs, sont dans [LIMITES.md](../../LIMITES.md),
 « Veille : projets concurrents ».
