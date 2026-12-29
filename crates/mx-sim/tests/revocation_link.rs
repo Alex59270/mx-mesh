@@ -228,7 +228,9 @@ fn in_noise_at_seed_2_the_relay_closes_its_link_to_the_revoked_node() {
     closure(Mode::Noise, SEED_2);
 }
 
-// Lien gardé, l'écriture de C n'atteint pas B : sa non-publication ne prouve rien, `given` si.
+// Même si l'hôte gardait le lien, l'écriture de C n'arriverait pas à B sur cette graine : sa
+// non-publication ne prouve rien ici. Ce sont les trames émises vers C et `given` qui montrent la
+// fermeture.
 #[test]
 fn in_noise_at_seed_3_the_relay_closes_its_link_to_the_revoked_node() {
     closure(Mode::Noise, SEED_3);
