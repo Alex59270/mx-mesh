@@ -17,10 +17,11 @@ use crate::support::{
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
-/// Moteur à la politique d'accès du registre, chacun de `keys` autorisé à écrire dans `c42` : un
-/// retrait ACL y exclut une `obs` sans rien enlever du journal.
+/// Moteur à la politique d'accès du registre : un retrait ACL y exclut une `obs` sans rien
+/// enlever du journal.
 type AclEngine = Engine<MemStore, Ed25519Signer>;
 
+/// Registre où chacun de `keys` est autorisé à écrire dans `c42`.
 fn granted(keys: &[PublicKey]) -> Registry {
     let grants: Vec<_> = keys
         .iter()

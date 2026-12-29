@@ -237,8 +237,9 @@ impl Merged {
     ) -> Result<Option<Action>, EngineError> {
         let awaited = self.awaits_recalc(store, entity)?;
         let mut recalculated = None;
-        // Sans parcours en attente, une `obs` écartée reste au journal après un retrait en échec,
-        // ou retiré plus tôt dans le même événement : le cache est alors recalculé avec.
+        // Même sans parcours en attente, le journal peut retenir une `obs` écartée : après un
+        // retrait en échec, ou quand sa révocation précède dans le même événement. Le cache est
+        // alors recalculé avec le retrait.
         if awaited.is_some() || holds_withdrawn_obs(store, registry, entity)? {
             let (action, recalc) = self.preview_recompute(store, registry, access, entity)?;
             // Avant d'appliquer : une erreur laisse l'entité telle quelle et l'action à venir.
