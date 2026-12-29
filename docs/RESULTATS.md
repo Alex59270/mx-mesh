@@ -5481,6 +5481,10 @@ chemins de même longueur.
 La passe jetable et les durées ci-dessous ont été mesurées avant les deux corrections de relecture
 (`obs` non stockée, attente du recalcul) et n'ont pas été refaites.
 
+Les chiffres de Flash, de pile et de tas ci-dessus précèdent aussi la ligne ajoutée ensuite à
+`mark_recalculated` (une entité de la liste non stockée, regarnie, n'est plus décomptée deux fois).
+Aucune passe MCU ni mesure ne l'a suivie.
+
 **La passe `12×20` n'enlève aucune `obs`** : son corpus n'a que des `state`. Une passe jetable, non
 versée, remplace ses entités par des `obs` sans parent (12 entités, une graine). Un arrêt forcé dans
 `remove_obs` y confirme que la révocation passe par le retrait.

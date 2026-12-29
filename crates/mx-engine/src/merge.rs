@@ -295,15 +295,13 @@ impl Merged {
         Ok(None)
     }
 
-    /// Retire `entity` des attentes du parcours de `author`. Une entité lue au journal est notée à
-    /// sauter. `removed` : son `obs` n'est plus au journal, elle quitte le compte même liste
-    /// pleine ; son auteur pouvant la regarnir d'avant l'horizon, le parcours la recompterait.
+    /// Retire `entity` des attentes du parcours de `author`, et la note à sauter tant que la liste
+    /// n'est pas pleine. `removed` : son `obs` n'est plus au journal ; une entité de la liste non
+    /// stockée est traitée de même. Elle quitte alors le compte même liste pleine : une écriture
+    /// d'avant l'horizon pouvant la ranger, le parcours la recompterait.
     fn mark_recalculated(&mut self, author: &PublicKey, entity: &EntityName, removed: bool) {
         if let Some(cursor) = self.awaiting.get_mut(author) {
-            if cursor.unstored.remove(entity) {
-                cursor.remaining = cursor.remaining.saturating_sub(1);
-                return;
-            }
+            let removed = cursor.unstored.remove(entity) || removed;
             if cursor.done.len() < cursor.bound {
                 cursor.done.insert(entity.clone());
                 cursor.remaining = cursor.remaining.saturating_sub(1);

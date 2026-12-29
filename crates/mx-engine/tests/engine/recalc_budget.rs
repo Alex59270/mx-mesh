@@ -1074,3 +1074,44 @@ fn a_withdrawn_entity_written_again_is_counted_once_and_the_recalculation_comple
         assert!(engine.store().latest_obs(&last).expect("journal").is_none());
     }
 }
+
+/// L'auteur révoqué réécrit, d'avant son horizon, une entité de sa liste non stockée que le
+/// journal ne retient plus : le parcours ne la compte pas une seconde fois.
+#[test]
+fn an_unstored_obs_entity_written_again_is_not_counted_twice() {
+    let mut engine = granted_with_budget(8);
+    let other = signer(OTHER_SEED).public_key();
+    let shared = track_obs(0);
+    let first = obs_at(REFERENCE_SEED, &shared, BASE + 300, vec![0xa0]);
+    receive(&mut engine, &first, REFERENCE_SEED);
+    retract_obs_of_writer(&mut engine, BASE);
+    tick(&mut engine);
+    let hidden = obs_at(OTHER_SEED, &shared, BASE + 200, vec![0xb0]);
+    assert!(matches!(
+        receive(&mut engine, &hidden, OTHER_SEED)
+            .ingestions
+            .as_slice(),
+        [Ingestion::AppliedNotStored(_)]
+    ));
+    for index in 1..=8 {
+        let obs = obs_at(OTHER_SEED, &track_obs(index), BASE + 500, vec![0xb0]);
+        receive(&mut engine, &obs, OTHER_SEED);
+    }
+    let cut = revocation_op(&writer(), BASE + 150, 3_000, Vec::new());
+    receive(&mut engine, &cut, ADMIN_SEED);
+    tick(&mut engine);
+    let cut = revocation_op(&other, BASE + 150, 3_001, Vec::new());
+    receive(&mut engine, &cut, ADMIN_SEED);
+    assert_eq!(engine.awaiting_recalc(), 9);
+
+    let early = obs_at(OTHER_SEED, &shared, BASE + 100, vec![0xc0]);
+    receive(&mut engine, &early, OTHER_SEED);
+    assert_eq!(engine.awaiting_recalc(), 8);
+
+    let retracted: Vec<Action> = (1..=8)
+        .map(|index| Action::Retract(name(&track_obs(index))))
+        .collect();
+    assert_eq!(tick(&mut engine).actions, retracted);
+    assert_eq!(engine.awaiting_recalc(), 0);
+    assert_eq!(engine.next_deadline(), None);
+}

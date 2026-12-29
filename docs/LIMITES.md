@@ -586,7 +586,10 @@ révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur)
 révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
 d'abord. Si l'auteur révoqué écrit d'avant son horizon pendant le parcours, un nœud à budget de
 recalcul (classe 0) peut ne plus annoncer d'échéance alors qu'une `obs` révoquée reste à
-recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). Le
+recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). #592
+y ajoute une voie, non corrigée : quand l'`obs` qu'un autre auteur avait sur une entité est enlevée
+du journal, l'auteur révoqué peut y ranger une écriture plus ancienne, que son parcours ne compte
+pas (essai à budget 8, hors dépôt ; `b742a18c` recalcule tout au premier `Tick`). Le
 récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
 D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
 256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). Le pic de tas
