@@ -15,17 +15,23 @@ que mx fait, ce qui est reporté.
   suivre un nœud et repérer un `Flash`. Chiffrer le seul contenu applicatif côté hôte sur un lien
   nu **ne protège pas** contre cette menace (`docs/LIMITES.md` §L-2).
 - **Parade retenue.** Le décorateur de `Transport` `mx-crypto-link`, que l'hôte branche lui-même
-  (D-134, D-240). Livrés : `AEAD-PSK` AES-256-GCM à une clé partagée, et `external` avec une raison
-  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Pas encore livré : le mode
-  `noise` (`#472`, poignée de main seule). Aucun mode n'est choisi par défaut : un hôte qui branche
-  son transport sans l'envelopper émet en clair, sans avertissement.
-- **Limites du mode à clé partagée.** Pas de rotation (`#471`) ni de fermeture du lien à la
-  révocation (`#473`) ; une ancienne trame peut être acceptée une seconde fois après un redémarrage
-  du récepteur ; l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9).
+  (D-134, D-240, D-256). Livrés : `AEAD-PSK` à clé partagée (AES-256-GCM ou XChaCha20-Poly1305,
+  trois clés au plus, rotation sans rouvrir le lien, D-227), et `external` avec une raison
+  obligatoire, qui ne chiffre rien et s'en remet à la radio ou au VPN. Le mode `noise` est livré
+  aussi (`NoiseLink`, `#472`), essayé en simulation et sur des sockets UDP locales, ni sur radio ni
+  sur petite carte. Aucun mode n'est choisi par défaut, `noise` compris : un hôte qui branche son
+  transport sans l'envelopper émet en clair, sans avertissement. En mode `noise` non plus, une
+  révocation ne ferme pas le lien (`#473`).
+- **Limites du mode à clé partagée.** Pas de fermeture du lien à la révocation (`#473`) ; une
+  ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur ; en
+  AES-256-GCM, l'hôte garde l'époque sur disque (`docs/INTEGRATION.md` §9). Toute clé active peut
+  servir à l'émission, et un tiers qui coupe la réception provoque des essais. Seul le retrait d'une
+  clé garantit qu'elle ne sert plus. En XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même
+  clé, des trames enregistrées peuvent être acceptées de nouveau.
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
-- **Statut.** Parade partielle en T8 : `AEAD-PSK` et `external` livrés, `noise` à terminer
-  (`#472`) ; chiffrement E2E reporté (tranche 15).
+- **Statut.** Parade partielle en T8 : `AEAD-PSK`, `external` et `noise` livrés, `noise` sans essai
+  sur radio ni petite carte ; chiffrement E2E reporté (tranche 15).
 
 ## M-2 : capture du dictionnaire de noms et de l'état local au repos (D-093, D-128, D-157)
 
@@ -122,8 +128,9 @@ que mx fait, ce qui est reporté.
   mesure ETX/qualité d'un lien (`docs/PLAN.md` R-14).
 - **Parade retenue.** Risque accepté en v1 pour éviter 64 o de signature par signe de vie ;
   atténué face aux observateurs et injecteurs externes, depuis la tranche 8, sur les seuls liens
-  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`, D-134).
-  Aucun mode n'est actif par défaut (D-240).
+  que l'hôte enveloppe dans le chiffrement authentifié de `mx-crypto-link` (`AeadPskLink`,
+  `XChaChaPskLink` ou `NoiseLink`, D-134, D-226, D-227).
+  Aucun mode n'est actif par défaut (D-240, D-256).
 - **Reporté.** Réévaluation complète en revue de sécurité de tranche 15 (D-064).
 - **Statut.** Risque accepté en v1 (atténué en externe depuis T8 sur les seuls liens enveloppés par
   l'hôte ; réévalué en T15).
@@ -272,4 +279,9 @@ que mx fait, ce qui est reporté.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.
-- **Statut.** Poignée de main livrée (`#472`) ; trames de données à venir.
+- **Effet sur les données.** Sur un lien lent, les réponses aux demandes peuvent retarder le
+  trafic, `Flash` compris (`docs/LIMITES.md` L-39). Une coupure ou un remplacement de session
+  interrompt les données ; la synchronisation rattrape ce qui manque, sauf sans réconciliation ni
+  garde (L-38).
+- **Statut.** Poignée de main et trames de données livrées (`#472`), essayées en simulation et sur
+  des sockets UDP locales, ni sur radio ni sur petite carte.

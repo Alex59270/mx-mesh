@@ -31,13 +31,14 @@ pub(crate) fn reply_key(secret: &Draw, request: &[u8]) -> Option<Draw> {
     Some(key)
 }
 
-/// Aléa fourni par l'hôte, par tirages de 32 octets : la clé éphémère d'une demande, ou le
-/// secret d'où sont dérivées celles des réponses.
+/// Aléa fourni par l'hôte : 32 o pour le mode `noise` (la clé éphémère d'une demande, ou le
+/// secret d'où sont dérivées celles des réponses), 16 o pour le préfixe d'une ouverture
+/// XChaCha20-Poly1305.
 pub trait Entropy {
     /// Remplit `dest` d'aléa cryptographique.
     ///
     /// L'hôte garantit que cet aléa ne se répète jamais, redémarrage compris : le lien ne peut
-    /// pas le vérifier, et une répétition annule la protection des sessions de lien.
+    /// pas le vérifier, et une répétition annule la protection du lien.
     ///
     /// # Errors
     /// [`EntropyError`] si l'aléa n'est pas disponible.

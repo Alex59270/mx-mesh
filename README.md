@@ -49,7 +49,7 @@ technologies et un parcours de lecture.
 - `mx-store-redb` : implémentation persistante du port `Store` sur `redb`.
 - [`mx-transport-udp`](crates/mx-transport-udp/README.md) : port `Transport` sur UDP, une socket par lien ; il ne chiffre pas.
 - [`mx-transport-zenoh`](crates/mx-transport-zenoh/README.md) : port `Transport` sur Zenoh en UDP, TCP ou QUIC, une session par lien.
-- [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut, `noise` n'est pas livré.
+- [`mx-crypto-link`](crates/mx-crypto-link/README.md) : chiffrement de lien à clé partagée, ou protection déclarée assurée ailleurs ; aucun mode actif par défaut ; `noise` (`NoiseLink`) est livré, sans essai sur radio ni sur petite carte.
 - `mx-adapter-cot` : adaptateur Cursor-on-Target, client TLS d'un serveur TAK.
 - [`mx-node`](crates/mx-node/README.md) : programme d'un nœud relié à un serveur TAK.
 - `mx-transport-sim` : liaison simulée à sens unique, latence et perte paramétrables.

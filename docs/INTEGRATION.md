@@ -5,10 +5,13 @@
 > [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
 > sont dans la rustdoc de `mx-ports`.
 >
-> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
-> mémoire ou un `Store` fourni par lui. Les transports UDP et Zenoh, le chiffrement de lien (§9) et
-> le journal sur disque (`mx-store-redb`, §10) sont des crates à part, que l'hôte assemble. Le mode
-> B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
+> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` donné à `NodeBuilder::transport`
+> et le journal en mémoire ou un `Store` fourni par l'hôte. Ce `Transport` est le vôtre, ou celui
+> d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
+> lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
+> chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
+> part, que l'hôte assemble. Le mode de chiffrement `noise` n'est pas encore employable par la
+> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -978,7 +981,7 @@ sur le client). À la publication, le `how` d'origine n'est pas repris : l'évé
 La rustdoc du crate détaille le client, la réception et la publication ; les limites connues de la
 publication sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus
 ancienne »). Le programme `mx-node` (`crates/mx-node/README.md`) fait ce montage sous Linux avec un
-lien UDP chiffré, sans code à écrire.
+lien UDP chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code à écrire.
 
 ## 7. Piloter le nœud
 
@@ -1168,7 +1171,7 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
   `state` à un parent (estimation, mesurée à la tranche 1 ; voir le risque R-1 dans
   PLAN.md). La cellule `_mx` est réservée au registre : une écriture de l'hôte sous `_mx`
   est signée par la clé du nœud, et refusée sauf si cette clé est une clé d'administration de
-  l'ancre, ce qui est déconseillé (§11).
+  l'ancre ; ce nœud ne peut alors rien écrire d'ordinaire, et c'est déconseillé (§11).
 
 ### Atomicité des données en v1 (D-154)
 
@@ -1286,36 +1289,131 @@ M-1).
   application hôte sur un lien nu **ne protège pas** contre M-1 (les en-têtes `mx` restent
   lisibles). Seul un chiffrement de **lien** (radio MANET AES-256, WireGuard, IPsec, TLS/QUIC,
   ou `mx-crypto-link`) masque les métadonnées sur le fil.
-- **Aucun mode par défaut (D-240)** : `mx` ne chiffre un lien que si l'hôte enveloppe lui-même
-  son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à la
-  façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
-- **Livré, à clé partagée** : `AeadPskLink`, AES-256-GCM avec une clé de 32 o que l'hôte fournit,
-  vers un seul voisin (la diffusion est refusée), 25 o ajoutés par trame. Le moteur doit recevoir
-  `link.budget()`, qui les retire déjà (`Engine::set_link_frame_budget` ; avec la façade,
-  `transport.frame_bytes` au plus égal à ce budget).
+- **Aucun mode par défaut (D-240, D-256)** : `mx` ne chiffre un lien que si l'hôte enveloppe
+  lui-même son `Transport` dans un décorateur de `mx-crypto-link` avant de le donner au moteur ou à
+  la façade. Un hôte qui branche `UdpTransport` seul **émet en clair, sans aucun avertissement**.
+- **Livré, à clé partagée** : `AeadPskLink` (AES-256-GCM, 25 o ajoutés par trame) ou
+  `XChaChaPskLink` (XChaCha20-Poly1305, 41 o, pour un nœud sans stockage fiable), avec des clés de
+  32 o que l'hôte fournit, vers un seul voisin (la diffusion est refusée). Les deux ne se lisent
+  pas entre eux. Le moteur doit recevoir `link.budget()`, qui retire déjà le surcoût
+  (`Engine::set_link_frame_budget` ; avec la façade, `transport.frame_bytes` au plus égal à ce
+  budget).
+- **Rotation de la clé partagée (D-227)** : elle est dans la bibliothèque, sur `AeadPskLink` comme
+  sur `XChaChaPskLink`, qui gardent trois clés actives au plus. L'hôte ajoute la neuve sur chaque
+  nœud (`add_key`), puis retire l'ancienne (`remove_key`) quand tous l'ont reçue, sans rouvrir le
+  lien. Le programme `mx-node` ne la propose pas : il charge une seule clé, `link.key`. Une PSK
+  retirée ne se remet jamais. Un numéro ne se redonne qu'une fois l'ancienne PSK retirée de tous les
+  nœuds, sinon un sens du lien peut rester muet, même avec une clé commune : le voisin, qui lit nos
+  trames, n'en essaie pas d'autre.
 - **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
   autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
   `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
-  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un `AeadPskLink`
-  partagé (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
+  `stats()`, donnez-lui un type à vous qui implémente `Transport` en déléguant à un lien à clé
+  partagée (`Rc<RefCell<…>>`, ou `Arc<Mutex<…>>` entre fils d'exécution), et gardez-en un accès.
 - **Livré, protection assurée ailleurs** : `ExternalLink` laisse passer les trames telles quelles
   et exige une raison non vide (radio ou VPN qui chiffre déjà). La protection annoncée n'est pas
   vérifiée, et la bibliothèque ne journalise ni ne compte la raison ; le programme `mx-node`
   l'écrit sur la sortie d'erreur à chaque ouverture du lien.
-- **Pas livré** : le mode `noise`. Seule sa poignée de main existe (`Handshake`), sans trames de
-  données ni décorateur ; il n'est ni actif ni sélectionnable (`#472`). La section
-  `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé inconnue.
+- **Livré** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o exactement par trame de
+  données et s'emploie selon la règle ci-dessous ; l'hôte le branche lui-même. Il est essayé en
+  simulation et sur des sockets UDP locales, **ni sur radio ni sur petite carte** : il n'est donc
+  pas choisi par défaut (D-256). Une révocation ne ferme pas non plus un lien `noise` (`#473`). La
+  section `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé
+  inconnue.
 - **Limites du mode à clé partagée** :
-  - pas de rotation de la clé (`#471`) ;
   - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
   - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
     être acceptée une seconde fois ;
-  - l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se répéter sous la même
-    clé, sinon la confidentialité est perdue. Après la restauration d'une sauvegarde, changer de
-    clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un fichier (mode d'emploi
-    dans `crates/mx-node/README.md`).
+  - en AES-256-GCM, l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se
+    répéter sous la même clé, sinon la confidentialité est perdue. Après la restauration d'une
+    sauvegarde, changer de clé avant de rouvrir un lien. `mx-node` en fournit un, gardé dans un
+    fichier (mode d'emploi dans `crates/mx-node/README.md`) ;
+  - en XChaCha20-Poly1305, l'hôte fournit un aléa (`Entropy`) qui ne se répète jamais, redémarrage
+    compris, sinon la confidentialité est perdue. Au-delà de 68 ouvertures du voisin sous une même
+    clé, des trames enregistrées peuvent être acceptées de nouveau : changer de clé avant.
 - Le chiffrement de bout en bout de groupe (face à un relais compromis) est reporté à la
   tranche 15 (enveloppe v2, D-108).
+
+#### Mode `noise` : règle d'emploi (`NoiseLink`, D-226, D-228)
+
+**Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre
+`Ok`, aucun événement ne le signale.
+
+1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
+   retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
+   par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
+2. **Le lien interne compte aussi ce qu'il perd** dans `released`
+   (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
+
+**Avec la façade `matrix`**, `LinkUp` part au premier `step`, avant toute session de lien, et un
+remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n'y est pas
+applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
+appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
+(`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
+règle ni le `LinkUp` anticipé ni les remplacements.
+
+À chaque tour de boucle :
+
+1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;
+   s'arrêter plus tôt quand rien ne vient et que `more_to_read` est faux ;
+2. puis `poll`, le tour du moteur (`Tick`) et, en dernier, `release`, dont les octets vont au
+   moteur en `LinkReady` : les trames que `send` a refusées pendant le tour sont ainsi rendues dans
+   le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
+   suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
+
+`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+
+```rust
+fn relay(event: LinkEvent) {
+    match event {
+        LinkEvent::Opened(_) => { /* LinkUp */ }
+        LinkEvent::Replaced { .. } => { /* LinkDown, puis LinkUp */ }
+        LinkEvent::Closed(_) => { /* LinkDown */ }
+        _ => {}
+    }
+}
+
+for _ in 0..READS_PER_TURN {
+    while let Some(event) = link.poll_event() {
+        relay(event);
+    }
+    if let Some((peer, frame)) = link.poll_recv() {
+        // FrameReceived
+    } else if let Some(event) = link.poll_event() {
+        relay(event);
+    } else if !link.more_to_read() {
+        break;
+    }
+}
+while let Some(event) = link.poll_event() {
+    relay(event);
+}
+link.poll(now)?;
+// Tick du moteur, puis les octets de `link.release(now)` en LinkReady.
+```
+
+- **Choix de N** : quelques dizaines, 32 dans les essais du dépôt. Un appel rend au plus une trame
+  `mx` et traite au plus un message de poignée de main : N doit dépasser ce que le lien apporte en
+  un tour. Un appel fait au plus 64 ouvertures, donc un tour au plus 64 × N (2 048 pour 32) et N
+  messages de poignée de main. Leur coût sur la cible n'est pas mesuré.
+- **Lire avant `poll`, sauf au premier tour**, avant lequel rien n'est lu : sinon une preuve déjà
+  reçue peut arriver après l'abandon de la session qu'elle prouvait. La borne laisse ce cas
+  possible sous un afflux : une preuve encore dans la file arrive après l'abandon, et la session se
+  ferme.
+- **Réponses de poignée de main** : elles ne sont pas bornées et peuvent retarder le trafic d'un
+  lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
+  garder de la marge (`docs/LIMITES.md` L-39).
+- **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 96,6 s et maximum 97,6 s
+  (SIMULÉ, mesuré au commit `01b4f31` : deux moteurs de classe 0, environ 10 kbit/s sans perte,
+  12 graines ; le voisin repart avec un lien neuf entre 2 et 69 s après les écritures).
+- **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
+  `NoiseLink::budget` le déduit.
+- **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
+  appel.
+- **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
+- **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
+  chaque remplacement (`docs/LIMITES.md` L-38).
 
 ### Stockage au repos (D-157)
 
@@ -1523,9 +1621,12 @@ pub fn load_revocation(journal: &mut impl Store, bytes: &[u8]) -> Result<(), Box
 Un nœud en marche **reçoit** bien une révocation envoyée par un voisin : il l'applique, la range à
 son journal et la transmet. **Fonction absente** : l'hôte ne peut pas lui remettre une opération
 signée ailleurs, `matrix::Node` n'a pas de méthode pour la recevoir. Il ne peut révoquer en marche,
-par une écriture sous `_mx`, que si la clé du nœud est elle-même une clé d'administration de
-l'ancre, avec cette seule signature. **C'est déconseillé** : un nœud volé est alors une clé
-d'administration volée. Pour faire entrer dans le réseau une opération signée ailleurs :
+par une écriture sous `_mx` en priorité `Flash`, que si la clé du nœud est elle-même une clé
+d'administration de l'ancre. Il signe alors seul : cette unique signature ne suffit que dans les
+cas de « Qui signe ». Un tel nœud ne peut pas être enrôlé
+(`RegistryError::AdministrationKey`) et ses écritures ordinaires, hors `_mx`, sont refusées
+(`AccessDenied`). **C'est déconseillé** : un nœud volé est alors une clé d'administration volée.
+Pour faire entrer dans le réseau une opération signée ailleurs :
 
 1. arrêtez un nœud (`shutdown`) ;
 2. rangez l'opération dans son journal (`load_revocation` ci-dessus) ; il faut un journal qui
@@ -1540,7 +1641,8 @@ transmettre. **La révocation ne voyage qu'avec la connectivité** : de l'autre 
 la clé révoquée reste acceptée jusqu'au retour du lien (`docs/LIMITES.md` L-3).
 
 **Vérifier qu'elle a pris effet** sur un nœud : aucun avis ne l'annonce en marche ; après
-`shutdown`, rouvrez son journal, vérifiez que `get` y trouve l'opération (identifiant :
+`shutdown`, rouvrez son journal, vérifiez que `get` y trouve l'opération (`get` vient du trait
+`Store` : `use matrix::ports::Store;` ; identifiant :
 `open(Envelope::decode(&octets)?)?.id()`), puis assemblez-le de nouveau : le premier `step` ne doit
 pas rendre `Notice::RevocationIneffective` pour cette clé.
 

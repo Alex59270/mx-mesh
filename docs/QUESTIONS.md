@@ -70,13 +70,16 @@ Non pour la bibliothèque : un hôte qui n'enveloppe pas son transport émet en 
 avertissement. `mx-node` impose de choisir : clé partagée ou protection déclarée assurée ailleurs.
 
 **16. Les clés de lien tournent-elles ?**
-Non : une clé partagée est posée à la main, sans rotation, et le mode `noise` n'est pas livré. Une
-ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur.
+Dans la bibliothèque, la clé partagée se change sans rouvrir le lien, à la demande de l'hôte
+(D-227), et le mode `noise` est livré, sans essai sur radio ni sur petite carte. `mx-node` ne
+propose ni l'un ni l'autre, et la façade `matrix` ne sait pas encore employer `noise` (`#676`). En
+mode à clé partagée, une ancienne trame peut être acceptée une seconde fois après un redémarrage du
+récepteur.
 
 **17. Un appareil capturé et révoqué est-il vraiment dehors ?**
 Pas pour la lecture : la révocation porte seulement sur ce qu'il écrit. Son lien reste ouvert, il
-continue de recevoir les données et détient encore la clé partagée : changez-la sur les autres
-appareils. Ce qu'il a déjà reçu reste chez lui.
+continue de recevoir les données et, en mode à clé partagée, détient encore la clé : changez-la sur
+les autres appareils. Ce qu'il a déjà reçu reste chez lui.
 
 Ses écritures datées après la date choisie sont rejetées, avec une « révocation garantie hors
 partition simultanée » (L-32, L-33) ; il peut en antidater qui restent valides, choisissez donc une
