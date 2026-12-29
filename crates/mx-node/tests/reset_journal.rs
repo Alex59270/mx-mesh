@@ -426,6 +426,18 @@ fn kept_journal_of_root(preserved: &Path) {
     std::os::unix::fs::symlink("/", preserved).expect("lien");
 }
 
+/// Ce que dit `owner_warning` de `files`, qui ne sont pas au compte root.
+#[cfg(unix)]
+fn not_of_root(files: &[&Path]) -> String {
+    let files: Vec<_> = files.iter().map(|file| format!("{file:?}")).collect();
+    format!(
+        "Propriétaire différent de celui de l'ancien journal (uid 0) : {}. Le nœud risque de ne \
+         pas démarrer. Nœud arrêté, vérifier que ce sont des fichiers ordinaires à un seul nom, \
+         puis les rendre à ce compte.",
+        files.join(" et ")
+    )
+}
+
 #[cfg(unix)]
 #[test]
 fn the_owner_of_the_new_journal_and_lock_is_compared_with_the_old_one() {
@@ -436,22 +448,19 @@ fn the_owner_of_the_new_journal_and_lock_is_compared_with_the_old_one() {
     assert_eq!(config.owner_warning(&report), None);
     kept_journal_of_root(&report.preserved);
     if rights_are_enforced(Path::new("/etc/shadow")) {
-        let said = config.owner_warning(&report).expect("avis");
         let lock = journal.with_file_name("journal.redb.lock");
-        let wanted = format!(
-            "sudo chown -h 0 '{}' '{}'",
-            journal.display(),
-            lock.display()
+        assert_eq!(
+            config.owner_warning(&report),
+            Some(not_of_root(&[&journal, &lock]))
         );
-        assert!(said.ends_with(&wanted), "{said}");
     }
 }
 
 /// Le compte du nœud écrit dans ce dossier : ce qu'il y pose après la remise à zéro ne doit pas
-/// faire donner un fichier d'ailleurs par la commande à taper. `swapped` devient un lien, ou prend
-/// un second nom (`linked` faux) ; la commande ne nomme que `other`.
+/// faire rendre à ce compte un fichier d'ailleurs. `swapped` devient un lien, ou prend un second
+/// nom (`linked` faux) ; l'avertissement ne nomme que `other`.
 #[cfg(unix)]
-fn never_given_to_chown(swapped: &str, other: &str, linked: bool) {
+fn never_named(swapped: &str, other: &str, linked: bool) {
     if !rights_are_enforced(Path::new("/etc/shadow")) {
         return;
     }
@@ -469,35 +478,120 @@ fn never_given_to_chown(swapped: &str, other: &str, linked: bool) {
         std::fs::hard_link(&swapped, dir.join("ailleurs")).expect("second nom");
     }
 
-    let said = config.owner_warning(&report).expect("avis");
-
-    let wanted = format!("sudo chown -h 0 '{}'", dir.join(other).display());
-    assert!(said.ends_with(&wanted), "{said}");
-    assert!(!said.contains("ailleurs"), "{said}");
+    assert_eq!(
+        config.owner_warning(&report),
+        Some(not_of_root(&[&dir.join(other)]))
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn a_lock_turned_into_a_link_is_never_given_to_chown() {
-    never_given_to_chown("journal.redb.lock", "journal.redb", true);
+fn a_lock_turned_into_a_link_is_never_named() {
+    never_named("journal.redb.lock", "journal.redb", true);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_lock_with_a_second_name_is_never_given_to_chown() {
-    never_given_to_chown("journal.redb.lock", "journal.redb", false);
+fn a_lock_with_a_second_name_is_never_named() {
+    never_named("journal.redb.lock", "journal.redb", false);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_journal_turned_into_a_link_is_never_given_to_chown() {
-    never_given_to_chown("journal.redb", "journal.redb.lock", true);
+fn a_journal_turned_into_a_link_is_never_named() {
+    never_named("journal.redb", "journal.redb.lock", true);
 }
 
 #[cfg(unix)]
 #[test]
-fn a_journal_with_a_second_name_is_never_given_to_chown() {
-    never_given_to_chown("journal.redb", "journal.redb.lock", false);
+fn a_journal_with_a_second_name_is_never_named() {
+    never_named("journal.redb", "journal.redb.lock", false);
+}
+
+/// Le nœud `a` d'un essai neuf, son dossier renommé `name`, son journal abîmé.
+#[cfg(unix)]
+fn damaged_node_in(name: &str) -> (PathBuf, PathBuf) {
+    let (dir, ..) = node();
+    let renamed = dir.with_file_name(name);
+    std::fs::rename(&dir, &renamed).expect("renommage");
+    let (file, journal) = (renamed.join("node.toml"), renamed.join("journal.redb"));
+    write(&journal, DAMAGED);
+    (file, journal)
+}
+
+/// Tout ce que `reset-journal` écrit dans le dossier `name` : sans confirmation, confirmée, puis
+/// relancée ; ensuite l'avertissement de propriétaire, que seule la bibliothèque donne sans être
+/// root.
+#[cfg(unix)]
+fn everything_said_in(name: &str) -> String {
+    let (file, journal) = damaged_node_in(name);
+    let mut said = String::new();
+    for (options, code) in [
+        (&[][..], 1),
+        (&["--accept-loss"][..], 0),
+        (&["--accept-loss"][..], 1),
+    ] {
+        let (found, stdout, stderr) = reset_journal(&file, options);
+        assert_eq!(found, Some(code), "{stderr}");
+        said.push_str(&stdout);
+        said.push_str(&stderr);
+    }
+    if rights_are_enforced(Path::new("/etc/shadow")) {
+        write(&journal, DAMAGED);
+        let config = Config::from_file(&file).expect("configuration");
+        let report = config.reset_journal().expect("remise à zéro");
+        kept_journal_of_root(&report.preserved);
+        said.push_str(&config.owner_warning(&report).expect("avis"));
+        said.push('\n');
+    }
+    said
+}
+
+/// Autant de lignes que sous un nom ordinaire, aucun caractère de contrôle, et le nom écrit
+/// `escaped`.
+#[cfg(unix)]
+fn written_escaped(name: &str, escaped: &str) {
+    let said = everything_said_in(name);
+    let ordinary = everything_said_in("ordinaire");
+    assert_eq!(said.lines().count(), ordinary.lines().count(), "{said:?}");
+    assert!(
+        !said
+            .chars()
+            .any(|it| it != '\n' && (it.is_control() || it == '\u{202e}')),
+        "{said:?}"
+    );
+    assert!(said.contains(escaped), "{said:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_line_feed_in_a_path_is_written_escaped() {
+    written_escaped("a\nb", r"a\nb");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_carriage_return_in_a_path_is_written_escaped() {
+    written_escaped("a\rb", r"a\rb");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_terminal_escape_in_a_path_is_written_escaped() {
+    written_escaped("a\u{1b}b", r"a\u{1b}b");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_direction_override_in_a_path_is_written_escaped() {
+    written_escaped("a\u{202e}b", r"a\u{202e}b");
+}
+
+#[cfg(unix)]
+#[test]
+fn accents_and_spaces_stay_readable_in_a_path() {
+    let said = everything_said_in("relais d'été");
+    assert!(said.contains("relais d'été"), "{said}");
 }
 
 /// La remise à zéro garde l'ancien fichier à côté de la cible du lien.

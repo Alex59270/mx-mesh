@@ -86,8 +86,7 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             return Err(format!(
                 "rien n'est fait sans `--accept-loss`. {RESET_LOSSES} L'ancien journal est gardé \
                  à côté, rien n'est effacé. Arrêter le nœud, puis relancer `mx-node \
-                 reset-journal {} --accept-loss`.",
-                Path::new(file).display()
+                 reset-journal {file:?} --accept-loss`."
             )
             .into());
         }
@@ -95,10 +94,12 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             if command == "reset-journal" && confirmation == "--accept-loss" =>
         {
             let config = Config::from_file(file)?;
-            let report = config.reset_journal()?;
+            let mut report = config.reset_journal()?;
             let owner = config
                 .owner_warning(&report)
                 .map_or_else(String::new, |warning| format!("\n{warning}"));
+            // Son affichage écrit le chemin tel quel.
+            report.preserved = format!("{:?}", report.preserved).into();
             Some(format!("{report}\n{RESET_LOSSES}{owner}"))
         }
         _ => None,

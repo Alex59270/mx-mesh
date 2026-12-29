@@ -107,36 +107,20 @@ fn latest_kept(journal: &Path) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
-/// La commande à taper pour rendre à `owner` ceux de `files` qui sont à un autre compte. Un nom
-/// hors UTF-8, qu'elle ne peut pas écrire, est dit à part.
+/// L'avertissement qui nomme ceux de `files` qui sont à un autre compte que `owner`.
 #[cfg(unix)]
-fn chown_advice(owner: u32, files: &[(PathBuf, u32)]) -> Option<String> {
-    let others: Vec<&PathBuf> = files
+fn foreign_advice(owner: u32, files: &[(PathBuf, u32)]) -> Option<String> {
+    let others: Vec<String> = files
         .iter()
         .filter(|(_, uid)| *uid != owner)
-        .map(|(path, _)| path)
+        .map(|(path, _)| format!("{path:?}"))
         .collect();
-    let by_hand: String = others
-        .iter()
-        .filter(|path| path.to_str().is_none())
-        .map(|path| {
-            format!("\nNom hors UTF-8 : rendre {path:?} à la main au compte du nœud (uid {owner}).")
-        })
-        .collect();
-    let quoted: String = others
-        .iter()
-        .filter_map(|path| path.to_str())
-        .map(|path| format!(" '{}'", path.replace('\'', r"'\''")))
-        .collect();
-    let command = if quoted.is_empty() {
-        String::new()
-    } else {
-        format!("\nTaper :\nsudo chown -h {owner}{quoted}")
-    };
     (!others.is_empty()).then(|| {
         format!(
-            "Propriétaire différent de celui de l'ancien journal : le nœud risque de ne pas \
-             démarrer.{by_hand}{command}"
+            "Propriétaire différent de celui de l'ancien journal (uid {owner}) : {}. Le nœud \
+             risque de ne pas démarrer. Nœud arrêté, vérifier que ce sont des fichiers ordinaires \
+             à un seul nom, puis les rendre à ce compte.",
+            others.join(" et ")
         )
     })
 }
@@ -153,25 +137,22 @@ fn owner_advice(owner: u32, preserved: &Path) -> Option<String> {
     let files: Vec<_> = [journal, lock.into()]
         .into_iter()
         .filter_map(|path| {
-            // Par un lien ou un second nom, `chown` donnerait un fichier d'ailleurs.
+            // Un lien ou un second nom ferait rendre à ce compte un fichier d'ailleurs.
             let found = std::fs::symlink_metadata(&path).ok()?;
             (found.is_file() && found.nlink() == 1).then(|| (path, found.uid()))
         })
         .collect();
-    chown_advice(owner, &files)
+    foreign_advice(owner, &files)
 }
 
 impl Config {
-    /// Le `chown` à faire si la remise à zéro de `report` a laissé le journal ou son verrou à un
-    /// autre propriétaire que l'ancien journal. Aucun propriétaire n'est changé. Le journal est
+    /// L'avertissement à donner si la remise à zéro de `report` a laissé le journal ou son verrou à
+    /// un autre propriétaire que l'ancien journal. Aucun propriétaire n'est changé. Le journal est
     /// cherché à côté de `report.preserved`, sous son nom sans le `.damaged-N`.
     ///
     /// `None` ne dit pas que le nœud les ouvrira : sont passés sans rien dire un fichier dont le
     /// propriétaire ne se lit pas, un lien symbolique, un fichier à plusieurs noms et tout ce qui
     /// n'est pas un fichier ordinaire. Hors d'Unix, rien n'est comparé.
-    ///
-    /// La commande est à taper après coup : `chown -h` n'y suit pas un lien symbolique mis à la
-    /// place du fichier, mais suit ceux mis à la place d'un dossier du chemin.
     #[must_use]
     pub fn owner_warning(&self, report: &ResetReport) -> Option<String> {
         #[cfg(unix)]
@@ -236,33 +217,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_files_of_another_owner_are_in_the_command_quoted_for_a_shell() {
-        assert_eq!(chown_advice(1000, &[]), None);
+    fn only_the_files_of_another_owner_are_named() {
+        assert_eq!(foreign_advice(1000, &[]), None);
         let files = [("/n/a".into(), 1000), ("/n/b".into(), 1000)];
-        assert_eq!(chown_advice(1000, &files), None);
-        let files = [("/n/l'un".into(), 0), ("/n/b".into(), 1000)];
-        let said = chown_advice(1000, &files).expect("avis");
-        assert!(said.ends_with(r"sudo chown -h 1000 '/n/l'\''un'"), "{said}");
+        assert_eq!(foreign_advice(1000, &files), None);
+        let files = [("/n/a".into(), 0), ("/n/b".into(), 1000)];
+        let said = foreign_advice(1000, &files).expect("avis");
+        assert!(said.contains(r#"(uid 1000) : "/n/a". Le"#), "{said}");
         let both = [("/n/a".into(), 0), ("/n/b".into(), 0)];
-        let said = chown_advice(1000, &both).expect("avis");
-        assert!(said.ends_with("sudo chown -h 1000 '/n/a' '/n/b'"), "{said}");
-    }
-
-    #[test]
-    fn a_name_that_is_not_utf8_is_left_out_of_the_command_and_said_apart() {
-        use std::os::unix::ffi::OsStrExt;
-        let raw = PathBuf::from(std::ffi::OsStr::from_bytes(b"/n/\xff"));
-        let files = [(raw.clone(), 0), ("/n/b".into(), 0)];
-        let said = chown_advice(1000, &files).expect("avis");
-        let by_hand = format!("rendre {raw:?} à la main au compte du nœud (uid 1000)");
-        assert!(said.contains(&by_hand), "{said}");
-        assert!(said.ends_with("sudo chown -h 1000 '/n/b'"), "{said}");
-        assert!(!said.contains('\u{fffd}'), "{said}");
-
-        let said = chown_advice(1000, &files[..1]).expect("avis");
-        assert!(said.contains(&by_hand), "{said}");
-        assert!(!said.contains("chown"), "{said}");
-        assert_eq!(chown_advice(0, &files), None);
+        let said = foreign_advice(1000, &both).expect("avis");
+        assert!(said.contains(r#": "/n/a" et "/n/b". Le"#), "{said}");
     }
 
     #[test]
@@ -287,12 +251,8 @@ mod tests {
         let other = ours.wrapping_add(1);
         let said = owner_advice(other, &preserved).expect("avis");
 
-        let wanted = format!(
-            "sudo chown -h {other} '{}' '{}'",
-            journal.display(),
-            lock.display()
-        );
-        assert!(said.ends_with(&wanted), "{said}");
+        let wanted = format!("(uid {other}) : {journal:?} et {lock:?}. Le");
+        assert!(said.contains(&wanted), "{said}");
         std::fs::remove_dir_all(&dir).expect("retrait");
     }
 }
