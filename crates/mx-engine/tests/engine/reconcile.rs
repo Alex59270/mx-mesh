@@ -3207,6 +3207,8 @@ fn each_removal_brings_the_reconciliation_period_back_to_its_base() {
     let frame = encode_envelope_frame(&sealed(&revocation, ADMIN_SEED), 400).expect("tient");
     receive_from(&mut engine, LinkId(9), id_of(ADMIN_SEED), frame, NOW).expect("révocation");
     assert_eq!(engine.awaiting_recalc(), 40);
+    // Chaque réponse du pair finit une session vaine, qui sans retrait double la période.
+    script(&handles, Ok(step(vec![ghost()], Vec::new())));
 
     let opened = openings(&mut engine, &handles, 500, 20_000, true);
 

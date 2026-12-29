@@ -75,8 +75,8 @@ fn refuses_its_own_writes(node: &mut Node<Host, Wire, RedbStore>, host: &Host, n
     )
 }
 
-/// Le nœud de graine 1 reçoit sa propre révocation, puis s'arrête : elle n'est plus que dans
-/// son journal.
+/// Le nœud de graine 1 écrit un `state`, reçoit sa propre révocation, puis s'arrête : elle n'est
+/// plus que dans son journal.
 fn revoked_then_stopped(scratch: &Scratch) {
     let (wire_admin, wire) = Wire::pair(0xad, 1);
     let (host_admin, host) = (Host::default(), Host::default());
@@ -96,6 +96,11 @@ fn revoked_then_stopped(scratch: &Scratch) {
         now += 100;
     }
     assert!(!refuses_its_own_writes(&mut node, &host, now));
+    host.push(write(
+        "/t1/c42/state/track/a",
+        Priority::Routine,
+        &set(b'a'),
+    ));
     let (entity, payload) =
         mx_registry::revocation("t1", &key(1), Hlc::from_raw(0)).expect("révocation");
     host_admin.push(matrix::ports::LocalWrite {
@@ -198,8 +203,8 @@ fn a_state_written_again_after_starting_over_is_reported_as_an_equivocation_by_a
 fn a_revocation_taken_back_from_a_damaged_journal_still_applies() {
     let scratch = Scratch::new();
     revoked_then_stopped(&scratch);
-    // Le contenu de l'`obs` écrite par le nœud.
-    scratch.damage(b"ici");
+    // Le contenu du `state` écrit par le nœud : la révocation a enlevé son `obs`.
+    scratch.damage(&set(b'a'));
 
     let (journal, report) = scratch.reset();
     assert_eq!(report.recovered, 1);
