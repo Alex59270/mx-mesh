@@ -565,8 +565,10 @@ pub enum Action {
 #[non_exhaustive]
 pub enum Ingestion {
     Inserted(OpId),
-    /// Une `obs` écartée par le journal à cause d'une `obs` révoquée ou retirée par ACL :
-    /// appliquée à l'état et publiée, mais absente du journal, donc ni relayée ni réconciliée.
+    /// Une `obs` écartée par le journal à cause d'une `obs` plus récente qu'une règle d'accès, ou
+    /// une expiration, exclut : appliquée à l'état et publiée, mais absente du journal, donc ni
+    /// relayée ni réconciliée. Celle qu'une révocation écarte est enlevée, et la plus ancienne
+    /// rend [`Self::Inserted`].
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces

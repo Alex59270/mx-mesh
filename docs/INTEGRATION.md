@@ -564,10 +564,17 @@ for notice in node.step(clock())? {
 Les notifications de `NodeError::Storage` et de `node.shutdown` se traitent de même. Ce que le
 serveur TAK a déjà reçu y reste affiché jusqu'au `stale` : mx n'envoie pas de suppression.
 
+**Observation retirée par une révocation** (D-235) : le nœud l'enlève de son journal, et range une
+`obs` honnête plus ancienne reçue ensuite. Un `Store` fourni par l'hôte doit implémenter
+`remove_obs`, sans corps par défaut : sans lui, la compilation échoue. Si le retrait échoue, les
+événements suivants rendent l'erreur du journal, sans rien traiter, tant qu'il échoue. Après un
+arrêt entre la révocation et le retrait, l'`obs` reste au journal jusqu'à une écriture sur la même
+entité : rien ne l'enlève au démarrage. Aucun effacement des octets sur le support n'est promis.
+
 **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir vers
-le serveur jusqu'à son `stale`.
+#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
+ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever, et l'hôte ne reçoit aucun
+`Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
 
 **Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
 et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,

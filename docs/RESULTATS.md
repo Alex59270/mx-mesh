@@ -4881,9 +4881,11 @@ nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
   seulement (test des signes, p = 0,65 : écart compatible avec le hasard). Des deux côtés, les
   600 exécutions échouent si et seulement si `a` a écrit sur une écriture retirée. Les autres
   lignes du tableau n'ont pas été remesurées.
-- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), 24
-  graines sur 30 finissent sans accord : les uns la publient de nouveau, les autres non. Ce cas
-  est couvert par `#521` (L-32).
+- Avec en plus une observation de `c` d'avant l'horizon (troisième sortie de la commande), les 30
+  graines finissent d'accord depuis que le journal enlève l'`obs` retirée (D-235, `#592` ; 24 sans
+  accord avant). À 22 graines un nœud honnête l'a encore et tous la publient ; aux graines 6, 8, 10,
+  13, 17, 21, 25 et 30 plus aucun ne l'a et aucun n'en publie. `t_converge` 34 / 95 s, octets émis
+  78 378 / 83 740 (médiane / p99).
 - Un nœud honnête publie les écritures d'après l'horizon tant que la révocation ne lui est pas
   parvenue.
 
