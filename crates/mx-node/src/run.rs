@@ -10,7 +10,7 @@ use matrix::mx_core::{Millis, NodeId, UnixMillis};
 use matrix::ports::{Store, StoreError, Transport, TransportError};
 use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
 
-use crate::hex::{encode, short};
+use crate::hex::encode;
 use crate::status::Status;
 use crate::Assembled;
 
@@ -58,19 +58,23 @@ enum Topic {
 
 /// La ligne que dit un avis, et la cause sous laquelle la répéter au plus une fois par
 /// [`REPEAT`] ; sans cause, elle est toujours dite. `None` : rien à dire.
-fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, String)> {
+fn notice_line(
+    notice: &Notice,
+    paths: &Paths<'_>,
+    name: impl Fn(NodeId) -> String,
+) -> Option<(Option<Topic>, String)> {
     Some(match notice {
         Notice::SendFailed { to, error } => (
             Some(Topic::Send(*to, discriminant(error))),
             match error {
                 TransportError::Closed => format!(
                     "lien fermé ({error}) : plus rien ne part vers le voisin {} ; relancer mx-node",
-                    short(&to.0)
+                    name(*to)
                 ),
                 _ => format!(
                     "trame non envoyée au voisin {} : {error} ; vérifier `link.remote` dans {:?} \
                      et le réseau",
-                    short(&to.0),
+                    name(*to),
                     paths.config
                 ),
             },
@@ -212,19 +216,22 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
 ) -> Result<(), RunError> {
     let Assembled { node, output, .. } = assembled;
     let mut repeats = Repeats::default();
-    let apply =
-        |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
-            for notice in notices {
-                if let Notice::Action(Action::Retract(entity)) = &notice {
-                    output.retract(entity);
-                }
-                match notice_line(&notice, paths) {
-                    Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
-                    Some((None, line)) => say(report, &line),
-                    None => {}
-                }
+    let apply = |notices: Vec<Notice>,
+                 now: Millis,
+                 status: &Status<'_>,
+                 repeats: &mut Repeats,
+                 report: &mut dyn Write| {
+        for notice in notices {
+            if let Notice::Action(Action::Retract(entity)) = &notice {
+                output.retract(entity);
             }
-        };
+            match notice_line(&notice, paths, |neighbor| status.name(neighbor)) {
+                Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
+                Some((None, line)) => say(report, &line),
+                None => {}
+            }
+        }
+    };
     let failed = |error| RunError::Storage {
         journal: paths.journal.to_owned(),
         error,
@@ -234,11 +241,11 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
         let now = host.now();
         let pause = match node.step(now) {
             Ok(notices) => {
-                apply(notices, now.monotonic, &mut repeats, report);
+                apply(notices, now.monotonic, status, &mut repeats, report);
                 pause(node.next_deadline(), host.now().unix)
             }
             Err(NodeError::Storage { error, notices }) => {
-                apply(notices, now.monotonic, &mut repeats, report);
+                apply(notices, now.monotonic, status, &mut repeats, report);
                 stop_client();
                 return Err(failed(error));
             }
@@ -267,13 +274,14 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
     let now = host.now();
     match node.shutdown(now) {
         Err(NodeError::Storage { error, notices }) => {
-            apply(notices, now.monotonic, &mut repeats, report);
+            apply(notices, now.monotonic, status, &mut repeats, report);
             return Err(failed(error));
         }
         // Aucune autre erreur ici : le nœud n'a pas déjà été arrêté.
         other => apply(
             other.unwrap_or_default(),
             now.monotonic,
+            status,
             &mut repeats,
             report,
         ),
@@ -301,6 +309,10 @@ mod tests {
         }
     }
 
+    fn start_of_key(neighbor: NodeId) -> String {
+        crate::hex::short(&neighbor.0)
+    }
+
     fn key(byte: u8) -> PublicKey {
         PublicKey([byte; 32])
     }
@@ -312,7 +324,7 @@ mod tests {
             journal: Path::new("j"),
             rights: Path::new("r"),
         };
-        let line = |notice| notice_line(&notice, &paths).map(|(_, line)| line);
+        let line = |notice| notice_line(&notice, &paths, start_of_key).map(|(_, line)| line);
         assert_eq!(
             line(Notice::RevocationIneffective(key(0xab))).as_deref(),
             Some(
@@ -411,7 +423,7 @@ mod tests {
                 to: NodeId([neighbor; 32]),
                 error: TransportError::Unreachable,
             };
-            let (topic, line) = notice_line(&failed, &paths).expect("ligne");
+            let (topic, line) = notice_line(&failed, &paths, start_of_key).expect("ligne");
             repeats.say(&mut report, topic.expect("cause"), Millis(0), &line);
         }
         let line = |key| {

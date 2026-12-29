@@ -327,6 +327,44 @@ fn a_failed_send_is_shown() {
     );
 }
 
+/// Deux voisins dont les clés commencent pareil : chaque envoi refusé dit le rang de son lien.
+#[test]
+fn a_failed_send_names_the_link_of_a_neighbor_whose_key_starts_like_another() {
+    let b = NodeId(key(NODE_B).0);
+    let mut twin = b;
+    twin.0[31] ^= 1;
+    let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
+    let mut running = config
+        .assemble(
+            Deaf,
+            MemStore::new(),
+            [b, twin],
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
+    let mut report = Vec::new();
+    let mut status = Status::new(b, Sight::default(), || None).with_neighbor(twin);
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut status,
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    let failed = lines(&report, "trame non envoyée au voisin ");
+    let start = |rank| format!("trame non envoyée au voisin {} (lien {rank}) : ", b_short());
+    for rank in [1, 2] {
+        assert!(
+            failed.iter().any(|line| line.starts_with(&start(rank))),
+            "{report}"
+        );
+    }
+}
+
 const STATE: &str = "/t1/c1/state/unit/a";
 
 /// Sortie dont chaque écriture attend que `full` soit libre : un tube plein que personne ne lit.
