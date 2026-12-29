@@ -11,7 +11,8 @@
 > lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
 > chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
 > part, que l'hôte assemble. Le mode de chiffrement `noise` n'est pas encore employable par la
-> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
+> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
+> fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 

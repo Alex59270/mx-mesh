@@ -1098,8 +1098,9 @@ pendant qu'il tourne. Il reçoit en revanche celles qu'un voisin lui envoie. L'h
 en marche, par une écriture sous `_mx` en priorité `Flash`, que si la clé du nœud est elle-même
 une clé d'administration de l'ancre, et avec sa seule signature. Ce nœud ne peut pas être enrôlé et
 ses écritures ordinaires sont refusées (`AccessDenied`). C'est déconseillé : un nœud volé est alors
-une clé d'administration volée. **Conséquence.** Pour faire entrer dans le réseau une révocation signée
-ailleurs, il faut arrêter un nœud, la ranger dans son journal persistant et l'assembler de nouveau.
+une clé d'administration volée. **Conséquence.** Pour faire entrer dans le réseau une révocation
+signée ailleurs, il faut arrêter un nœud, la ranger dans son journal persistant et l'assembler de
+nouveau.
 **Contournement** : `docs/INTEGRATION.md` §11.
 **Statut (2026-12-29) : ouverte, suivie par `#672` (tranche 9 : exclure un nœud perdu sans
 redémarrage) ; si une fonction publique est nécessaire, sa forme est soumise au responsable avant
