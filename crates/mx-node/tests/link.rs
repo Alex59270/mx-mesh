@@ -345,6 +345,14 @@ fn open_link_binds_the_listen_address() {
         cause: io::ErrorKind::AddrInUse,
     };
     assert_eq!(refused, expected);
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "lien : socket UDP sur {} impossible : {}",
+            address(&taken),
+            io::ErrorKind::AddrInUse
+        )
+    );
     drop(taken);
     config(&dir).open_link(&mut io::sink()).expect("lien");
 }

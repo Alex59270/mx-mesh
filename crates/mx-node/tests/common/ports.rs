@@ -9,7 +9,7 @@ const PER_PROCESS: u16 = 64;
 /// Plages de [`PER_PROCESS`] ports depuis 20 000, toutes sous 32 768.
 const SLOTS: u32 = 190;
 
-/// Un port libre de la plage de ce processus, jamais rendu deux fois.
+/// Un port libre pris dans la plage de ce processus, qui ne le reçoit pas deux fois.
 pub(crate) fn free_port() -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let slot = u16::try_from(std::process::id() % SLOTS).expect("sous 190");
