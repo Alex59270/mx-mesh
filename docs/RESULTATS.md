@@ -5595,11 +5595,11 @@ réconciliation.
 
 - Le lot suit les objets changés, pas les `obs` reçues : à 1 000 `obs` par seconde, 201 lignes au
   plus hors coupure.
-- Une validation d'une ligne écrit 40 960 o (`write_bytes` de `/proc/self/io` : pages salies, journal
-  `ext4` non compté). C'est la mesure qui remplace les « environ 41 Ko » d'essai de D-259 : une
-  alerte par minute et rien d'autre ferait environ 59 Mo par jour (calculé).
-- 1 000 `obs` et 1 `state` par seconde, alertes du banc comprises : 0,34 Mo/s, soit environ 29 Go par
-  jour (calculé).
+- Une validation d'une ligne écrit 40 960 o (`write_bytes` de `/proc/self/io` : pages salies,
+  journal `ext4` non compté). C'est la mesure qui remplace les « environ 41 Ko » d'essai de
+  D-259 : une alerte par minute et rien d'autre ferait environ 59 Mo par jour (calculé).
+- 1 000 `obs` et 1 `state` par seconde, alertes du banc comprises : 0,34 Mo/s, soit environ 29 Go
+  par jour (calculé).
 - La base écrit 7 à 8 Mo/s sans tenir le trafic.
 
 ### Retrait au démarrage après une révocation

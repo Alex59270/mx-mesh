@@ -549,7 +549,9 @@ pub(crate) fn held() {
         ("plein, 100 o", 256, 64, 100),
         ("plein, 1 000 o", 256, 64, 1_000),
     ] {
-        for flash in [false, true] {
+        // Avec un `state` écrit en premier, rien ne sort avant la validation : la façade retient
+        // aussi les publications et les écritures elles-mêmes.
+        for (flash, state) in [(false, false), (true, false), (false, true), (true, true)] {
             let ports = Ports::default();
             let mut builder = builder(NODE, &ports, &dir).store(MemStore::new());
             for seed in NEIGHBORS {
@@ -572,6 +574,13 @@ pub(crate) fn held() {
                     let op = sealed(&signer(seed), &entity, Vec::new(), hlc, priority, payload);
                     world.inbox.push_back((node_id(seed), frame(&op)));
                 }
+                if state {
+                    world.writes.push_back(LocalWrite {
+                        entity: name("/t1/c42/state/track/0"),
+                        priority: Priority::Routine,
+                        payload: set(0),
+                    });
+                }
                 for n in 0..written {
                     world.writes.push_back(LocalWrite {
                         entity: name(&format!("/t1/c42/obs/ici/{n}")),
@@ -586,8 +595,9 @@ pub(crate) fn held() {
             let now = HostTime::new(UnixMillis(wall()), Millis(100));
             step(&mut node, now);
             println!(
-                "GARDES {label}, {} : reçues={received} écrites={written} envoyées={} pic={} o reste={} o",
+                "GARDES {label}, {}{} : reçues={received} écrites={written} envoyées={} pic={} o reste={} o",
                 if flash { "Flash" } else { "Routine" },
+                if state { ", avec state" } else { "" },
                 ports.0.borrow().sent,
                 crate::peak().saturating_sub(before),
                 crate::live().saturating_sub(before),
