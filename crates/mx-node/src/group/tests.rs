@@ -77,7 +77,10 @@ fn a_link_that_is_always_full_does_not_hold_back_the_others() {
         group.links[0].1 = endless();
         group.links[2].1 = holding(C, &[9]);
         let got: Vec<_> = (0..3).map(|_| received(&mut group)).collect();
-        assert!(got.contains(&Some((C, 9))), "départ au rang {rank} : {got:?}");
+        assert!(
+            got.contains(&Some((C, 9))),
+            "départ au rang {rank} : {got:?}"
+        );
     }
 }
 

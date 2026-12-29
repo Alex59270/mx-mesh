@@ -127,7 +127,7 @@ pub struct Link {
 }
 
 impl Link {
-    /// Taille maximale d'une trame mx sur ce lien : le plus petit budget des liens vers les voisins.
+    /// Taille maximale d'une trame mx sur ce lien : le plus petit budget de ses liens.
     #[must_use]
     pub fn budget(&self) -> LinkBudget {
         self.links
