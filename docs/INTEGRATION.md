@@ -988,6 +988,13 @@ M-1).
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
 
+**Avec la façade `matrix`**, `LinkUp` part au premier `step`, avant toute session de lien, et un
+remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n'y est pas
+applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
+appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
+(`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
+règle ni le `LinkUp` anticipé ni les remplacements.
+
 À chaque tour de boucle :
 
 1. **au plus N lectures** (appels de `poll_recv`), les événements retirés au fur et à mesure ;

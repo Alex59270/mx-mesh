@@ -42,7 +42,8 @@ pub enum LinkEvent {
     Replaced {
         previous: SessionId,
         session: SessionId,
-        /// Temps écoulé depuis l'établissement de la session remplacée.
+        /// Temps écoulé depuis l'établissement de la session remplacée. Sous-estimé, jusqu'à
+        /// zéro, si l'heure a reculé depuis.
         age: DelayMillis,
     },
     /// La session de lien est fermée et aucune n'est établie.

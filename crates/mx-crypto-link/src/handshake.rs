@@ -495,8 +495,9 @@ impl<E: Entropy> Handshake<E> {
         }
     }
 
-    /// Ramène à `now` les instants gardés qui seraient après lui, sauf celui de la dernière
-    /// confirmation : une heure qui recule n'allonge aucune de leurs attentes au-delà de sa durée.
+    /// Ramène à `now` les instants gardés qui seraient après lui, sauf ceux de l'établissement et
+    /// de la dernière confirmation : une heure qui recule n'allonge aucune attente comptée depuis
+    /// un instant ramené au-delà de sa durée.
     /// Efface ensuite l'ancienne session expirée.
     fn observe(&mut self, now: Millis) {
         if let Some(held) = &mut self.established {

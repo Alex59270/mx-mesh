@@ -18,9 +18,9 @@ erreur.
 locale. **Pas essayé** : une vraie radio, une petite carte. Aucun mode n'est donc choisi par défaut,
 `noise` compris (D-240, D-256).
 
-Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255 et D-256 dans [`docs/DECISIONS.md`](../../docs/DECISIONS.md),
-place du crate dans [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la
-rustdoc.
+Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255 et D-256 dans
+[`docs/DECISIONS.md`](../../docs/DECISIONS.md), place du crate dans
+[`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la rustdoc.
 
 ## Usage
 
