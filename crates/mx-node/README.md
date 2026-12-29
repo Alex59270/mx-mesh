@@ -64,7 +64,7 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Après une remise à zéro (`reset-journal`, ou un
-autre programme), une ligne `ATTENTION` le dit une fois : joindre les voisins avant d'écrire. Elle
+autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avant d'écrire. Elle
 est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
@@ -393,8 +393,8 @@ listen = "0.0.0.0:7401"
 remote = "10.0.0.3:7400"
 ```
 
-**Un port d'écoute par voisin.** Avant toute connexion, sont refusés, avec le rang du lien : une
-liste vide ; un voisin en double ; un `remote` en double ; un `remote` égal au `listen` d'un des
+**Un port d'écoute par voisin.** Avant toute connexion, une liste vide est refusée, puis, avec le
+rang du lien : un voisin en double ; un `remote` en double ; un `remote` égal au `listen` d'un des
 liens ; deux `listen` du même port sur la même adresse ou dont l'une est nulle (`0.0.0.0`, `[::]`),
 le port 0 restant permis. Une IPv4 écrite en IPv6 (`::ffff:10.0.0.1`) compte comme son IPv4.
 
@@ -411,8 +411,9 @@ d'erreur à chaque ouverture du lien. Ni métrique ni console ne le signalent en
 **Époque.** À chaque ouverture du lien, `aead_psk` augmente un numéro gardé dans `epoch_file`,
 l'écrit durablement, puis seulement émet. **Une époque répétée sous la même clé fait perdre la
 confidentialité.** Le premier démarrage crée le fichier. Ensuite, le démarrage est refusé si le
-fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient. Un journal
-qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme existant.
+fichier est abîmé, ou absent alors que le journal existe ; et si un autre programme le tient. Un
+journal qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme
+existant.
 
 **Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
 dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
@@ -440,9 +441,9 @@ pas encore créé, deux noms qui ne diffèrent que par la casse sur un système 
 l'ignore, et un même dossier monté à deux endroits ; ni un lien créé après la lecture. Les autres
 fichiers de la machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
 
-Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
-que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
-dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
+Ne pas supprimer `<epoch_file>.lock` : un second programme prendrait un verrou sur un fichier neuf
+pendant que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans
+le dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
 ancienne. `mx-node` ne le contrôle pas. Hors d'Unix, la durabilité du renommage du fichier n'est pas
 assurée : après une coupure de courant, une époque déjà employée peut revenir.
 
@@ -476,7 +477,7 @@ Ce que `mx-node` **ne détecte pas** :
 - un second `epoch_file` sous la même identité et la même clé ;
 - un nœud copié sur une seconde machine (même identité, même clé) ;
 - un lien dur vers le fichier d'époque : il garde l'ancienne version dès l'écriture suivante, et un
-  second lien réglé sur lui prend son propre verrou et répète des époques.
+  second programme réglé sur lui prend son propre verrou et répète des époques.
 
 Dans tous ces cas, changer de clé partagée.
 
