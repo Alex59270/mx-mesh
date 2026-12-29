@@ -386,6 +386,17 @@ mod tests {
     }
 
     #[test]
+    fn the_debug_text_names_the_status_and_every_neighbor() {
+        let status = status(&Sight::default()).with_neighbor(NodeId([0xcd; 32]));
+        let text = format!("{status:?}");
+        assert!(text.starts_with("Status {"), "{text}");
+        for key in [0xab, 0xcd] {
+            let neighbor = format!("{:?}", NodeId([key; 32]));
+            assert!(text.contains(&neighbor), "{text}");
+        }
+    }
+
+    #[test]
     fn silence_is_said_from_90_000_ms_and_lines_every_10_000_ms() {
         let sight = Sight::default();
         let mut status = status(&sight);
