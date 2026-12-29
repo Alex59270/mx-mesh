@@ -10,6 +10,8 @@
   (voir « Veille » dans les [limites](../../LIMITES.md)).
 - Nous n'avons trouvé le retrait des écritures passées d'un exclu dans aucune des pages lues pour
   le tableau. Cela ne prouve pas son absence.
+- Des [forums et tickets publics](forums.md) disent ce qui gêne, et ce qui contredit l'idée d'un
+  lien commun entre machines différentes.
 - Aucun essai ne compare mx à ces outils : le [protocole](protocole-flotte.md) est écrit, les
   résultats sont à venir.
 
@@ -25,7 +27,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 | `zenoh-bridge-ros2dds` | mesuré : 20 alertes sur 20 avec QoS réglée, 0 par défaut | mesuré : désaccord après 10 min | non vérifié | mesuré avec TLS : intrus rejeté, participant autorisé compromis accepté | non vérifié |
 | `rmw_zenoh` | mesuré : comme ci-dessus | mesuré : désaccord après 10 min | non vérifié | mesuré avec SROS2 : intrus rejeté, participant autorisé compromis accepté | non vérifié |
 | NATS JetStream | documenté : reprise entre serveurs | non vérifié | documenté : flux recopié sur un autre serveur | non vérifié | non vérifié |
-| MQTT, Mosquitto | documenté : ponts entre courtiers, file persistante | non vérifié (déduit : dernier reçu) | non vérifié | non vérifié : signature par message non trouvée | non vérifié |
+| MQTT, Mosquitto | documenté : ponts entre courtiers ; file gardée sur disque en option | non vérifié (déduit : dernier reçu) | non vérifié | non vérifié : signature par message non trouvée | non vérifié |
 | MOCHA | documenté (code) : reprise à la rencontre | non vérifié (déduit : sans objet) | documenté (code) | non vérifié : non trouvé | non vérifié : non trouvé |
 | Ditto | documenté : CRDT pair à pair | documenté : fusion CRDT | non vérifié | non vérifié | documenté : révocation créée par son serveur ; effet sur les données déjà reçues non trouvé |
 | ROS 2 (DDS) avec SROS2 | non vérifié (DDS seul non essayé entre les deux côtés) | non vérifié | non vérifié | documenté : authentification des participants | documenté : listes de révocation de certificats, non essayé ; effet sur les données déjà reçues non trouvé |
@@ -36,6 +38,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 | BPv7 : Hardy, µD3TN, ION | documenté : garde et transmission de paquets | non vérifié (transport : pas d'état fusionné) | documenté : un nœud garde puis transmet | documenté (Hardy) : protection BPSec | non vérifié |
 | MeshCore (radio LoRa, MIT) | non vérifié | non vérifié (transport : pas d'état fusionné) | documenté : routage à plusieurs sauts | non vérifié | non vérifié |
 | OpenTAKServer | non vérifié (serveur central ; fédération annoncée comme prévue) | non vérifié | documenté : le serveur central | non vérifié | non vérifié |
+| AP_SwarmMesh (ArduPilot, brouillon non fusionné) | documenté : table d'état relue après un redémarrage, depuis des copies périodiques | non vérifié : arbitrage non trouvé | documenté : routage entre drones, sans station au sol | non vérifié | non vérifié : retrait d'un participant non trouvé |
 
 ## Sources et dates
 
@@ -56,6 +59,7 @@ documentation ou le code, non essayé), **non vérifié** (y compris « déduit 
 | BPv7 | 2026-12-29 | [Hardy](https://github.com/ricktaylor/hardy), [µD3TN](https://gitlab.com/d3tn/ud3tn), [ION](https://github.com/nasa-jpl/ION-DTN) |
 | MeshCore | 2026-12-29 | [dépôt](https://github.com/meshcore-dev/MeshCore) |
 | OpenTAKServer | 2026-12-29 | [dépôt](https://github.com/brian7704/OpenTAKServer) |
+| AP_SwarmMesh | 2026-12-29 | [PR 33881](https://github.com/ArduPilot/ardupilot/pull/33881) |
 
 D'autres projets voisins, dont p2panda, Peat et iroh-docs, sont dans [LIMITES.md](../../LIMITES.md),
 « Veille : projets concurrents ».
