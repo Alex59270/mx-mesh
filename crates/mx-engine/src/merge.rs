@@ -663,7 +663,6 @@ impl Merged {
 /// sans toucher au cache d'états. Lit tout le journal et garde toutes les valeurs à la fois.
 ///
 /// Une entité dont un contenu est illisible est passée, sans erreur ni action.
-#[inline(never)]
 pub(crate) fn journal_publications<S: Store, A: AccessPolicy>(
     store: &S,
     registry: &Registry,
