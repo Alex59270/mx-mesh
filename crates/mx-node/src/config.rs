@@ -5,7 +5,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use matrix::mx_core::{EntityPrefix, EntityPrefixError, Hlc, NodeId, PublicKey};
 use matrix::mx_crypto::Ed25519Signer;
@@ -16,6 +15,7 @@ use mx_adapter_cot::{
 use mx_crypto_link::{KeyId, LinkBudget, Psk, Reason};
 use serde::Deserialize;
 
+use crate::clock::wall_time;
 use crate::epoch;
 use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::hex;
@@ -600,11 +600,7 @@ fn may_write(
     cell: &str,
     key: PublicKey,
 ) -> Result<(), ConfigError> {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis());
-    let now =
-        Hlc::from_raw(u64::try_from(millis).map_or(u64::MAX, |ms| ms.saturating_mul(1 << 16)));
+    let now = Hlc::from_raw(wall_time().0.saturating_mul(1 << 16));
     if !rights.registry().is_authorized(&key, now) {
         return Err(ConfigError::NotEnrolled { key });
     }

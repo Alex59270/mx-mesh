@@ -2,11 +2,15 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use matrix::mx_core::{Millis, UnixMillis};
+#[cfg(target_os = "linux")]
+use matrix::mx_core::Millis;
+use matrix::mx_core::UnixMillis;
+#[cfg(target_os = "linux")]
 use rustix::time::{clock_gettime, ClockId};
 
 /// Temps écoulé depuis le démarrage de la machine, veilles comprises (`CLOCK_BOOTTIME`) : le
 /// temps monotone à donner au nœud.
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn boot_time() -> Millis {
     let time = clock_gettime(ClockId::Boottime);

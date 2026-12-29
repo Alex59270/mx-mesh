@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use matrix::mx_core::{Millis, NodeId};
 use matrix::ports::{Destination, Frame, Transport, TransportError};
-use mx_adapter_cot::{ClientStatus, ConnectionState, Refusals};
+use mx_adapter_cot::{ClientStatus, ConnectionState, CotLimits, Refusals};
 
 use crate::run::say;
 use crate::{hex, Link, LinkCounters};
@@ -183,10 +183,12 @@ impl<'a> Status<'a> {
                 .too_many_uids
                 .saturating_add(client.publication.too_many_uids);
             if full > 0 {
+                // La borne avec laquelle `Config::assemble` construit l'adaptateur.
+                let limit = CotLimits::default().tracked_uids;
                 say(
                     report,
                     &format!(
-                        "serveur TAK : {full} refus d'objets neufs, 1 024 objets déjà suivis ; \
+                        "serveur TAK : {full} refus d'objets neufs, {limit} objets déjà suivis ; \
                          ceux dont la validité est longue gardent leur place, même après un \
                          redémarrage"
                     ),

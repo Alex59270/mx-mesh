@@ -188,8 +188,7 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
         }
     };
     run(
-        &mut assembled.node,
-        &assembled.output,
+        &mut assembled,
         stop_client,
         &paths,
         host,

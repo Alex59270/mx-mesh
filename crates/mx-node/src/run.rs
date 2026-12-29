@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matrix::mx_core::{Millis, UnixMillis};
-use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
-use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeError, Notice};
-use mx_adapter_cot::CotOutput;
+use matrix::ports::{Store, StoreError, Transport, TransportError};
+use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
 
 use crate::hex::encode;
 use crate::status::Status;
+use crate::Assembled;
 
 /// Attente la plus longue entre deux pas.
 pub const STEP_PERIOD: Millis = Millis(20);
@@ -172,13 +172,14 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
     (left > 0).then(|| Duration::from_millis(left))
 }
 
-/// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
-/// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les écritures
+/// Fait tourner le nœud d'`assembled` jusqu'à ce que `host` demande l'arrêt, puis appelle
+/// `stop_client` et arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de sa sortie
+/// vers TAK. Les écritures
 /// refusées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
 /// opérations de registre sans effet et les erreurs du moteur sont écrites dans `report`, avec les
 /// lignes de `status`.
 ///
-/// `node` ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
+/// Le nœud ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
 /// `Ok` ne dit pas que les voisins ont reçu les dernières écritures ([`Node::shutdown`]). Les
 /// autres avis du nœud sont ignorés, et un refus chez le voisin n'est pas connu ici.
@@ -187,15 +188,15 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 ///
 /// [`RunError::Storage`] si le stockage échoue, pendant un pas ou pendant l'arrêt :
 /// `stop_client` a alors été appelé.
-pub fn run<A: Adapter, T: Transport, S: Store>(
-    node: &mut Node<A, T, S>,
-    output: &CotOutput,
+pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+    assembled: &mut Assembled<T, S, C>,
     stop_client: impl FnOnce(),
     paths: &Paths<'_>,
     host: &mut impl Host,
     status: &mut Status<'_>,
     report: &mut dyn Write,
 ) -> Result<(), RunError> {
+    let Assembled { node, output, .. } = assembled;
     let mut repeats = Repeats::default();
     let apply =
         |notices: Vec<Notice>, now: Millis, repeats: &mut Repeats, report: &mut dyn Write| {
