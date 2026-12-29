@@ -213,6 +213,7 @@ fn failing_node_a() -> (Failed, Failing) {
     let handle = Failing {
         inner: MemStore::new(),
         left: store.left.clone(),
+        unsynced: store.unsynced.clone(),
     };
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     let running = config
@@ -275,6 +276,55 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             ),
             "{report}"
         );
+    }
+}
+
+/// L'observation est prise, puis la validation échoue, à l'échéance de 30 s ou à l'arrêt : rien
+/// ne la nomme, une ligne le dit.
+#[test]
+fn a_failed_commit_says_once_that_observations_may_be_missing_from_the_journal() {
+    for at_shutdown in [false, true] {
+        let (mut running, store) = failing_node_a();
+        let input = running.input.clone();
+        let write = || {
+            store.unsynced.set(true);
+            input.offer(observation("perdu", START)).expect("file");
+        };
+        let mut report = Vec::new();
+        let mut host = Virtual::new(|waits: &[Duration]| {
+            if !at_shutdown && waits.len() == 1 {
+                write();
+            }
+            at_shutdown
+        });
+        let failure = run(
+            &mut running,
+            || {
+                if at_shutdown {
+                    write();
+                }
+            },
+            &paths(),
+            &mut host,
+            &mut quiet_status(),
+            &mut report,
+        )
+        .expect_err("panne")
+        .to_string();
+        assert_eq!(host.elapsed >= 30_000, !at_shutdown, "{}", host.elapsed);
+        assert_eq!(
+            failure,
+            "journal \"journal.redb\" : écriture impossible, nœud arrêté (erreur du moteur de stockage : disque \
+             plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
+        );
+        let report = String::from_utf8(report).expect("UTF-8");
+        assert_eq!(
+            lines(&report, "observations"),
+            ["observations écrites ici ou reçues depuis au plus 30 s : elles peuvent manquer au \
+              journal, même déjà affichées ou envoyées ; leur entité n'est pas nommée"],
+            "{report}"
+        );
+        assert!(lines(&report, "écriture").is_empty(), "{report}");
     }
 }
 
