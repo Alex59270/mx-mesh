@@ -584,7 +584,10 @@ entités par `Tick` (8 par défaut). **Conséquence.** Une entité de l'auteur r
 encore été recalculée garde, chez l'hôte, la valeur déjà publiée, qui peut contenir une écriture
 révoquée, pendant au plus `ceil(N / budget)` `Tick` (N : entités de l'auteur). Aucune écriture
 révoquée n'est relayée pendant ce temps, et une entité touchée par un événement est recalculée
-d'abord. Le récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
+d'abord. Si l'auteur révoqué écrit d'avant son horizon pendant le parcours, un nœud à budget de
+recalcul (classe 0) peut ne plus annoncer d'échéance alors qu'une `obs` révoquée reste à
+recalculer : sans autre événement ni `Tick`, elle reste affichée (défaut antérieur à #592). Le
+récit 19 du PRD #229 (« ne jamais afficher une valeur révoquée ») est amendé par
 D-162. La durée réelle est une mesure de clôture de la tranche 5 : 8, 32 et 125 `Tick` pour 64,
 256 et 1 000 entités avec un budget de 8 (`docs/RESULTATS.md`, tranche 5, #275). Le pic de tas
 du recalcul reste d'environ 120 o par entité de l'auteur révoqué (121 Ko pour 1 000) jusqu'à

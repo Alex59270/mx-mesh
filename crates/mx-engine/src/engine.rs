@@ -1169,8 +1169,10 @@ impl<
     }
 
     /// Entités dont l'état attend d'être recalculé après une révocation ou un retrait ACL, voir
-    /// [`EngineConfig::max_recalc_per_tick`]. Le compte peut s'écarter du nombre réel quand
-    /// plus d'entités que ce budget sont recalculées hors parcours, sans tomber à 0 avant sa fin.
+    /// [`EngineConfig::max_recalc_per_tick`]. Le compte n'est qu'une indication : quand l'auteur
+    /// révoqué écrit d'avant son horizon pendant le parcours, il peut tomber à 0, et
+    /// [`Engine::next_deadline`] ne plus l'annoncer, alors qu'une `obs` révoquée reste à
+    /// recalculer ; le `Tick` suivant l'achève.
     #[must_use]
     pub fn awaiting_recalc(&self) -> usize {
         self.merged.awaiting_len()
