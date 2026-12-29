@@ -73,6 +73,19 @@ fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, Str
                 ),
             },
         ),
+        // Panne du stockage : l'écriture a pu être enregistrée en partie, et le nœud s'arrête.
+        Notice::WriteRejected {
+            write,
+            error: EngineError::Store(cause),
+        } => (
+            None,
+            format!(
+                "écriture non confirmée ({}) : {cause} ; le nœud s'arrête : vérifier la place libre \
+                 et les droits du dossier du journal {:?}",
+                write.entity.as_str(),
+                paths.journal
+            ),
+        ),
         Notice::WriteRejected { write, error } => (
             Some(Topic::Write(discriminant(error))),
             format!(
@@ -174,7 +187,7 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 
 /// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
 /// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les écritures
-/// refusées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
+/// refusées ou non confirmées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
 /// opérations de registre sans effet et les erreurs du moteur sont écrites dans `report`, avec les
 /// lignes de `status`.
 ///
