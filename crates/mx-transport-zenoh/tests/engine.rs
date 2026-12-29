@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use std::error::Error;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU64;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -64,7 +64,11 @@ impl Node {
     /// L'hôte suit la règle du lien : sans débit déclaré, le moteur n'a pas de crédit.
     fn open(seed: [u8; 32], config: LinkConfig) -> AppResult<Self> {
         let rate = config.rate;
-        let link = open(config);
+        Self::over(seed, open(config), rate)
+    }
+
+    /// Comme [`Node::open`], sur un lien déjà ouvert au débit `rate`.
+    fn over(seed: [u8; 32], link: ZenohTransport, rate: Option<BitsPerSecond>) -> AppResult<Self> {
         let mut engine_config = EngineConfig::default();
         if rate.is_none() {
             engine_config.link_credit_frames = None;
@@ -168,23 +172,31 @@ fn nodes_over(
     mtu: Option<Mtu>,
     rate: Option<BitsPerSecond>,
 ) -> AppResult<(Node, Node)> {
-    nodes_at(protocol, free_address_for(protocol), mtu, rate)
+    nodes_at(protocol, Ipv4Addr::LOCALHOST.into(), mtu, rate)
 }
 
 fn nodes_at(
     protocol: Protocol,
-    address: SocketAddr,
+    ip: IpAddr,
     mtu: Option<Mtu>,
     rate: Option<BitsPerSecond>,
 ) -> AppResult<(Node, Node)> {
     let [a, b] = SEEDS;
-    let [mut listening, mut dialing] = ends(protocol, address, address);
-    for (end, neighbor) in [(&mut listening, b), (&mut dialing, a)] {
-        end.neighbor = identity(neighbor);
-        end.mtu = mtu;
-        end.rate = rate;
-    }
-    Ok((Node::open(a, listening)?, Node::open(b, dialing)?))
+    let (listener, dialing) = on_free_port_at(
+        ip,
+        protocol,
+        |address| {
+            let [mut listening, mut dialing] = ends(protocol, address, address);
+            for (end, neighbor) in [(&mut listening, b), (&mut dialing, a)] {
+                end.neighbor = identity(neighbor);
+                end.mtu = mtu;
+                end.rate = rate;
+            }
+            [listening, dialing]
+        },
+        |_, [listening, dialing]| try_open(listening).map(|listener| (listener, dialing)),
+    );
+    Ok((Node::over(a, listener, rate)?, Node::open(b, dialing)?))
 }
 
 /// Fait tourner les deux nœuds jusqu'à ce que `to` publie `value`, que `from` réécrit à
@@ -236,8 +248,8 @@ fn two_engines_sync_over_quic() -> AppResult<()> {
 
 #[test]
 fn two_engines_sync_over_quic_on_ipv6() -> AppResult<()> {
-    let address = free_address_v6();
-    syncs_both_ways(nodes_at(Protocol::Quic, address, None, None)?)
+    let ip = Ipv6Addr::LOCALHOST.into();
+    syncs_both_ways(nodes_at(Protocol::Quic, ip, None, None)?)
 }
 
 /// Douze écritures d'un coup, plusieurs fois le crédit par défaut, arrivent toutes.
