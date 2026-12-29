@@ -547,6 +547,9 @@ impl KeepsAll {
 }
 
 impl Store for KeepsAll {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         if self.0.iter().any(|held| held.id() == op.id()) {
             return Ok(Inserted::AlreadyPresent);

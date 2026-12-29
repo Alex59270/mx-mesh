@@ -238,9 +238,9 @@ que mx fait, ce qui est reporté.
   affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
 - **Redémarrage.** Rien ne part avant le premier `step` du nœud, qui ne republie que les valeurs que
   son registre admet alors : une observation que la révocation d'un auteur ou le retrait de son
-  droit d'écriture écarte ne repart pas ; avec un horizon, celles écrites avant lui repartent. Cela
-  vaut pour ce que le nœud sait à ce moment-là ; une révocation reçue ensuite passe par
-  `Action::Retract`.
+  droit d'écriture écarte ne repart pas ; avec un horizon, une observation écrite avant lui repart
+  si le journal l'a encore. Cela vaut pour ce que le nœud sait à ce moment-là ; une révocation
+  reçue ensuite passe par `Action::Retract`.
 - **Contenu à l'UID d'un autre objet.** Il est ignoré, et la dernière valeur valide reste à
   publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
   révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne
