@@ -232,6 +232,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             input.offer(observation("perdu", START)).expect("file");
         };
         let mut stopped = 0;
+        let mut report = Vec::new();
         let mut host = Virtual::new(|_: &[Duration]| {
             if !at_shutdown {
                 write();
@@ -249,7 +250,7 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             &paths(),
             &mut host,
             &mut quiet_status(),
-            &mut Vec::new(),
+            &mut report,
         )
         .expect_err("panne")
         .to_string();
@@ -258,6 +259,21 @@ fn a_storage_failure_stops_the_loop_and_says_what_to_do() {
             failure,
             "journal \"journal.redb\" : écriture impossible, nœud arrêté (erreur du moteur de stockage : disque \
              plein) ; libérer de la place ou réparer le disque, puis relancer mx-node"
+        );
+        // Ni « refusée », ni les droits des nœuds, ni l'heure.
+        let report = String::from_utf8(report).expect("UTF-8");
+        let written = lines(&report, "écriture");
+        assert_eq!(written.len(), 1, "{report}");
+        assert!(
+            written[0].starts_with("écriture non confirmée (/t1/c1/obs/cot/"),
+            "{report}"
+        );
+        assert!(
+            written[0].ends_with(
+                ") : erreur du moteur de stockage : disque plein ; le nœud s'arrête : vérifier la \
+                 place libre et les droits du dossier du journal \"journal.redb\""
+            ),
+            "{report}"
         );
     }
 }
