@@ -1581,12 +1581,12 @@ restent `enabled: false` par défaut).
   attendent depuis moins de 30 s : 40 Ko écrits pour une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`,
   `#544`). Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
-  jusqu'à 30 s d'`obs` peuvent l'être (D-225). Sans `state` ni `_mx` en attente, une alerte `obs`
-  `Flash` écrite ici est publiée à l'hôte avant que sa trame parte et avant la validation (D-259) :
-  coupé entre les deux, le nœud ne l'a ni au journal ni envoyée, et aucun voisin ne la reçoit, alors
-  que l'hôte l'a vue. De même, après une validation en panne, « aucune trame ne part » n'est vrai
-  que dans un tour où un `state` ou un `_mx` attend : sinon les `obs` sont émises avant la
-  validation.
+  jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
+  `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame
+  parte et avant la validation (D-259) : coupé entre les deux, le nœud ne l'a ni au journal ni
+  envoyée, et aucun voisin ne la reçoit, alors que l'hôte l'a vue. De même, après une validation en
+  panne, « aucune trame ne part » n'est vrai que dans un tour où un `state` ou un `_mx` attend :
+  sinon les `obs` sont émises avant la validation.
   L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du contrat de `redb`.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
