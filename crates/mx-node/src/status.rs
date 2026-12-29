@@ -224,10 +224,12 @@ impl<'a> Status<'a> {
         if let Some(counted) = counted {
             line = format!("{line} ; {counted}");
         }
-        // Refusées depuis la dernière trame reçue : le voisin émet, mais n'est pas entendu.
+        // Refusées depuis la dernière trame reçue : on émet depuis `link.remote`, sans être
+        // entendu. L'adresse source n'est pas authentifiée : rien ne dit que c'est le voisin.
         if state.silent && rejected(counters) > self.heard.map_or(0, |heard| heard.rejected) {
             line.push_str(
-                " (le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds)",
+                " (quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor \
+                 des deux nœuds)",
             );
         }
         line
@@ -389,7 +391,7 @@ mod tests {
         assert!(said(&mut status, 7_000).contains("TAK : attente"));
     }
 
-    /// Seuls les refus postérieurs à la dernière trame disent qu'un voisin émet sans être entendu.
+    /// Seuls les refus postérieurs à la dernière trame disent qu'on émet sans être entendu.
     #[test]
     fn the_key_hint_needs_silence_and_a_refusal_since_the_last_frame() {
         let hint = "comparer link.key";

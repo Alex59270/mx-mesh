@@ -72,7 +72,10 @@ pub enum StartError {
     Assemble(#[from] AssembleError),
     #[error("client TAK impossible à lancer : {0}")]
     Client(Cause),
-    #[error("fil de la sortie d'erreur impossible à lancer : {0}")]
+    #[error(
+        "fil de la sortie d'erreur impossible à lancer : {0} ; vérifier le nombre de processus \
+         permis (`ulimit -u`) et la mémoire libre, puis relancer"
+    )]
     Report(Cause),
     #[error(transparent)]
     Run(#[from] RunError),
@@ -239,6 +242,16 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_thread_refused_by_the_system_says_what_to_check() {
+        let refused = StartError::Report(Cause(io::ErrorKind::WouldBlock));
+        assert_eq!(
+            refused.to_string(),
+            "fil de la sortie d'erreur impossible à lancer : ressource momentanément indisponible ; \
+             vérifier le nombre de processus permis (`ulimit -u`) et la mémoire libre, puis relancer"
+        );
     }
 
     #[test]

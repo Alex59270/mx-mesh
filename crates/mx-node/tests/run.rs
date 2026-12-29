@@ -725,7 +725,7 @@ fn over_udp(other_key: bool) -> String {
 
 #[test]
 fn a_wrong_key_is_told_apart_from_an_absent_neighbor() {
-    let hint = "(le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds)";
+    let hint = "(quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux nœuds)";
     let b = b_short();
 
     let absent = over_udp(false);

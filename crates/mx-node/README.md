@@ -47,10 +47,11 @@ l'état »).
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
 lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Un tube
 déjà plein au démarrage, lui, bloque encore le nœud, et `SIGTERM` reste alors sans effet : lire la
-sortie, ou `kill -9`.
+sortie, ou `kill -9`. Une ligne que la sortie refuse (tube fermé) est perdue sans être comptée.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
-Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Un second
+Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Une sortie
+d'erreur bloquée ajoute jusqu'à 1 s à l'arrêt, le temps d'attendre les dernières lignes. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 
 **Code 1** : un refus au démarrage, dit sur la sortie d'erreur, ou un disque qui ne s'écrit plus en
@@ -96,15 +97,25 @@ la sortie d'erreur va dans un fichier, prévoir sa rotation.
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
 « silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
 `external`, tout datagramme venu de `link.remote` compte comme reçu, sans preuve de son auteur.
+Au réveil d'une machine endormie, une ligne « silencieux » peut sortir avant la première trame : la
+veille compte dans le silence.
 Les compteurs du lien ne figurent que non nuls : mal formées, autre pair, clé inconnue (`key_id`
 différent), ancienne époque, rejouées, sceau faux (clé partagée ou `link.neighbor` différents),
 autre source (datagramme d'une autre adresse que `link.remote`), envois perdus, erreurs de
 réception.
 
-- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux » ni « clé inconnue » neufs.
-  Vérifier qu'il tourne, `link.listen`, `link.remote` et le pare-feu.
+- **Voisin absent** ou injoignable : « silencieux », sans « sceau faux », « clé inconnue »,
+  « ancienne époque » ni « autre source » neufs. Vérifier qu'il tourne, `link.listen`,
+  `link.remote` et le pare-feu.
+- **« autre source » en hausse** : des datagrammes arrivent d'une autre adresse que `link.remote`,
+  et le voisin n'est peut-être pas absent : vérifier `link.remote` ici et `link.listen` chez lui.
+- **« ancienne époque » en hausse** : il arrive des trames d'une époque antérieure à la dernière
+  reçue. Ce sont des trames rejouées, ou le fichier d'époque du voisin a été restauré : dans ce cas,
+  changer la clé partagée sur les deux nœuds, arrêtés, puis les relancer (« Changer la clé
+  partagée »).
 - **Mauvaise clé** : « silencieux » et « sceau faux » (ou « clé inconnue ») en hausse, puis
-  « le voisin émet : comparer link.key, key_id et link.neighbor des deux nœuds ».
+  « quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux
+  nœuds ».
 
 **Serveur TAK** (avec une section `[tak]`). État : « connexion », « négociation TLS », « connecté »,
 « attente » entre deux essais. Hors de « connecté », « dernière fin » dit pourquoi l'essai ou la
