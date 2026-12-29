@@ -7,6 +7,10 @@ use std::any::Any;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Barrier;
+use std::thread;
+use std::time::Duration;
 
 use common::*;
 use mx_transport_zenoh::{Endpoint, Protocol};
@@ -127,6 +131,35 @@ fn the_port_stays_held_until_the_preparation_is_done() {
             },
         );
     }
+}
+
+/// Sans quoi un autre essai du même programme pourrait recevoir le port lâché avant qu'`open`
+/// le lie, puis le rendre avant la sonde.
+#[test]
+fn two_openings_of_the_same_program_never_run_at_once() {
+    let start = Barrier::new(2);
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                start.wait();
+                on_free_port(
+                    Protocol::Udp,
+                    |_| (),
+                    |_, ()| {
+                        most.fetch_max(
+                            running.fetch_add(1, Ordering::SeqCst) + 1,
+                            Ordering::SeqCst,
+                        );
+                        thread::sleep(Duration::from_millis(200));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        Ok(())
+                    },
+                );
+            });
+        }
+    });
+    assert_eq!(most.load(Ordering::SeqCst), 1);
 }
 
 /// Un pair Zenoh nu qui écoute refuse aussi un port pris.

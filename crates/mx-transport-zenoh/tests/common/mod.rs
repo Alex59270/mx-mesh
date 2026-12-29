@@ -10,6 +10,7 @@ pub(crate) mod certs;
 use std::any::Any;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -97,6 +98,15 @@ fn probe(protocol: Protocol, address: SocketAddr) -> std::io::Result<()> {
     }
 }
 
+/// Tenu pendant tout appel de [`on_free_port_at`] : sans lui, un appel parallèle peut recevoir le
+/// port lâché avant qu'`open` le lie, puis le rendre avant la sonde.
+///
+/// Il ne vaut que dans un même programme de test : `cargo test` les lance l'un après l'autre, un
+/// lanceur à processus parallèles ne serait pas couvert. Et il n'exclut que les appels de l'aide :
+/// [`free_address`], les bouts qui joignent, les relais, les pairs nus et les réouvertures au même
+/// port lient des ports sans lui.
+static OPENING: Mutex<()> = Mutex::new(());
+
 /// [`on_free_port_at`] sur la boucle locale IPv4.
 pub(crate) fn on_free_port<P, T>(
     protocol: Protocol,
@@ -113,6 +123,9 @@ pub(crate) fn on_free_port<P, T>(
 /// Le port est sondé après le refus : lâché entre les deux par son preneur, il paraît libre et le
 /// test échoue au lieu de réessayer.
 ///
+/// Un seul appel à la fois dans le programme ([`OPENING`]) : `prepare` et `open` ne rappellent pas
+/// l'aide, ils l'attendraient sans fin.
+///
 /// # Panics
 /// Au premier refus sur un port que la sonde ne trouve pas pris (`AddrInUse`), après [`ATTEMPTS`]
 /// ports pris, ou si aucun port ne peut être choisi.
@@ -122,6 +135,8 @@ pub(crate) fn on_free_port_at<P, T>(
     mut prepare: impl FnMut(SocketAddr) -> P,
     mut open: impl FnMut(SocketAddr, P) -> Result<T, String>,
 ) -> T {
+    // Des tests paniquent exprès sous le verrou : il ne garde aucune donnée qu'ils abîmeraient.
+    let _one_at_a_time = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
     for _ in 0..ATTEMPTS {
         let (address, held) = hold(protocol, ip).expect("port libre");
         let prepared = prepare(address);
