@@ -40,7 +40,7 @@ use crate::frame::{
     NameHint, ParentsRequest, MAX_REQUEST_REFS,
 };
 use crate::link_table::LinkTable;
-use crate::merge::{is_merged, withdraw_authored, Merged};
+use crate::merge::{is_merged, journal_publications, withdraw_authored, Merged};
 use crate::metrics::{split_frame, verify_calls};
 use crate::names::NameTable;
 use crate::parents::{
@@ -752,6 +752,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
+    /// Les valeurs du journal restent à rendre à l'hôte.
+    republish_pending: bool,
     pending_faults: Vec<ClockFault>,
     reconciler: R,
     syncs: SyncSchedule,
@@ -924,6 +926,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
                 config.max_clock_drift.0,
             ),
             boot_pending: true,
+            republish_pending: true,
             pending_faults: Vec::new(),
             reconciler: RangeReconciler::default(),
             syncs: SyncSchedule::default(),
@@ -984,6 +987,7 @@ impl<
             clock_anomalies: self.clock_anomalies,
             guard: self.guard,
             boot_pending: self.boot_pending,
+            republish_pending: self.republish_pending,
             pending_faults: self.pending_faults,
             reconciler,
             syncs: self.syncs,
@@ -1225,6 +1229,13 @@ impl<
 
     /// Traite un événement.
     ///
+    /// La première sortie réussie commence, après les défauts d'horloge, par un
+    /// [`Action::Publish`] pour chaque entité qui a une valeur dans le journal avant
+    /// l'événement, avant ce que celui-ci produit. Rien ne l'annonce à
+    /// [`Engine::next_deadline`] : un hôte envoie un premier événement au démarrage. Une `obs`
+    /// appliquée sans être stockée ([`Ingestion::AppliedNotStored`]) n'est pas rendue, ni, sans
+    /// erreur, une entité dont un contenu est illisible.
+    ///
     /// # Errors
     ///
     /// [`EngineError`] pour une écriture locale impossible, une ouverture de lien dont la trame
@@ -1254,6 +1265,8 @@ impl<
         // Reprend un retrait en échec avant que l'événement n'écrive : une `obs` écartée encore au
         // journal ferait écarter une plus ancienne.
         self.remove_withdrawn()?;
+        // Avant que l'événement ne change le journal ou le registre.
+        let republished = self.republication()?;
         let dispatched = self.dispatch(event);
         // Après tous les parcours de l'événement. Une erreur laisse les noms notés : l'événement
         // suivant la rend avant tout traitement, alors que la rendre ici perdrait les actions.
@@ -1264,12 +1277,22 @@ impl<
             self.arm_sync(now.unix);
         }
         let mut output = dispatched?;
+        // Une sortie en erreur n'a rien rendu : l'événement suivant relit tout.
+        self.republish_pending = false;
+        output.actions.splice(0..0, republished);
         self.record_output(&output);
         let due = core::mem::take(&mut self.pending_faults);
         output
             .actions
             .splice(0..0, due.into_iter().map(Action::ClockFault));
         Ok(output)
+    }
+
+    fn republication(&self) -> Result<Vec<Action>, EngineError> {
+        if !self.republish_pending {
+            return Ok(Vec::new());
+        }
+        journal_publications(&self.store, &self.registry, self.access.as_deref())
     }
 
     /// Enlève du journal les `obs` que les recalculs ont trouvées écartées par une révocation, et

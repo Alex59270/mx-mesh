@@ -528,7 +528,7 @@ fn first_tick<S: Store>(engine: &mut Engine<S, Ed25519Signer, AllowAll>) -> Outp
 }
 
 /// Coupure entre la révocation rangée et le retrait, au milieu d'un étalement compris : le
-/// premier événement achève tous les retraits, sans rien publier.
+/// premier événement achève tous les retraits, et ne republie que ce qui reste.
 #[test]
 fn a_restarted_node_finishes_the_removals_at_its_first_event() {
     // Plus d'une page de noms, pour l'auteur révoqué.
@@ -547,7 +547,7 @@ fn a_restarted_node_finishes_the_removals_at_its_first_event() {
 
     let output = first_tick(&mut engine);
 
-    assert_eq!(output.actions, Vec::new());
+    assert_eq!(output.actions, vec![update(OBS, BASE + 100, vec![2])]);
     for entity in &entities {
         assert_eq!(kept_obs(engine.store(), entity), None, "{entity}");
     }
