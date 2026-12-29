@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 mod cause;
-#[cfg(target_os = "linux")]
 mod clock;
 mod config;
 mod create;

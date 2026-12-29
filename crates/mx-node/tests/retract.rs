@@ -266,8 +266,7 @@ fn after_publication(
         true
     });
     run(
-        &mut bench.running.node,
-        &bench.running.output,
+        &mut bench.running,
         || {},
         &paths(),
         &mut host,
@@ -291,8 +290,7 @@ fn sent_to_a_new_connection(output: CotOutput, authority: &Authority) -> String 
         .expect("présentation")
         .with_publication(output)
         .expect("publication");
-    let adapter_input = common_input();
-    let client = CotClient::start(config, adapter_input).expect("client");
+    let client = CotClient::start(config, unread_input()).expect("client");
     let mut session = server.accept().expect("connexion");
     let clear = received(&mut session);
     client.stop();
@@ -300,7 +298,7 @@ fn sent_to_a_new_connection(output: CotOutput, authority: &Authority) -> String 
 }
 
 /// Une entrée que personne ne lit.
-fn common_input() -> mx_adapter_cot::CotInput {
+fn unread_input() -> mx_adapter_cot::CotInput {
     let area = EntityArea::new("t1", "c1").expect("zone");
     mx_adapter_cot::CotAdapter::new(area, wall_time, Default::default(), &MemStore::new())
         .expect("adaptateur")
@@ -313,7 +311,7 @@ fn a_revoked_author_is_not_sent_again_even_on_a_new_connection() {
     let mut again = None;
     let stopped_cleanly = after_publication(
         &mut bench,
-        |bench| bench.writes.0.borrow_mut().push_back(revocation(NODE_B)),
+        |scene| scene.writes.0.borrow_mut().push_back(revocation(NODE_B)),
         |session, server| {
             // Le serveur coupe : le client revient et redonne ce qu'il tient.
             session.socket.shutdown(Shutdown::Both).expect("coupure");
@@ -332,9 +330,9 @@ fn the_retracts_of_a_storage_failure_are_applied() {
     let mut bench = bench();
     let stopped_cleanly = after_publication(
         &mut bench,
-        |bench| {
-            bench.failing.set(Some(1));
-            let mut writes = bench.writes.0.borrow_mut();
+        |scene| {
+            scene.failing.set(Some(1));
+            let mut writes = scene.writes.0.borrow_mut();
             writes.extend([revocation(NODE_B), revocation(0x10)]);
         },
         |_, _| {},
