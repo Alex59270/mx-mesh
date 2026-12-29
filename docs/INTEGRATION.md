@@ -5,9 +5,11 @@
 > [ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-crates) ; les traits échangés, dont `Adapter`,
 > sont dans la rustdoc de `mx-ports`.
 >
-> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
-> mémoire ou un `Store` fourni par lui. Le mode B, les fonctionnalités Cargo du §2 et les
-> transports de mx ne sont pas encore livrés.
+> **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` donné à `NodeBuilder::transport`
+> et le journal en mémoire ou un `Store` fourni par l'hôte. Ce `Transport` est le vôtre, ou celui
+> d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
+> lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le mode
+> B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -939,11 +941,13 @@ M-1).
   pas entre eux. Le moteur doit recevoir `link.budget()`, qui retire déjà le surcoût
   (`Engine::set_link_frame_budget` ; avec la façade, `transport.frame_bytes` au plus égal à ce
   budget).
-- **Rotation de la clé partagée (D-227)** : en mode `aead_psk`, trois clés au plus sont actives.
-  L'opérateur ajoute la neuve sur chaque nœud (`add_key`), puis retire l'ancienne (`remove_key`)
-  quand tous l'ont reçue, sans rouvrir le lien. Une PSK retirée ne se remet jamais. Un numéro ne
-  se redonne qu'une fois l'ancienne PSK retirée de tous les nœuds, sinon un sens du lien peut
-  rester muet, même avec une clé commune : le voisin, qui lit nos trames, n'en essaie pas d'autre.
+- **Rotation de la clé partagée (D-227)** : elle est dans la bibliothèque, sur `AeadPskLink` comme
+  sur `XChaChaPskLink`, qui gardent trois clés actives au plus. L'hôte ajoute la neuve sur chaque
+  nœud (`add_key`), puis retire l'ancienne (`remove_key`) quand tous l'ont reçue, sans rouvrir le
+  lien. Le programme `mx-node` ne la propose pas : il charge une seule clé, `link.key`. Une PSK
+  retirée ne se remet jamais. Un numéro ne se redonne qu'une fois l'ancienne PSK retirée de tous les
+  nœuds, sinon un sens du lien peut rester muet, même avec une clé commune : le voisin, qui lit nos
+  trames, n'en essaie pas d'autre.
 - **Clé différente aux deux bouts** : aucune erreur, le lien reste muet. `send` n'échoue pas pour
   autant, et les trames reçues sont écartées en silence ; à identifiant de clé égal, seul
   `LinkStats::unauthenticated` monte. La façade prend le transport et ne le rend pas : pour lire
@@ -1036,8 +1040,9 @@ link.poll(now)?;
   lien lent. Surveiller `LinkStats::answered_requests`, qui monte aussi à une ouverture normale, et
   garder de la marge (`docs/LIMITES.md` L-39).
 - **Remplacement pendant une grosse file** : il coûte du temps. Pour 100 écritures de 900 o,
-  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 285 s et maximum 510 s
-  (SIMULÉ : deux moteurs de classe 0, environ 10 kbit/s sans perte, 12 graines).
+  délai jusqu'à la dernière : 86,5 s sans remplacement ; avec un, médiane 96,6 s et maximum 97,6 s
+  (SIMULÉ, mesuré au commit `01b4f31` : deux moteurs de classe 0, environ 10 kbit/s sans perte,
+  12 graines ; le voisin repart avec un lien neuf entre 2 et 69 s après les écritures).
 - **Surcoût** : 25 o par trame de données (type, compteur de 8 o, sceau de 16 o) ;
   `NoiseLink::budget` le déduit.
 - **Heure** : `poll` reçoit un temps monotone ; les trames lues ensuite sont datées de ce dernier
