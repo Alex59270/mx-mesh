@@ -77,7 +77,7 @@ autre outil. Voir le [tableau des outils](recherche/concurrents-2026-12-29/READM
 
 - [Questions fréquentes](QUESTIONS.md)
 - [Résultats des mesures](RESULTATS.md)
-- [Limites connues](LIMITES.md), dont L-32 (révocation et coupure), L-33 (clé acceptée de nouveau)
+- [Limites connues](LIMITES.md), dont L-32 (révocation et coupure), L-33 (clé acceptée de nouveau),
   L-25 (rattrapage lent) et L-34 (lien Zenoh muet, `#550`)
 - [Menaces](SECURITE.md), [guide d'intégration](INTEGRATION.md),
   [programme `mx-node`](../crates/mx-node/README.md)
