@@ -22,6 +22,8 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 - Pas de paquet ROS 2, pas de liaison C++ ou Python, pas de pilote radio LoRa.
 - Ni vidéo ni gros fichiers. LoRaWAN lent est hors périmètre.
 - Pas de purge du journal, pas de chiffrement au repos.
+- Le transport Zenoh peut rester muet dans un sens, sans erreur, si un datagramme se perd : ne pas
+  l'employer sur un lien à pertes.
 
 ## Quand prendre autre chose
 
@@ -54,12 +56,16 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 
 ## Ce qui distingue mx, d'après notre lecture
 
-- **Un auteur signé sur chaque donnée.** Chaque nœud vérifie la signature, même d'une donnée
-  relayée. L'application hôte, elle, ne reçoit pas encore le nom de l'auteur.
+- **Un auteur signé sur chaque donnée.** C'est une limite de l'API : le nœud vérifie l'auteur et
+  le droit d'écrire, même d'une donnée relayée ; l'application n'en reçoit pas le nom. D'autres
+  outils signent aussi les écritures.
 - **Le retrait d'un participant et de ses écritures** à partir d'une date choisie, y compris celles
   déjà reçues. La formule exacte est « révocation garantie hors partition simultanée » : si un
   nœud était coupé pendant la révocation, il peut ne pas recevoir une écriture honnête posée sur
   une écriture retirée, et garder une ancienne valeur.
+- **La date de retrait ne protège pas contre l'antidatage** : qui détient la clé volée peut dater
+  une écriture avant cette date, et elle reste valide. Choisissez une date prudente, par exemple
+  antérieure au départ de la mission ou du vol.
 - Autres limites de ce retrait : le lien chiffré du participant retiré n'est pas fermé, la clé du
   lien est partagée, et une clé révoquée peut être acceptée de nouveau dans des cas précis (retrait
   d'une clé d'administration, remise à zéro d'un journal abîmé).
@@ -72,7 +78,7 @@ autre outil. Voir le [tableau des outils](recherche/concurrents-2026-12-29/READM
 - [Questions fréquentes](QUESTIONS.md)
 - [Résultats des mesures](RESULTATS.md)
 - [Limites connues](LIMITES.md), dont L-32 (révocation et coupure), L-33 (clé acceptée de nouveau)
-  et L-25 (rattrapage lent)
+  L-25 (rattrapage lent) et L-34 (lien Zenoh muet, `#550`)
 - [Menaces](SECURITE.md), [guide d'intégration](INTEGRATION.md),
   [programme `mx-node`](../crates/mx-node/README.md)
 - [Essai ROS 2](recherche/concurrents-2026-12-29/essai-ros2.md)

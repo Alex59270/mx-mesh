@@ -1093,7 +1093,10 @@ Dans les sources lues, aucun projet ouvert ne montre qu'il réunit : signature p
 révocation hors ligne, opération courante sous ≈ 200 o, priorités, fusion CRDT après des jours de
 partition, mesures rejouables, licence permissive (Apache 2.0). C'est la niche visée par mx ; elle
 est fragile sur le budget (L-1) et sur le chiffrement (L-2). Peat est à vérifier dans son code avant
-de s'appuyer sur ce constat.
+de s'appuyer sur ce constat. Une copie de son README, datée d'avril 2026, annonce des opérations
+signées, une révocation et un pont TAK ; ses dépôts étant illisibles, rien n'a pu être vérifié.
+Les outils comparés critère par critère sont dans le
+[tableau des outils](recherche/concurrents-2026-12-29/README.md).
 
 Les lignes datées « lu le 2026-12-28 » s'appuient sur les pages des éditeurs, sans essai ni lecture
 complète du code ; les autres lignes datent des veilles précédentes. « Non trouvé » veut dire non
@@ -1101,15 +1104,15 @@ trouvé dans les pages lues.
 
 | Projet | Ce qu'il couvre | Écart avec mx |
 |---|---|---|
-| p2panda (Rust) | journaux signés, groupes avec révocation, chiffrement de groupe | le plus proche à la dernière comparaison ; pas stable, LoRa non livré |
-| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ([peat-protocol](https://lib.rs/crates/peat-protocol), [peat-mesh](https://lib.rs/crates/peat-mesh), lus le 2026-12-28 ; la seconde page est marquée retirée) ; pont TAK : non vérifié | dépôts officiels illisibles (404, 2026-12-28) ; signature de chaque opération et révocation : non vérifié |
+| p2panda (Rust) | opérations signées, groupes avec retrait de membre, chiffrement de groupe, liaisons Python, Go et Node.js expérimentales ([dépôt](https://github.com/p2panda/p2panda), version 0.8.3 du 2026-12-08, lu le 2026-12-29) | interfaces annoncées non stables avant la version 1.0 ; transport LoRa livré, priorité par message : non trouvé |
+| Peat (Rust) | CRDT Automerge sur Iroh, Apache 2.0 ; un README copié en avril 2026 annonce opérations signées, révocation, pont TAK, adaptateur ROS 2 et liaisons mobiles ([copie](https://awesome.ecosyste.ms/projects/github.com%2Fdefenseunicorns%2Fpeat), lue le 2026-12-29) | dépôt officiel illisible (404, 2026-12-29) ; annonces non vérifiées ; effet de la révocation sur les données déjà écrites : non trouvé |
 | Adyton (défense, vise les États-Unis) | « Atlas » : infrastructure sans serveur, pair à pair, plusieurs transports, SDK embarquable, intégration annoncée avec Lattice et l'écosystème TAK ([page produit](https://www.adyton.com/products/atlas-platform)) ; synchronisation pair à pair, autorisation hors ligne, LoRa cité parmi les transports ([article Atlas](https://www.adyton.com/post/atlas)) ; lus le 2026-12-28 | technologie présentée comme propriétaire ; recalcul de l'état après révocation, comportement à très bas débit, prix, termes de la licence du SDK : non trouvé |
 | Adyton, plateforme AOK | stockage à base de CRDT, maillage pair à pair Bluetooth/Wi-Fi, règles de fusion par domaine, backend propriétaire ([article du 14/11/2025](https://www.adyton.com/post/the-adyton-solutions-platform), lu le 2026-12-28) ; l'article ne nomme pas Atlas pour ces points | propriétaire |
 | iroh-docs, Willow / Meadowcap | entrées signées, réconciliation par plages, capacités | pas de révocation (capacités qui expirent) ; la réconciliation par plages n'est pas un apport de mx |
 | Meshtastic | diffusion LoRa signée, 233 o de charge utile ; CoT compressé par le TAKPacket-SDK (GPL-3.0, plafond 225 o ; médiane de 93 o citée par la note N1, non confirmée sur la page du SDK, 2026-12-16) | pas d'état fusionné ; substitut direct du pilote 1 pour le CoT |
 | Reticulum | maillage chiffré bas débit | « Reticulum License » à restrictions d'usage (pas d'usage nuisible, pas de jeux de données d'IA) ; `reticulum-rs` sous EPL-2.0 ou GPL-2.0+, interopérabilité non établie (vérifié le 2026-12-16) |
 | Ditto | CRDT pair à pair, chiffrement (sources commerciales) ; [révocation](https://docs.ditto.live/cloud/revocations) créée par l'API de son serveur, signée par lui, puis propagée de pair à pair ; connexions correspondantes refusées ou coupées (lu le 2026-12-28) | fermé ; un pair entièrement hors ligne ne reçoit la révocation qu'à sa reconnexion au maillage ; effet sur les données déjà synchronisées : non trouvé |
-| Zenoh | transport, contrôle d'accès par lien | complète mx, sans signature par message |
+| Zenoh | transport, contrôle d'accès par lien ; stockages répliqués en option : copies comparées, la valeur la plus récente est gardée ([configuration](https://github.com/eclipse-zenoh/zenoh/blob/1.10.2/DEFAULT_CONFIG.json5), [horodatage](https://zenoh.io/docs/manual/abstractions/), lus le 2026-12-29) | complète mx ; signature par message : non trouvé |
 | MOCHA (KumarRobotics) | échange de données opportuniste entre robots, ROS 2, [BSD-3-Clause](https://github.com/KumarRobotics/MOCHA/blob/ros2/LICENSE) ([dépôt](https://github.com/KumarRobotics/MOCHA), lus le 2026-12-28) | authentification et chiffrement : non trouvé |
 | Beechat | radio maillée Kaonic 1S, chiffrement de bout en bout annoncé ([site](https://beechat.network/)) ; dépôt [Reticulum-rs](https://github.com/BeechatNetworkSystemsLtd/Reticulum-rs) sous MIT (lus le 2026-12-28 ; rapport avec le `reticulum-rs` de la ligne Reticulum : non vérifié) | transport et matériel ; état fusionné : non trouvé |
 | Green Communications | « Internet of Edges » : logiciel et boîtiers pour services locaux sans infrastructure existante ([site](https://www.green-communications.fr/), lu le 2026-12-28) | licence ouverte, signature par opération : non trouvé |

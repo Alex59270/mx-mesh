@@ -1083,6 +1083,9 @@ restent `enabled: false` par défaut).
   0,51 à 0,53 s ; deux validations par écriture, médiane 2,6 à 2,9 ms avant, 5,0 à 5,4 ms après.
   Non mesuré sur carte SD.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
-  jusqu'à 30 s d'`obs` peuvent l'être (D-225).
+  jusqu'à 30 s d'`obs` peuvent l'être (D-225). Aujourd'hui, chaque opération insérée au journal est
+  validée sur disque avant que l'insertion rende la main ; la validation groupée de D-225 n'est pas
+  en place (`#544`). L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du
+  contrat de `redb`.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.

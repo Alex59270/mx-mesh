@@ -72,8 +72,9 @@ Non : une clé partagée est posée à la main, sans rotation, et le mode `noise
 ancienne trame peut être acceptée une seconde fois après un redémarrage du récepteur.
 
 **17. Un appareil capturé et révoqué est-il vraiment dehors ?**
-Ses écritures postérieures à la date choisie sont rejetées, avec une « révocation garantie hors
-partition simultanée » (L-32, L-33). Son lien chiffré reste ouvert et il détient encore la clé
+Ses écritures datées après la date choisie sont rejetées, avec une « révocation garantie hors
+partition simultanée » (L-32, L-33) ; il peut en antidater qui restent valides, choisissez donc une
+date prudente, avant la mission. Son lien chiffré reste ouvert et il détient encore la clé
 partagée, qu'il faut changer.
 
 **18. Les données sont-elles chiffrées sur le disque ?**
@@ -95,14 +96,19 @@ Aucune certification ni SBOM. Pas de cryptographie post-quantique : le risque es
 ## Comparaison et projet
 
 **22. Pourquoi pas Zenoh, Ditto ou NATS ?**
-Ils couvrent une partie du besoin et sont peut-être le bon choix ; mx mise sur l'auteur signé et le
-retrait des écritures. Nous ne les avons pas encore essayés face à face, voir le
+Ils couvrent une partie du besoin et sont peut-être le bon choix ; mx mise sur le retrait des
+écritures d'un exclu, la signature seule existant ailleurs. Aucun essai face à face avec mx, voir le
 [tableau des outils](recherche/concurrents-2026-12-29/README.md).
 
-**23. Puis-je le voir marcher vite ?**
+**23. D'autres projets font-ils la même chose ?**
+En partie : p2panda et iroh-docs signent les écritures, et Peat annonçait en avril 2026 signature et
+révocation, mais son dépôt était introuvable le 2026-12-29. Voir « Veille » dans
+[LIMITES.md](LIMITES.md).
+
+**24. Puis-je le voir marcher vite ?**
 Un exemple UDP à deux nœuds et un essai à deux nœuds avec TAK existent. La démonstration Docker à
 cinq nœuds n'est pas faite.
 
-**24. Qui maintient mx, et avec quel support ?**
+**25. Qui maintient mx, et avec quel support ?**
 Le code est écrit avec des agents IA et fusionné par le seul responsable du projet. Il n'y a ni
 équipe de support ni engagement de service ; la licence est Apache 2.0.
