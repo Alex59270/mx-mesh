@@ -905,6 +905,10 @@ impl NoScanStore {
 }
 
 impl mx_ports::Store for NoScanStore {
+    fn commit(&mut self) -> Result<(), mx_ports::StoreError> {
+        self.inner.commit()
+    }
+
     fn remove_obs(&mut self, entity: &mx_core::EntityName) -> Result<(), mx_ports::StoreError> {
         self.inner.remove_obs(entity)
     }

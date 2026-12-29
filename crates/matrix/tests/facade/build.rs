@@ -112,6 +112,10 @@ fn a_builder_shows_its_configuration_when_debugged() {
 struct Broken;
 
 impl Store for Broken {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Err(StoreError::Corrupted)
+    }
+
     fn remove_obs(&mut self, _entity: &EntityName) -> Result<(), StoreError> {
         Err(StoreError::Corrupted)
     }
@@ -461,6 +465,7 @@ fn the_startup_notices_leave_with_the_error_of_a_failing_first_step() {
     ];
     let faults = Faults::default();
     let store = Failing {
+        watch: None,
         inner: Rc::new(RefCell::new(journal([
             enrolment,
             revocation(REMOVED, 5, 500),

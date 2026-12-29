@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::num::NonZeroUsize;
 use std::rc::Rc;
 
 use mx_core::{Hlc, OpId, Operation, Priority, PublicKey, UnixMillis};
@@ -6,7 +7,7 @@ use mx_crdt::Mutation;
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event, Ingestion, LinkId,
-    Output, Refusal,
+    Output, Refusal, Uncommitted,
 };
 use mx_ports::AllowAll;
 use mx_ports::{EntityUpdate, Frame, LocalWrite, Signer, Store};
@@ -552,6 +553,46 @@ fn a_restarted_node_finishes_the_removals_at_its_first_event() {
         assert_eq!(kept_obs(engine.store(), entity), None, "{entity}");
     }
     assert_eq!(kept_obs(engine.store(), OBS), Some(vec![2]));
+    // Un retrait attend la validation comme une `obs`.
+    assert_eq!(engine.uncommitted(), Uncommitted::Obs);
+}
+
+#[test]
+fn a_boot_that_removes_nothing_leaves_nothing_to_commit() {
+    let kept = obs_at(OTHER_SEED, OBS, BASE + 100, vec![2]);
+    let revocation = revocation_op(&writer(), BASE + 50, 2_000, Vec::new());
+    let mut engine = restarted(&[(&kept, OTHER_SEED)], &[&revocation], RECEIVER_SEED);
+    first_tick(&mut engine);
+    assert_eq!(engine.uncommitted(), Uncommitted::Nothing);
+}
+
+/// Étalé, le retrait tombe sur un `Tick` qui n'écrit rien d'autre.
+#[test]
+fn a_removal_made_by_a_later_tick_is_left_uncommitted() {
+    let mut config = EngineConfig::default();
+    config.max_recalc_per_tick = NonZeroUsize::new(1);
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(RECEIVER_SEED),
+        registry_enrolling(&[writer()]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    for rank in 0..3 {
+        let entity = format!("/t1/c42/obs/track/{rank}");
+        from_writer(
+            &mut engine,
+            &obs_at(REFERENCE_SEED, &entity, BASE + 100 + rank, vec![1]),
+        );
+    }
+    revoke(&mut engine, &writer(), BASE + 50);
+    engine.commit().expect("validation");
+    assert!(engine.awaiting_recalc() > 0, "retraits encore à faire");
+    engine
+        .handle(Event::Tick { now: host(NOW) })
+        .expect("échéance");
+    assert_eq!(engine.uncommitted(), Uncommitted::Obs);
 }
 
 #[test]
