@@ -5473,7 +5473,7 @@ chemins de même longueur.
 
 | classe 0 (émulateur, pas de carte) | avant | après | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 424 656 | 427 480 | +2 824 |
+| Flash du moteur (o, plafond 450 000, `mesure-taille-classe0.sh`) | 424 656 | 427 692 | +3 036 |
 | pic de pile, `12×20` (o, plafond 24 576) | 21 572 | 21 668 | +96 |
 | pic de pile trame par trame, `8×1`, 160 cas (o) | 20 372 | 20 420 | +48 |
 | pic de tas, `12×20` (o) | 208 444 | 208 444 | 0 |
