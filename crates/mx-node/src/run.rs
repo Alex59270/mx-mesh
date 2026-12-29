@@ -187,9 +187,9 @@ fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
 
 /// Fait tourner `node` jusqu'à ce que `host` demande l'arrêt, puis appelle `stop_client` et
 /// arrête le nœud. Chaque [`Action::Retract`] rendu retire l'objet de `output`. Les écritures
-/// refusées ou non confirmées, les trames non envoyées ou d'un émetteur non déclaré, les horloges suspectes, les
-/// opérations de registre sans effet et les erreurs du moteur sont écrites dans `report`, avec les
-/// lignes de `status`.
+/// refusées ou non confirmées, les trames non envoyées ou d'un émetteur non déclaré, les horloges
+/// suspectes, les opérations de registre sans effet et les erreurs du moteur sont écrites dans
+/// `report`, avec les lignes de `status`.
 ///
 /// `node` ne doit pas être déjà arrêté : la boucle tournerait sans rien signaler.
 ///
