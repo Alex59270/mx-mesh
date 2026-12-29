@@ -93,9 +93,19 @@ message3 = b"\x03" + ephemeral_publics[0] + state.seal(static_publics[0])
 state.mix_key(dh(STATICS[0], ephemeral_publics[1]))
 message3 += state.seal(attestations[0])
 
-initiator_key, _ = hkdf2(state.ck, b"")
+initiator_key, responder_key = hkdf2(state.ck, b"")
 # Trame d'essai de l'initiateur : compteur 0, octet de type 4 en données associées.
 probe = AESGCM(initiator_key).encrypt(bytes(12), b"mx", b"\x04")
+
+
+def data_frame(key, counter, clear):
+    """Type 4, compteur sur 8 octets gros-boutistes, chiffré et sceau ; le type est en données
+    associées et le compteur est le nonce de Noise."""
+    position = counter.to_bytes(8, "big")
+    return b"\x04" + position + AESGCM(key).encrypt(bytes(4) + position, clear, b"\x04")
+
+
+CLEAR = b"mx link reference frame"
 
 for name, value in [
     ("node_id_initiator", node_ids[0]),
@@ -107,5 +117,8 @@ for name, value in [
     ("message3", message3),
     ("session_id", state.h),
     ("probe", probe),
+    ("data_first", data_frame(initiator_key, 0, CLEAR)),
+    ("data_high_counter", data_frame(initiator_key, 0x0102030405060708, CLEAR)),
+    ("confirmation", data_frame(responder_key, 0, b"")),
 ]:
     print(f"{name} ({len(value)} o) = {value.hex()}")
