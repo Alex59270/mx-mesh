@@ -1318,11 +1318,12 @@ M-1).
 - **Livré** : le mode `noise`, avec un voisin. `NoiseLink` ajoute 25 o exactement par trame de
   données et s'emploie selon la règle ci-dessous ; l'hôte le branche lui-même. Il est essayé en
   simulation et sur des sockets UDP locales, **ni sur radio ni sur petite carte** : il n'est donc
-  pas choisi par défaut (D-256). Une révocation ne ferme pas non plus un lien `noise` (`#473`). La
-  section `[transport.encryption]` n'existe pas dans `NodeConfig`, qui la refuse comme clé
-  inconnue.
+  pas choisi par défaut (D-256). La section `[transport.encryption]` n'existe pas dans
+  `NodeConfig`, qui la refuse comme clé inconnue.
+- **Révocation d'un voisin** : `mx` ne ferme pas seul son lien, dans aucun mode. L'hôte qui pilote
+  le moteur le ferme (règle ci-dessous, « Fermer le lien d'un voisin révoqué ») ; **la façade
+  `matrix` et `mx-node` ne le ferment pas encore** (`#473`).
 - **Limites du mode à clé partagée** :
-  - la révocation d'un voisin ne ferme pas son lien (`#473`) ;
   - après un redémarrage du récepteur, qui oublie les trames déjà vues, une ancienne trame peut
     être acceptée une seconde fois ;
   - en AES-256-GCM, l'hôte garde l'époque sur disque (`EpochStore`) : elle ne doit jamais se
@@ -1362,7 +1363,8 @@ règle ni le `LinkUp` anticipé ni les remplacements.
    le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
    suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
 
-`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`. Avant le `LinkUp` d'un `Opened` ou d'un
+`Replaced`, demander si le voisin est révoqué (« Fermer le lien d'un voisin révoqué »).
 
 ```rust
 fn relay(event: LinkEvent) {
@@ -1415,6 +1417,34 @@ link.poll(now)?;
 - **Aléa** : `Entropy` ne doit jamais se répéter, redémarrage compris.
 - **Réconciliation** : garder `reconcile = true`. Sans elle, `LinkDown` perd la file d'envoi à
   chaque remplacement (`docs/LIMITES.md` L-38).
+
+#### Fermer le lien d'un voisin révoqué (`Engine::is_revoked`)
+
+Pour un hôte qui pilote le moteur lui-même, quel que soit le chiffrement du lien. `mx` ne ferme
+rien seul. La clé à demander est celle du voisin configuré sur le lien.
+
+1. **Quand demander** : avant d'ouvrir le lien, une fois le journal relu dans le registre ; en
+   `noise`, au retrait de `Opened` ou de `Replaced`, avant `LinkUp` ; après **chaque** événement
+   traité, `LocalWrite` et `Tick` compris, pour chaque voisin dont le lien est ouvert, poignée de
+   main en cours comprise.
+2. **Dans quel ordre** : exécuter toutes les actions rendues, puis demander, puis `LinkDown`, puis
+   détruire le lien, sans attendre que sa file se vide.
+3. **Ensuite** : ne plus donner au moteur aucune trame de ce voisin. `LinkDown` ne suffit pas :
+   `FrameReceived` ne vérifie pas que le lien est ouvert. Les trames déjà données, mises de côté
+   faute de budget de vérification, sont encore traitées.
+4. **Rouvrir** : seulement si la réponse redevient fausse, ce qui arrive (administrateur
+   signataire révoqué à une date antérieure, quota) ; redemander de temps en temps.
+5. **Clé partagée** : fermer arrête l'échange avec ce nœud, mais il garde la clé. Seul son retrait
+   partout (`remove_key`) l'exclut : sinon il peut lire le trafic qu'il capte et se faire passer
+   pour un voisin (D-197).
+6. **Ce que le nœud révoqué garde** : dans tous les modes, ce qu'il a déjà reçu. En `noise`, rien
+   de plus : il n'a pas les clés des sessions entre les autres nœuds. En clé partagée, la clé
+   (point 5). En `external`, `mx` n'authentifie rien : son exclusion relève de la radio ou du VPN.
+   Tant qu'un autre voisin n'a pas appris la révocation, ou ne ferme pas ses liens (façade,
+   `mx-node`), le nœud révoqué continue de recevoir par lui.
+7. **Prix** : ce qui attendait pour ce voisin est jeté, et il peut ne pas apprendre sa révocation
+   par ce lien. Si la révocation porte une date future, le lien ferme quand même aussitôt : ses
+   écritures encore valables jusque-là ne passent plus par ce nœud.
 
 ### Stockage au repos (D-157)
 
@@ -1656,7 +1686,8 @@ donné à `NodeBuilder` plus les opérations `_mx` du journal signées par l'anc
 
 - **Elle ne coupe pas la lecture.** Le contrôle d'accès porte sur l'écriture seule (D-174) : un
   nœud révoqué qui est encore un voisin déclaré continue de recevoir les données.
-- **Elle ne ferme pas son lien** et ne lui reprend pas la clé de lien partagée (`#473`). Pour
+- **Elle ne ferme pas son lien** et ne lui reprend pas la clé de lien partagée (`#473` ; un hôte
+  qui pilote le moteur lui-même peut le fermer, §9). Pour
   l'écarter : assemblez ses voisins sans lui (`neighbor`), et changez la clé partagée sur tous les
   nœuds qui la gardent (§9). Sans ce changement, il la détient toujours.
 - **Elle ne protège pas contre l'antidatage.** L'HLC est choisi par l'auteur : une écriture datée
