@@ -141,6 +141,10 @@ impl MemStore {
 }
 
 impl Store for MemStore {
+    fn commit(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
         let id = op.id();
         if self.ops.contains_key(&id) {

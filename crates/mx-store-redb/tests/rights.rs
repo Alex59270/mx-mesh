@@ -101,7 +101,10 @@ fn a_journal_left_wider_still_opens_and_keeps_its_permissions() {
     let scratch = Scratch::new();
     let path = scratch.path();
     let written = operation();
-    open(&path).insert(written.clone()).expect("écriture");
+    let mut store = open(&path);
+    store.insert(written.clone()).expect("écriture");
+    store.commit().expect("validation");
+    drop(store);
     set_mode(&path, 0o644);
 
     let store = open(&path);

@@ -47,6 +47,7 @@ fn written(path: &Path, ops: &[VerifiedOp]) {
     let mut store = open(path);
     for op in ops {
         assert_eq!(store.insert(op.clone()), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
 }
 
@@ -125,8 +126,8 @@ fn only_registry_operations_with_a_valid_signature_are_taken_back() {
         report.to_string(),
         format!(
             "journal remis à zéro : 2 opération(s) _mx reprise(s), d'autres peuvent manquer. \
-             Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
 }
@@ -142,6 +143,7 @@ fn the_journal_after_a_reset_takes_writes_and_reopens() {
     for op in [state(2), observation.clone(), registry(3)] {
         assert_eq!(store.insert(op), Ok(Inserted::New));
     }
+    store.commit().expect("validation");
     assert!(matches!(try_open(&path), Err(RedbOpenError::AlreadyOpen)));
     drop(store);
     let store = open(&path);
@@ -161,8 +163,8 @@ fn a_file_that_redb_cannot_read_gives_nothing_back_and_says_so() {
         report.to_string(),
         format!(
             "journal remis à zéro : AUCUNE opération _mx reprise, les révocations reçues sont \
-             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
 }
@@ -180,11 +182,12 @@ fn an_empty_journal_is_reset_to_a_usable_one() {
         report.to_string(),
         format!(
             "journal remis à zéro : AUCUNE opération _mx reprise, les révocations reçues sont \
-             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
     assert_eq!(store.insert(state(1)), Ok(Inserted::New));
+    store.commit().expect("validation");
     drop(store);
     assert!(holds(&open(&path), &state(1)));
 }
@@ -263,6 +266,7 @@ fn a_healthy_journal_left_by_a_killed_process_is_not_reset() {
     let path = scratch.path();
     let mut store = open(&path);
     assert_eq!(store.insert(registry(1)), Ok(Inserted::New));
+    store.commit().expect("validation");
     kill(store);
     assert_refused(&path, |e| matches!(e, RedbOpenError::NotDamaged));
     assert!(holds(&open(&path), &registry(1)));
@@ -622,6 +626,7 @@ fn a_reset_is_repeated_at_every_opening_until_the_host_acknowledges_it() {
         let mut store = open(&path);
         assert_eq!(store.pending_reset(), None);
         assert_eq!(store.insert(state(number)), Ok(Inserted::New));
+        store.commit().expect("validation");
     }
 }
 
@@ -649,9 +654,11 @@ fn operations_written_before_the_acknowledgement_are_kept_by_it() {
     for op in [state(2), observation.clone()] {
         assert_eq!(store.insert(op), Ok(Inserted::New));
     }
+    store.commit().expect("validation");
     assert_eq!(store.pending_reset(), Some(&report));
     assert_eq!(store.acknowledge_reset(), Ok(()));
     assert_eq!(store.insert(state(3)), Ok(Inserted::New));
+    store.commit().expect("validation");
     drop(store);
     let store = open(&path);
     assert_eq!(store.pending_reset(), None);
@@ -685,6 +692,7 @@ fn a_journal_damaged_again_before_the_acknowledgement_reports_the_second_reset()
     let first_damaged = bytes(&path);
     let (mut store, _) = reset(&path).expect("remise à zéro");
     assert_eq!(store.insert(registry(2)), Ok(Inserted::New));
+    store.commit().expect("validation");
     drop(store);
     damaged(&path);
     let second_damaged = bytes(&path);

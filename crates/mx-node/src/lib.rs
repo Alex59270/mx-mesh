@@ -14,6 +14,7 @@ mod link;
 mod node;
 #[cfg(target_os = "linux")]
 mod report;
+mod reset;
 mod rights;
 #[cfg(target_os = "linux")]
 mod run;
@@ -37,6 +38,7 @@ pub use link::{Link, LinkCounters, LinkError, LinkRank};
 pub use node::{AssembleError, Assembled};
 #[cfg(target_os = "linux")]
 pub use report::Report;
+pub use reset::{ResetJournalError, RESET_LOSSES};
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
 pub use run::{run, Host, Paths, RunError, STEP_PERIOD};
