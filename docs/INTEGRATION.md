@@ -261,10 +261,11 @@ rustflags = [
     d'autres lectures du journal peuvent encore échouer : `handle` rend alors une erreur et la
     sortie est perdue, `Publish` compris ; l'opération reste dans le journal et une nouvelle
     réception la dit déjà présente ; sa valeur est rendue au redémarrage. Le sort du relais
-    dépend du moment. Panne avant sa mise en file (fusion, détection d'équivoque, recalcul qu'entraîne une opération `_mx`) : rien n'est
-    relayé. Panne après (reprise des opérations en attente, ouverture d'une réconciliation) : le
-    relais reste en file et part au prochain vidage du lien, par exemple au `Tick` suivant. Avec
-    la façade `matrix`, qui s'arrête sur cette panne (§7), il ne part jamais.
+    dépend du moment. Panne avant sa mise en file (fusion, détection d'équivoque, recalcul
+    qu'entraîne une opération `_mx`) : rien n'est relayé. Panne après (reprise des opérations en
+    attente, ouverture d'une réconciliation) : le relais reste en file et part au prochain vidage
+    du lien, par exemple au `Tick` suivant. Avec la façade `matrix`, qui s'arrête sur cette panne
+    (§7), il ne part jamais.
   - **Activez-le** quand des nœuds sans lien direct se joignent par celui-ci (chaîne, grappes
     reliées par un nœud) : sans lui, chaque saut après le premier attend la réconciliation, donc
     jusqu'à une `sync_period`.
@@ -598,8 +599,8 @@ démarrage. Avec `matrix::Node`, le premier `step` les passe à `Adapter::publis
 
 - Une valeur écartée par une révocation ou un retrait ACL, ou écrite après l'expiration de
   l'enrôlement de son auteur, n'est pas republiée, et aucun `Retract` ne la signale.
-- Si le journal ne se lit pas, l'événement rend une erreur sans être traité ni rien publier, et le
-  suivant relit tout.
+- Si cette relecture du journal échoue, l'événement rend une erreur sans être traité ni rien
+  publier. Tant qu'aucune sortie n'a réussi, l'événement suivant relit tout.
 - Tout sort d'un coup : une sortie porte toutes les valeurs, et le démarrage lit tout le journal.
 - Ne sont pas rendues : une `obs` qui n'était pas au journal (`AppliedNotStored`), et, sans erreur,
   une entité dont un contenu est illisible.
