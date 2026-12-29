@@ -18,6 +18,8 @@ technologies et un parcours de lecture.
 
 | Document | Contenu |
 |---|---|
+| [docs/CHOISIR-MX.md](docs/CHOISIR-MX.md) | Pour décider vite : ce que mx fait ou non, et quand prendre autre chose |
+| [docs/QUESTIONS.md](docs/QUESTIONS.md) | Questions qu'un utilisateur peut poser, réponses courtes |
 | [docs/FORMAT.md](docs/FORMAT.md) | Spécification normative du format sur le fil v1 (octet par octet) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture hexagonale, modèle de données, ports et flux |
 | [docs/INTEGRATION.md](docs/INTEGRATION.md) | Guide d'intégration, configuration et prérequis de déploiement |
@@ -26,6 +28,7 @@ technologies et un parcours de lecture.
 | [GLOSSARY.md](GLOSSARY.md) | Vocabulaire exact du projet |
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, classe 0, rattrapage, scénarios simulés) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
+| [SECURITY.md](SECURITY.md) | Signaler une faille, en privé |
 | [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-37`), veille et audit |
 
 ## Crates implémentés

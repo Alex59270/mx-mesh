@@ -3013,7 +3013,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-136 : scénarios pilotes civils (`D-124`) et alignement de la console d'observation (`#144`)
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture, Spike 4) ; amende D-124 ;
-  complétée par D-144, D-146 et D-148 ; amendée par D-242
+  complétée par D-144, D-146 et D-148 ; amendée par D-242 ; complétée par D-258
 - **Contexte** : l'exemple « flottes de drones de spectacle » (D-124) ne justifiait ni le débit
   1 kbit/s, ni les coupures multi-jours, ni la perte physique ou le vol d'un terminal ; de plus,
   `ARCHITECTURE.md` §1 liait la brique en tête à HYDRIS seul. Par ailleurs, la console
@@ -6199,7 +6199,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
 
 - **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
-  complète D-147
+  complète D-147 ; complétée par D-258
 - **Contexte** : D-133 met dans la tranche 9a TAK Protobuf, la démo Docker et la phase 2 de la
   console. Au 2026-12-28, aucun de ces points n'est commencé, et le PRD de l'adaptateur CoT (#179)
   laisse Protobuf hors périmètre.
@@ -6358,3 +6358,17 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : `CLAUDE.md` et `AGENTS.md` sont mis à jour.
 - **On y revient si** : une machine manque de mémoire, ou des vérifications attendent plus de
   30 min, ou une machine s'ajoute.
+
+## D-258 : pont ROS 2 et liaison C++ après le MVP, sur besoin constaté
+- **Statut** : acceptée (2026-12-29, choix de l'utilisateur) ; complète D-136 et D-242
+- **Contexte** : après une coupure de 10 min, les outils ROS 2 bien réglés rendent la dernière
+  position et toutes les alertes (mesuré en conteneurs, deux participants, un à trois passages, sans
+  mx). Ils ne rendent pas les alertes d'avant un redémarrage à bord, ne départagent pas deux
+  écritures et acceptent un participant compromis.
+- **Décision** : ni pont ROS 2 ni liaison C++ avant le MVP. On les cadre si un utilisateur a l'un de
+  ces trois besoins ; sa réponse dit lequel vient en premier.
+- **Alternatives écartées** : le pont avant le MVP (`mx-node` ne transmet aucune alerte : il ferait
+  moins bien que l'existant) ; y renoncer.
+- **Conséquences** : la liaison C++ demandera une décision sur `unsafe`, interdit dans le workspace.
+- **On y revient si** un utilisateur constate l'un des trois besoins, ou si l'essai à trois
+  participants montre un autre écart.

@@ -6,8 +6,9 @@
 > sont dans la rustdoc de `mx-ports`.
 >
 > **Disponible aujourd'hui** : le mode A (§3) avec un `Transport` fourni par l'hôte et le journal en
-> mémoire ou un `Store` fourni par lui. Le mode B, les fonctionnalités Cargo du §2 et les
-> transports de mx ne sont pas encore livrés.
+> mémoire ou un `Store` fourni par lui. Les transports UDP et Zenoh, le chiffrement de lien (§9) et
+> le journal sur disque (`mx-store-redb`, §10) sont des crates à part, que l'hôte assemble. Le mode
+> B et les fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 

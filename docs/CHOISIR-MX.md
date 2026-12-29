@@ -1,0 +1,78 @@
+# Choisir mx, ou autre chose
+
+Une page et demie pour décider vite. mx est un **prototype de recherche** sous licence Apache 2.0 :
+pas de version 1.0, pas d'offre de support, aucun déploiement de terrain publié. État au
+2026-12-29 ; les sources sont en fin de page.
+
+## Ce que mx fait, et pour qui
+
+mx synchronise des données entre des machines reliées par un réseau maillé mauvais : lent, souvent
+coupé, sans serveur central, où un appareil peut être perdu ou pris. Chaque écriture est signée,
+les écritures concurrentes sont fusionnées de la même façon partout, l'urgent part en premier et
+les écarts sont rattrapés après une coupure.
+
+Il vise des usages civils : secours hors couverture, robotique d'inspection, maritime, capteurs
+isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serveur TAK.
+
+## Ce qu'il ne fait pas
+
+- Il ne commande aucun équipement.
+- Le programme prêt à lancer (`mx-node`) relie **deux nœuds seulement** et ne transmet que des
+  positions : ni alerte, ni dessin, ni itinéraire. **Ne pas compter dessus pour l'urgence.**
+- Pas de paquet ROS 2, pas de liaison C++ ou Python, pas de pilote radio LoRa.
+- Ni vidéo ni gros fichiers. LoRaWAN lent est hors périmètre.
+- Pas de purge du journal, pas de chiffrement au repos.
+
+## Quand prendre autre chose
+
+| Votre besoin | Prenez plutôt | Ce que nous en savons |
+|---|---|---|
+| Seulement revoir votre drone après une coupure | ROS 2 bien réglé (QoS) | essayé en conteneurs, sans mx : dernière position et alertes rendues, tant que rien ne redémarre |
+| Enregistrer, puis renvoyer au retour | une file MQTT, NATS, ou `rosbag` | non essayé par nous |
+| LoRaWAN | une pile LoRaWAN | mx ne tient pas dans ses trames les plus courtes |
+| Vidéo | un outil vidéo | mx n'en fait pas |
+| Un produit avec support | un produit commercial | mx n'en propose pas |
+
+## Ce qui marche, ce qui est simulé, ce qui n'est pas essayé
+
+- **Marche (code et tests sur PC)** : signature et vérification, fusion, journal sur disque relu au
+  démarrage, lien UDP chiffré à clé partagée, client d'un serveur TAK. Après un redémarrage,
+  l'application hôte ne reçoit pas encore d'emblée tout l'état relu.
+- **Simulé** : coupures, pertes, débits lents, révocation, profils radio Meshtastic.
+- **Pas essayé** : carte réelle (microcontrôleur, Raspberry Pi), vraie radio, consommation
+  d'énergie, essai de terrain.
+
+## Cinq chiffres
+
+| Chiffre | Nature | Source dans les résultats |
+|---|---|---|
+| Une position de 64 o, signée et compressée, fait 161 o | mesuré sur PC | « Tranche 2 : surcoût après les leviers » |
+| Moteur pour petit microcontrôleur : environ 428 Ko de Flash | mesuré sur le binaire, **émulateur, pas de carte** | « Retrait de l'`obs` révoquée » |
+| Message urgent sur un lien saturé à 9,6 kbit/s : 650 ms au p99 (deux nœuds, sans perte) | simulé | « Pré-T6b : sortie moteur » |
+| Rattraper 2 000 écritures à 9,6 kbit/s avec pertes en rafales : environ 2 heures | simulé | « Réconciliation bornée par unité de temps » |
+| Révocation pendant qu'un nœud est coupé, cas le plus dur : 11 essais sur 30 finissent d'accord | simulé | « S3 et S4 » |
+
+## Ce qui distingue mx, d'après notre lecture
+
+- **Un auteur signé sur chaque donnée.** Chaque nœud vérifie la signature, même d'une donnée
+  relayée. L'application hôte, elle, ne reçoit pas encore le nom de l'auteur.
+- **Le retrait d'un participant et de ses écritures** à partir d'une date choisie, y compris celles
+  déjà reçues. La formule exacte est « révocation garantie hors partition simultanée » : si un
+  nœud était coupé pendant la révocation, il peut ne pas recevoir une écriture honnête posée sur
+  une écriture retirée, et garder une ancienne valeur.
+- Autres limites de ce retrait : le lien chiffré du participant retiré n'est pas fermé, la clé du
+  lien est partagée, et une clé révoquée peut être acceptée de nouveau dans des cas précis (retrait
+  d'une clé d'administration, remise à zéro d'un journal abîmé).
+
+Nous n'avons comparé ces points qu'en lisant des documentations : mx n'a été essayé face à aucun
+autre outil. Voir le [tableau des outils](recherche/concurrents-2026-12-29/README.md).
+
+## Pour vérifier
+
+- [Questions fréquentes](QUESTIONS.md)
+- [Résultats des mesures](RESULTATS.md)
+- [Limites connues](LIMITES.md), dont L-32 (révocation et coupure), L-33 (clé acceptée de nouveau)
+  et L-25 (rattrapage lent)
+- [Menaces](SECURITE.md), [guide d'intégration](INTEGRATION.md),
+  [programme `mx-node`](../crates/mx-node/README.md)
+- [Essai ROS 2](recherche/concurrents-2026-12-29/essai-ros2.md)
