@@ -402,22 +402,72 @@ fn a_folder_that_cannot_be_listed_changes_neither_the_answer_nor_the_code() {
     assert_eq!(stderr, healthy(&journal, None));
 }
 
-/// `/`, au compte root, tient lieu d'ancien journal d'un autre propriétaire.
+/// Remplace l'ancien journal gardé par un lien vers `/`, au compte root : il tient lieu d'ancien
+/// journal d'un autre propriétaire, et son nom dit toujours à côté de quel journal il est.
+#[cfg(unix)]
+fn kept_journal_of_root(preserved: &Path) {
+    std::fs::remove_file(preserved).expect("retrait");
+    std::os::unix::fs::symlink("/", preserved).expect("lien");
+}
+
 #[cfg(unix)]
 #[test]
 fn the_owner_of_the_new_journal_and_lock_is_compared_with_the_old_one() {
     let (_, file, journal) = node();
     write(&journal, DAMAGED);
     let config = Config::from_file(&file).expect("configuration");
-    let mut report = config.reset_journal().expect("remise à zéro");
+    let report = config.reset_journal().expect("remise à zéro");
     assert_eq!(config.owner_warning(&report), None);
-    report.preserved = PathBuf::from("/");
+    kept_journal_of_root(&report.preserved);
     if rights_are_enforced(Path::new("/etc/shadow")) {
         let said = config.owner_warning(&report).expect("avis");
         let lock = journal.with_file_name("journal.redb.lock");
-        let wanted = format!("sudo chown 0 '{}' '{}'", journal.display(), lock.display());
+        let wanted = format!(
+            "sudo chown -h 0 '{}' '{}'",
+            journal.display(),
+            lock.display()
+        );
         assert!(said.ends_with(&wanted), "{said}");
     }
+}
+
+/// Le compte du nœud écrit dans ce dossier : ce qu'il y pose après la remise à zéro ne doit pas
+/// faire donner un fichier d'ailleurs par la commande à taper.
+#[cfg(unix)]
+#[test]
+fn a_link_or_a_second_name_is_never_given_to_chown() {
+    if !rights_are_enforced(Path::new("/etc/shadow")) {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (swapped, other) in [
+        ("journal.redb.lock", "journal.redb"),
+        ("journal.redb", "journal.redb.lock"),
+    ] {
+        for linked in [true, false] {
+            let (dir, file, journal) = node();
+            write(&journal, DAMAGED);
+            let config = Config::from_file(&file).expect("configuration");
+            let report = config.reset_journal().expect("remise à zéro");
+            kept_journal_of_root(&report.preserved);
+            let swapped = dir.join(swapped);
+            if linked {
+                write(&dir.join("ailleurs"), DAMAGED);
+                std::fs::remove_file(&swapped).expect("retrait");
+                std::os::unix::fs::symlink("ailleurs", &swapped).expect("lien");
+            } else {
+                std::fs::hard_link(&swapped, dir.join("ailleurs")).expect("second nom");
+            }
+
+            let said = config.owner_warning(&report).expect("avis");
+
+            let wanted = format!("sudo chown -h 0 '{}'", dir.join(other).display());
+            if !said.ends_with(&wanted) || said.contains("ailleurs") {
+                wrong.push(format!("{swapped:?}, lien {linked} : {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// La remise à zéro garde l'ancien fichier à côté de la cible du lien.

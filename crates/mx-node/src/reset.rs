@@ -107,42 +107,78 @@ fn latest_kept(journal: &Path) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
-/// La commande à taper pour rendre à `owner` ceux de `files` qui sont à un autre compte.
+/// La commande à taper pour rendre à `owner` ceux de `files` qui sont à un autre compte. Un nom
+/// hors UTF-8, qu'elle ne peut pas écrire, est dit à part.
 #[cfg(unix)]
 fn chown_advice(owner: u32, files: &[(PathBuf, u32)]) -> Option<String> {
-    let others: String = files
+    let others: Vec<&PathBuf> = files
         .iter()
         .filter(|(_, uid)| *uid != owner)
-        .map(|(path, _)| format!(" '{}'", path.display().to_string().replace('\'', r"'\''")))
+        .map(|(path, _)| path)
         .collect();
+    let by_hand: String = others
+        .iter()
+        .filter(|path| path.to_str().is_none())
+        .map(|path| {
+            format!("\nNom hors UTF-8 : rendre {path:?} à la main au compte du nœud (uid {owner}).")
+        })
+        .collect();
+    let quoted: String = others
+        .iter()
+        .filter_map(|path| path.to_str())
+        .map(|path| format!(" '{}'", path.replace('\'', r"'\''")))
+        .collect();
+    let command = if quoted.is_empty() {
+        String::new()
+    } else {
+        format!("\nTaper :\nsudo chown -h {owner}{quoted}")
+    };
     (!others.is_empty()).then(|| {
         format!(
             "Propriétaire différent de celui de l'ancien journal : le nœud risque de ne pas \
-             démarrer. Taper :\nsudo chown {owner}{others}"
+             démarrer.{by_hand}{command}"
         )
     })
 }
 
+/// [`Config::owner_warning`], l'ancien journal gardé sous `preserved` étant à `owner`.
+#[cfg(unix)]
+fn owner_advice(owner: u32, preserved: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    // Le journal est `preserved` sans son `.damaged-N`, fixé pendant la remise à zéro : résoudre
+    // le réglage de nouveau suivrait un lien posé depuis.
+    let journal = preserved.with_extension("");
+    let mut lock = journal.clone().into_os_string();
+    lock.push(".lock");
+    let files: Vec<_> = [journal, lock.into()]
+        .into_iter()
+        .filter_map(|path| {
+            // Par un lien ou un second nom, `chown` donnerait un fichier d'ailleurs.
+            let found = std::fs::symlink_metadata(&path).ok()?;
+            (found.is_file() && found.nlink() == 1).then(|| (path, found.uid()))
+        })
+        .collect();
+    chown_advice(owner, &files)
+}
+
 impl Config {
     /// Le `chown` à faire si la remise à zéro de `report` a laissé le journal ou son verrou à un
-    /// autre propriétaire que l'ancien journal. Aucun propriétaire n'est changé.
+    /// autre propriétaire que l'ancien journal. Aucun propriétaire n'est changé. Le journal est
+    /// cherché à côté de `report.preserved`, sous son nom sans le `.damaged-N`.
     ///
-    /// `None` ne dit pas que le nœud les ouvrira : un fichier illisible est passé, et hors d'Unix
-    /// rien n'est comparé.
+    /// `None` ne dit pas que le nœud les ouvrira : sont passés sans rien dire un fichier dont le
+    /// propriétaire ne se lit pas, un lien symbolique, un fichier à plusieurs noms et tout ce qui
+    /// n'est pas un fichier ordinaire. Hors d'Unix, rien n'est comparé.
+    ///
+    /// La commande est à taper après coup : `chown -h` n'y suit pas un lien symbolique mis à la
+    /// place du fichier, mais suit ceux mis à la place d'un dossier du chemin.
     #[must_use]
     pub fn owner_warning(&self, report: &ResetReport) -> Option<String> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let owner = |path: &Path| std::fs::metadata(path).ok().map(|found| found.uid());
-            let journal = target(self.journal());
-            let mut lock = journal.clone().into_os_string();
-            lock.push(".lock");
-            let files: Vec<_> = [journal, lock.into()]
-                .into_iter()
-                .filter_map(|path| owner(&path).map(|uid| (path, uid)))
-                .collect();
-            chown_advice(owner(&report.preserved)?, &files)
+            let old = std::fs::metadata(&report.preserved).ok()?;
+            owner_advice(old.uid(), &report.preserved)
         }
         #[cfg(not(unix))]
         {
@@ -206,9 +242,57 @@ mod tests {
         assert_eq!(chown_advice(1000, &files), None);
         let files = [("/n/l'un".into(), 0), ("/n/b".into(), 1000)];
         let said = chown_advice(1000, &files).expect("avis");
-        assert!(said.ends_with(r"sudo chown 1000 '/n/l'\''un'"), "{said}");
+        assert!(said.ends_with(r"sudo chown -h 1000 '/n/l'\''un'"), "{said}");
         let both = [("/n/a".into(), 0), ("/n/b".into(), 0)];
         let said = chown_advice(1000, &both).expect("avis");
-        assert!(said.ends_with("sudo chown 1000 '/n/a' '/n/b'"), "{said}");
+        assert!(said.ends_with("sudo chown -h 1000 '/n/a' '/n/b'"), "{said}");
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_is_left_out_of_the_command_and_said_apart() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = PathBuf::from(std::ffi::OsStr::from_bytes(b"/n/\xff"));
+        let files = [(raw.clone(), 0), ("/n/b".into(), 0)];
+        let said = chown_advice(1000, &files).expect("avis");
+        let by_hand = format!("rendre {raw:?} à la main au compte du nœud (uid 1000)");
+        assert!(said.contains(&by_hand), "{said}");
+        assert!(said.ends_with("sudo chown -h 1000 '/n/b'"), "{said}");
+        assert!(!said.contains('\u{fffd}'), "{said}");
+
+        let said = chown_advice(1000, &files[..1]).expect("avis");
+        assert!(said.contains(&by_hand), "{said}");
+        assert!(!said.contains("chown"), "{said}");
+        assert_eq!(chown_advice(0, &files), None);
+    }
+
+    #[test]
+    fn the_journal_and_its_lock_are_found_beside_the_kept_file() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("mx-node-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("dossier");
+        let [journal, lock, preserved] = [
+            "journal.redb",
+            "journal.redb.lock",
+            "journal.redb.damaged-12",
+        ]
+        .map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"").expect("écriture");
+            path
+        });
+        let ours = std::fs::metadata(&preserved).expect("ancien").uid();
+        assert_eq!(owner_advice(ours, &preserved), None);
+
+        let other = ours.wrapping_add(1);
+        let said = owner_advice(other, &preserved).expect("avis");
+
+        let wanted = format!(
+            "sudo chown -h {other} '{}' '{}'",
+            journal.display(),
+            lock.display()
+        );
+        assert!(said.ends_with(&wanted), "{said}");
+        std::fs::remove_dir_all(&dir).expect("retrait");
     }
 }

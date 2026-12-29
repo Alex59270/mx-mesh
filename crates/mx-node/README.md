@@ -111,7 +111,15 @@ Au démarrage suivant, une ligne `ATTENTION` redit l'avertissement, une fois.
 
 Lancer la commande **sous le compte du nœud**. Sous un autre compte (root), le journal neuf peut ne
 pas être au nœud, qui risque de ne plus démarrer. Sous Unix, la commande compare avec l'ancien et
-affiche le `chown` à taper ; elle ne change aucun propriétaire.
+affiche le `chown -h` à taper ; elle ne change aucun propriétaire. Lancée sous un autre compte et
+finie en refus, en échec ou en « journal sain », elle peut laisser `<journal>.lock` à ce compte sans
+le dire : vérifier son propriétaire.
+
+Avant de taper ce `chown`, garder le nœud arrêté et vérifier les chemins : `chown -h` ne suit pas un
+lien symbolique mis à la place du fichier, mais il suit un dossier du chemin remplacé par un lien.
+La commande laisse de côté, sans le dire, un journal ou un verrou qui est un lien, a un autre nom ou
+n'est pas un fichier ordinaire. Un nom hors UTF-8 n'est pas mis dans la commande : elle le nomme, à rendre à
+la main au compte du nœud.
 
 Refus, code 1, sans toucher au journal : journal sain (ci-dessous) ; journal d'un autre théâtre,
 d'un autre nœud ou de version inconnue ; base qui n'est pas un journal mx ; journal absent (rien
