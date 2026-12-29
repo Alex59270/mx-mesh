@@ -236,10 +236,10 @@ que mx fait, ce qui est reporté.
 - **Révocation.** L'hôte retire l'objet de la sortie à chaque `Action::Retract`
   (`CotOutput::retract`) ; sans cet appel, il est renvoyé à chaque connexion. Le serveur garde
   affiché jusqu'au `stale` ce qu'il a déjà reçu : mx n'envoie pas de suppression.
-- **Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-  #591. La relecture du journal reprend l'observation d'un auteur révoqué, ou dont le droit
-  d'écriture est retiré, et l'hôte ne reçoit aucun `Retract` pour elle : l'objet peut repartir
-  vers le serveur jusqu'à son `stale`.
+- **Redémarrage.** Rien ne part avant le premier `step` du nœud, qui ne republie que les valeurs
+  que son registre admet alors : une observation d'un auteur révoqué, ou dont le droit d'écriture
+  est retiré, ne repart pas. Cela vaut pour ce que le nœud sait à ce moment-là ; une révocation
+  reçue ensuite passe par `Action::Retract`.
 - **Contenu à l'UID d'un autre objet.** Il est ignoré, et la dernière valeur valide reste à
   publier. Limite acceptée pour le MVP (utilisateur, 2026-12-28) : si son auteur est ensuite
   révoqué, ou perd son droit d'écriture, tant que ce contenu couvre le nom, aucun `Retract` ne

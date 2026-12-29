@@ -1012,10 +1012,13 @@ suppression : un objet retiré de mx reste affiché jusqu'à son `stale` sur le 
 L'hôte doit le retirer de la sortie (`CotOutput::retract`) pour qu'il ne soit plus envoyé. Deux
 serveurs fédérés hors de mx donnent les mêmes effets. Effet sur un ATAK réel inconnu.
 
-**Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
-ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever (D-235), et l'hôte ne reçoit
-aucun `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+**Objet absent après un redémarrage** (#591). Rien ne part avant le premier `step` du nœud, qui
+ne republie que les valeurs admises. Le journal ne garde qu'une `obs` par objet : une observation
+valide, plus ancienne qu'une autre écartée et reçue après elle, n'y entre pas tant que l'écartée y
+reste. Sous un retrait du droit d'écriture, elle ne vit qu'en mémoire et se perd au redémarrage.
+Sous une révocation, le nœud enlève l'écartée (D-235) : la plus ancienne, reçue avant cela, ne
+revient que d'un voisin qui l'a encore. Rien d'écarté ne part, mais l'objet reste absent jusqu'à sa
+prochaine observation.
 
 **Contenu à l'UID d'un autre objet** (#588) : acceptée pour le MVP (utilisateur, 2026-12-28).
 Publié sous un nom que son UID ne donne pas, un tel contenu est ignoré et la dernière valeur valide
@@ -1025,8 +1028,7 @@ contenu couvre le nom, aucun `Retract` ne vient : l'objet est encore envoyé jus
 **Pistes.** Transporter l'indicatif dans le contenu (décision et format à part) ; garder la
 mémoire sur disque (une écriture par envoi).
 
-**Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27) ; le redémarrage après une
-révocation ou un retrait du droit d'écriture est suivi par #591.
+**Statut.** Connue (D-231), acceptée (utilisateur, 2026-12-27).
 
 ---
 

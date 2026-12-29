@@ -20,11 +20,16 @@ use std::num::NonZeroUsize;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{admin, name, node_of, sealed, signer, Clock, Journal, START};
-use matrix::mx_core::{EntityName, Hlc, Millis, Priority, UnixMillis};
+use common::{
+    admin, config, name, node_of, provisioning, registry, sealed, signer, wires, Clock, Journal,
+    START,
+};
+use matrix::mx_core::{
+    DataClass, EntityName, EntityPrefix, Hlc, Millis, OpId, Priority, UnixMillis, VerifiedOp,
+};
 use matrix::mx_registry;
-use matrix::ports::{Adapter, EntityUpdate, Signer, Store};
-use matrix::{Action, HostTime, Notice};
+use matrix::ports::{Adapter, EntityUpdate, Inserted, Signer, Store, StoreError, SyncKey};
+use matrix::{Action, HostTime, NodeBuilder, Notice};
 use mesh::*;
 use mx_adapter_cot::{
     ConnectionId, CotAdapter, CotLimits, CotObservation, CotType, Latitude, Longitude,
@@ -311,18 +316,297 @@ fn a_restarted_node_sends_what_it_kept_once_and_what_it_lost_after_the_resync() 
         mesh.cut(0, 1);
         mesh.restart(1, journal);
         let node = &mesh.nodes[1];
-        let link = Link::new(&authority, "tak-2", node.input.clone(), node.output.clone());
+        let mut link = Link::new(&authority, "tak-2", node.input.clone(), node.output.clone());
         if kept {
-            link.published(1);
+            // Le journal gardé ne part qu'au premier `step`.
+            assert_silent(&mut link);
+            mesh.run(20);
         } else {
             mesh.run(20);
             assert_eq!(link.counts(), PublicationCounts::default());
             mesh.heal();
             mesh.run(100);
-            link.published(1);
         }
+        link.published(1);
         assert_eq!(link.end(), [sent("u", 0)], "{kept}");
     }
+}
+
+/// Le client a présenté le nœud, puis rien ne part de lui : 500 ms, soit plus de vingt réveils du
+/// fil d'un client qui publie.
+fn assert_silent(link: &mut Link) {
+    let presentation = link
+        .session
+        .receive(|clear| ends_an_event(clear, PRESENTATION));
+    link.clear.extend(presentation);
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(link.counts(), PublicationCounts::default());
+}
+
+/// Vrai si `clear` porte en entier l'événement de `uid`.
+fn ends_an_event(clear: &[u8], uid: &str) -> bool {
+    let text = String::from_utf8_lossy(clear);
+    text.split_once(&format!("uid=\"{uid}\""))
+        .is_some_and(|(_, rest)| rest.contains("</event>"))
+}
+
+/// UID et `time` de ce que la session reçoit, les repères exceptés, triés. Deux repères écrits
+/// l'un après l'autre par le nœud `index` : quand le premier est arrivé, la session a pris l'état
+/// de la sortie ; tout ce qu'elle y a pris précède donc le second.
+fn received(mesh: &mut Mesh, index: usize, link: &mut Link, round: u32) -> Vec<(String, u64)> {
+    for step in 0..2 {
+        let mark = format!("fin-{round}-{step}");
+        let input = &mesh.nodes[index].input;
+        input.offer(observation(&mark, 9)).expect("file");
+        assert_eq!(mesh.run_retracting(5, index), []);
+        let more = link.session.receive(|clear| ends_an_event(clear, &mark));
+        link.clear.extend(more);
+    }
+    let mut all = objects(&link.clear);
+    all.retain(|(uid, _)| !uid.starts_with("fin-"));
+    all.sort();
+    all
+}
+
+fn link_to(authority: &Authority, server: &str, node: &CotNode) -> Link {
+    Link::new(authority, server, node.input.clone(), node.output.clone())
+}
+
+fn at(ms: u64) -> Hlc {
+    Hlc::from_raw((START + ms) << 16)
+}
+
+/// Observation de la clé de `author`, écrite `ms` après le départ, au `time` de `second`.
+fn stored(author: u8, uid: &str, ms: u64, second: u32) -> VerifiedOp {
+    let payload = observation(uid, second).encode().expect("contenu");
+    let author = signer(author);
+    sealed(&author, name(uid), at(ms), Priority::Routine, payload)
+}
+
+/// Opération d'administration, écrite après toutes les observations.
+fn decided((entity, payload): (EntityName, Vec<u8>)) -> VerifiedOp {
+    sealed(&admin(), entity, at(4_000), Priority::Flash, payload)
+}
+
+fn journal_of(ops: impl IntoIterator<Item = VerifiedOp>) -> Journal {
+    let mut journal = Journal::default();
+    for op in ops {
+        journal.insert(op).expect("insertion");
+    }
+    journal
+}
+
+/// Journal gardé du nœud 1 : `u` de la clé 1, `w` de la sienne, `a` et `b` de la clé 3, `c` et `d`
+/// de la clé 4, `a` et `c` écrits avant l'instant 1,5 s, `b` et `d` après ; puis `decisions`.
+fn kept_journal(decisions: impl IntoIterator<Item = VerifiedOp>) -> Journal {
+    let observations = [
+        stored(1, "u", 100, 0),
+        stored(2, "w", 100, 0),
+        stored(3, "a", 1_000, 0),
+        stored(3, "b", 2_000, 0),
+        stored(4, "c", 1_000, 0),
+        stored(4, "d", 2_000, 0),
+    ];
+    let rights = [3, 4].into_iter().flat_map(provisioning);
+    journal_of(observations.into_iter().chain(rights).chain(decisions))
+}
+
+fn revoked(author: u8, horizon: Hlc) -> VerifiedOp {
+    let key = signer(author).public_key();
+    decided(mx_registry::revocation("t1", &key, horizon).expect("révocation"))
+}
+
+/// La clé 3 révoquée et le droit d'écrire de la clé 4 retiré, à l'instant 1,5 s.
+fn partial_cuts() -> [VerifiedOp; 2] {
+    let everything: EntityPrefix = "".parse().expect("préfixe");
+    let key = signer(4).public_key();
+    let retraction =
+        mx_registry::acl_retraction("t1", &key, &everything, at(1_500)).expect("retrait");
+    [revoked(3, at(1_500)), decided(retraction)]
+}
+
+/// Toutes les coupures : restent `a`, `c` et `w`.
+fn every_cut() -> impl Iterator<Item = VerifiedOp> {
+    partial_cuts()
+        .into_iter()
+        .chain([revoked(1, Hlc::from_raw(0))])
+}
+
+/// Banc à deux nœuds dont le second, coupé de son voisin, redémarre sur `journal`, avant tout
+/// `step`.
+fn restarted_on(journal: Journal) -> Mesh {
+    let mut mesh = Mesh::new(2);
+    mesh.cut(0, 1);
+    mesh.now.set(START + 10_000);
+    mesh.restart(1, journal);
+    mesh
+}
+
+fn first_of(uids: &[&str]) -> Vec<(String, u64)> {
+    uids.iter().map(|uid| sent(uid, 0)).collect()
+}
+
+/// Un client démarré avant le premier `step` du nœud redémarré sur `journal` ne reçoit rien
+/// avant lui, puis les seuls objets de `admitted`.
+fn assert_sent_only_from_the_first_step(journal: Journal, admitted: &[&str]) {
+    let authority = Authority::new();
+    let mut mesh = restarted_on(journal);
+    let mut link = link_to(&authority, "tak-1", &mesh.nodes[1]);
+    assert_silent(&mut link);
+    assert_eq!(mesh.run_retracting(20, 1), []);
+    assert_eq!(received(&mut mesh, 1, &mut link, 0), first_of(admitted));
+}
+
+/// Un client démarré après le premier `step`, puis reconnecté, reçoit les objets de `admitted`.
+fn assert_sent_to_a_new_and_a_reconnected_client(journal: Journal, admitted: &[&str]) {
+    let authority = Authority::new();
+    let mut mesh = restarted_on(journal);
+    assert_eq!(mesh.run_retracting(20, 1), []);
+    let mut link = link_to(&authority, "tak-2", &mesh.nodes[1]);
+    assert_eq!(received(&mut mesh, 1, &mut link, 0), first_of(admitted));
+    link.reconnect(|| {});
+    assert_eq!(received(&mut mesh, 1, &mut link, 1), first_of(admitted));
+}
+
+#[test]
+fn a_client_started_before_the_first_step_gets_only_the_admitted_objects_from_it() {
+    assert_sent_only_from_the_first_step(kept_journal(every_cut()), &["a", "c", "w"]);
+}
+
+#[test]
+fn a_new_and_a_reconnected_client_get_no_revoked_object_after_a_restart() {
+    assert_sent_to_a_new_and_a_reconnected_client(kept_journal(every_cut()), &["a", "c", "w"]);
+}
+
+#[test]
+fn without_revocation_every_kept_object_is_sent_again_after_a_restart() {
+    let all = ["a", "b", "c", "d", "u", "w"];
+    assert_sent_only_from_the_first_step(kept_journal([]), &all);
+    assert_sent_to_a_new_and_a_reconnected_client(kept_journal([]), &all);
+}
+
+#[test]
+fn after_a_restart_an_object_written_before_the_horizon_is_sent_and_a_later_one_is_not() {
+    let admitted = ["a", "c", "u", "w"];
+    assert_sent_only_from_the_first_step(kept_journal(partial_cuts()), &admitted);
+    assert_sent_to_a_new_and_a_reconnected_client(kept_journal(partial_cuts()), &admitted);
+}
+
+#[test]
+fn a_revocation_received_after_the_restart_withdraws_the_republished_object() {
+    let authority = Authority::new();
+    let mut mesh = Mesh::new(2);
+    let input = mesh.nodes[1].input.clone();
+    input.offer(observation("u", 0)).expect("file");
+    mesh.run(20);
+    assert!(mesh.present(0, "u").is_some());
+    mesh.cut(0, 1);
+    let journal = mesh.nodes[0].journal.clone();
+    mesh.restart(0, journal);
+    let mut link = link_to(&authority, "tak-1", &mesh.nodes[0]);
+    assert_silent(&mut link);
+    assert_eq!(mesh.run_retracting(20, 0), []);
+    link.published(1);
+    let mut journal = mesh.nodes[1].journal.clone();
+    let (entity, payload) =
+        mx_registry::revocation("t1", &signer(2).public_key(), Hlc::from_raw(0))
+            .expect("révocation");
+    let hlc = Hlc::from_raw(mesh.now.get() << 16);
+    let revocation = sealed(&admin(), entity, hlc, Priority::Flash, payload);
+    journal.insert(revocation).expect("insertion");
+    mesh.restart(1, journal);
+    mesh.heal();
+    assert_eq!(mesh.run_retracting(400, 0), [name("u")]);
+    let mut late = link_to(&authority, "tak-2", &mesh.nodes[0]);
+    assert_eq!(received(&mut mesh, 0, &mut late, 0), []);
+    link.reconnect(|| {});
+    assert_eq!(received(&mut mesh, 0, &mut link, 1), []);
+}
+
+/// Journal qui garde aussi les `obs` supplantées, au contraire de `MemStore` : la dernière rendue
+/// est la plus récente de celles qui restent.
+#[derive(Default)]
+struct KeepsAll(Vec<VerifiedOp>);
+
+impl KeepsAll {
+    fn latest(&self, entity: &EntityName) -> Option<usize> {
+        self.0
+            .iter()
+            .rposition(|op| op.op().id() == entity && op.op().class() == DataClass::Obs)
+    }
+}
+
+impl Store for KeepsAll {
+    fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+        if self.0.iter().any(|held| held.id() == op.id()) {
+            return Ok(Inserted::AlreadyPresent);
+        }
+        self.0.push(op);
+        self.0.sort_by_key(|op| (op.op().hlc(), op.id()));
+        Ok(Inserted::New)
+    }
+    fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        Ok(self.0.iter().find(|op| op.id() == *id).cloned())
+    }
+    fn heads(&self, _entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+        Ok(self.latest(entity).and_then(|at| self.0.get(at)).cloned())
+    }
+    fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+        if let Some(at) = self.latest(entity) {
+            self.0.remove(at);
+        }
+        Ok(())
+    }
+    fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+        Ok(Vec::new())
+    }
+    fn sync_keys(&self, after: Option<&SyncKey>, limit: usize) -> Result<Vec<SyncKey>, StoreError> {
+        let keys = self.0.iter().map(|op| SyncKey {
+            hlc: op.op().hlc(),
+            id: op.id(),
+        });
+        Ok(keys
+            .filter(|key| after.is_none_or(|after| key > after))
+            .take(limit)
+            .collect())
+    }
+}
+
+#[test]
+fn the_valid_observation_the_journal_still_holds_is_the_one_sent() {
+    let authority = Authority::new();
+    let mut store = KeepsAll::default();
+    let kept = [
+        stored(2, "u", 100, 0),
+        stored(1, "u", 200, 1),
+        revoked(1, Hlc::from_raw(0)),
+    ];
+    for op in kept {
+        store.insert(op).expect("insertion");
+    }
+    let clock: Clock = Box::new(|| UnixMillis(START + 10_000));
+    let adapter = CotAdapter::new(area(), clock, CotLimits::default(), &store).expect("adaptateur");
+    let (input, output) = (adapter.input(), adapter.output());
+    let mut node = NodeBuilder::new(config(2, 1_200))
+        .adapter(adapter)
+        .transport(wires().0)
+        .registry(registry(&[1, 2]))
+        .store(store)
+        .build()
+        .expect("nœud");
+    let mut link = Link::new(&authority, "tak", input.clone(), output);
+    assert_silent(&mut link);
+    let now = HostTime::new(UnixMillis(START + 10_000), Millis(10_000));
+    node.step(now).expect("pas");
+    link.published(1);
+    input.offer(observation("fin", 9)).expect("file");
+    node.step(now).expect("pas");
+    let more = link.session.receive(|clear| ends_an_event(clear, "fin"));
+    link.clear.extend(more);
+    assert_eq!(objects(&link.clear), [sent("u", 0), sent("fin", 9)]);
 }
 
 /// Un adaptateur sans nœud : le test joue `publish`.

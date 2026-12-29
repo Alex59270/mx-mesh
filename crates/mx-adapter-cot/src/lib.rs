@@ -158,9 +158,19 @@
 //! objet supprimé dans TAK reste ailleurs de même. L'effet de ces cas sur un ATAK réel n'est pas
 //! connu.
 //!
-//! **Redémarrage après une révocation** (#591). La relecture du journal reprend l'observation
-//! d'un auteur révoqué, ou dont le droit d'écriture est retiré, et l'hôte ne reçoit aucun
-//! `Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+//! **Après un redémarrage du nœud.** [`CotAdapter::new`] ne tire du journal que les références
+//! de la réception : aucun objet ne part avant le premier `Node::step`. Ce pas republie chaque
+//! valeur du journal que le registre admet, donc sans celles qu'une révocation, un retrait du
+//! droit d'écriture ou l'expiration d'un enrôlement écarte, et ce sont elles qui partent. Avec
+//! `Engine`, de même à la première sortie réussie, dont l'hôte passe les `Action::Publish` à
+//! `Adapter::publish`.
+//!
+//! **Objet absent après un redémarrage.** Le journal ne garde qu'une observation par objet. Une
+//! observation valide, plus ancienne qu'une autre écartée et reçue après elle, n'y entre pas tant
+//! que l'écartée y reste. Sous un retrait du droit d'écriture, elle est publiée mais ne vit qu'en
+//! mémoire, et se perd au redémarrage. Sous une révocation, le nœud enlève l'écartée de son
+//! journal : la plus ancienne, reçue avant cela, ne revient que d'un voisin qui l'a encore. Rien
+//! d'écarté ne part, mais l'objet reste absent jusqu'à sa prochaine observation.
 //!
 //! # Serveurs
 //!
