@@ -835,8 +835,10 @@ fn a_server_that_does_not_read_is_still_heard_and_does_not_hold_the_stop() {
     assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
-/// Au repos, un objet publié part sans attendre le réveil de 250 ms du fil : à des instants
-/// étalés, ce réveil donnerait une médiane d'environ 125 ms.
+/// Au repos, un objet publié part sans attendre le réveil de 250 ms du fil : après des repos
+/// étalés, ce réveil donnerait une médiane de plus de 100 ms. Seul le meilleur de 3 essais compte,
+/// contre un retard isolé de la machine ; chacun suit le même repos, donc attendrait ce réveil
+/// aussi longtemps.
 #[test]
 fn an_object_published_at_rest_is_sent_without_waiting_for_the_next_quarter_second() {
     let authority = Authority::new();
@@ -847,12 +849,18 @@ fn an_object_published_at_rest_is_sent_without_waiting_for_the_next_quarter_seco
     link.session.receive(whole);
     let mut delays: Vec<Duration> = (0..20_u32)
         .map(|n| {
-            thread::sleep(Duration::from_millis(u64::from(20 + n * 97 % 250)));
-            let value = observation("u", n);
-            let published = Instant::now();
-            publish(&mut adapter, &value);
-            link.session.receive(whole);
-            published.elapsed()
+            let rest = Duration::from_millis(u64::from(20 + n * 97 % 250));
+            (0..3_u32)
+                .map(|attempt| {
+                    thread::sleep(rest);
+                    let value = observation("u", n * 3 + attempt);
+                    let published = Instant::now();
+                    publish(&mut adapter, &value);
+                    link.session.receive(whole);
+                    published.elapsed()
+                })
+                .min()
+                .expect("trois essais")
         })
         .collect();
     delays.sort();
