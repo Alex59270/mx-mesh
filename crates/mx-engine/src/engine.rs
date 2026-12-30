@@ -807,6 +807,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     relayed: BTreeSet<LinkId>,
     /// Liens sur lesquels l'intégrateur a activé le relais des opérations `Flash`.
     flash_relays: BTreeSet<LinkId>,
+    /// Liens dont le voisin relance l'échange en se faisant de nouveau entendre.
+    auto_restores: BTreeSet<LinkId>,
     registry_links: LinkTable<RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
@@ -973,6 +975,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             registry_syncs: LinkTable::default(),
             relayed: BTreeSet::new(),
             flash_relays: BTreeSet::new(),
+            auto_restores: BTreeSet::new(),
             registry_links: LinkTable::default(),
             peers: BTreeMap::new(),
             custody,
@@ -1054,6 +1057,7 @@ impl<
             registry_syncs: self.registry_syncs,
             relayed: self.relayed,
             flash_relays: self.flash_relays,
+            auto_restores: self.auto_restores,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
@@ -1720,7 +1724,8 @@ impl<
             ),
         );
         self.registry_syncs.remove(&link);
-        self.registry_links.insert(link, RegistryLink::new(now));
+        self.registry_links
+            .insert(link, RegistryLink::new(now, self.guard.monotonic()));
         self.answer_queues.remove(&link);
         self.answer_used.remove(&link);
         self.custody.drop_deferred_for_link(link);
@@ -2238,6 +2243,8 @@ impl<
             }
             break;
         }
+        // Avant `settle`, dont les opérations libérées ne viennent pas d'être reçues.
+        self.restore_on_return(from, now, &mut output)?;
         self.settle(now, names_learned, &mut output)?;
         self.start_sync(from, now)?;
         self.flush_link(from, now, &mut output);

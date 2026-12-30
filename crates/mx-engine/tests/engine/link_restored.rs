@@ -16,13 +16,13 @@ use crate::support::{
     name, obs_at, registry_enrolling, sealed, signer, verif_budget, ADMIN_SEED, REFERENCE_HLC,
 };
 
-type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+pub(crate) type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
 
-const PEER_SEED: [u8; 32] = [0x22; 32];
-const T0: u64 = REFERENCE_HLC >> 16;
-const LINK: LinkId = LinkId(1);
+pub(crate) const PEER_SEED: [u8; 32] = [0x22; 32];
+pub(crate) const T0: u64 = REFERENCE_HLC >> 16;
+pub(crate) const LINK: LinkId = LinkId(1);
 
-fn engine(config: EngineConfig) -> TestEngine {
+pub(crate) fn engine(config: EngineConfig) -> TestEngine {
     Engine::with_access(
         MemStore::new(),
         signer([0x09; 32]),
@@ -36,40 +36,40 @@ fn engine(config: EngineConfig) -> TestEngine {
     )
 }
 
-fn peer() -> NodeId {
+pub(crate) fn peer() -> NodeId {
     NodeId(signer(PEER_SEED).public_key().0)
 }
 
 /// Instant de l'hôte : `unix` ms après le départ, `monotonic` ms depuis son démarrage. Les deux
 /// origines diffèrent, comme chez un hôte : une échéance comptée sur le temps Unix se voit.
-fn clock(unix: u64, monotonic: u64) -> HostTime {
+pub(crate) fn clock(unix: u64, monotonic: u64) -> HostTime {
     HostTime::new(UnixMillis(T0 + unix), Millis(monotonic))
 }
 
-fn after(ms: u64) -> HostTime {
+pub(crate) fn after(ms: u64) -> HostTime {
     clock(ms, ms)
 }
 
-fn send(engine: &mut TestEngine, event: Event) -> Output {
+pub(crate) fn send(engine: &mut TestEngine, event: Event) -> Output {
     engine.handle(event).expect("événement")
 }
 
-fn link_up(engine: &mut TestEngine, ms: u64) -> Output {
+pub(crate) fn link_up(engine: &mut TestEngine, ms: u64) -> Output {
     let now = after(ms);
     send(engine, Event::LinkUp { link: LINK, now })
 }
 
-fn restore(engine: &mut TestEngine, ms: u64) -> Output {
+pub(crate) fn restore(engine: &mut TestEngine, ms: u64) -> Output {
     let now = after(ms);
     send(engine, Event::LinkRestored { link: LINK, now })
 }
 
-fn tick(engine: &mut TestEngine, ms: u64) -> Output {
+pub(crate) fn tick(engine: &mut TestEngine, ms: u64) -> Output {
     let now = after(ms);
     send(engine, Event::Tick { now })
 }
 
-fn receive(engine: &mut TestEngine, frame: Frame, ms: u64) -> Output {
+pub(crate) fn receive(engine: &mut TestEngine, frame: Frame, ms: u64) -> Output {
     let now = after(ms);
     send(
         engine,
@@ -82,7 +82,7 @@ fn receive(engine: &mut TestEngine, frame: Frame, ms: u64) -> Output {
     )
 }
 
-fn write(engine: &mut TestEngine, entity: &str, priority: Priority, ms: u64) -> Output {
+pub(crate) fn write(engine: &mut TestEngine, entity: &str, priority: Priority, ms: u64) -> Output {
     let write = LocalWrite {
         entity: name(entity),
         priority,
@@ -92,7 +92,7 @@ fn write(engine: &mut TestEngine, entity: &str, priority: Priority, ms: u64) -> 
     send(engine, Event::LocalWrite { write, now })
 }
 
-fn frames(output: &Output) -> Vec<Frame> {
+pub(crate) fn frames(output: &Output) -> Vec<Frame> {
     output
         .actions
         .iter()
@@ -104,7 +104,7 @@ fn frames(output: &Output) -> Vec<Frame> {
 }
 
 /// Nature de chaque trame émise : `empreinte`, `sync` ou `données`.
-fn kinds(output: &Output) -> Vec<&'static str> {
+pub(crate) fn kinds(output: &Output) -> Vec<&'static str> {
     frames(output)
         .iter()
         .map(|frame| match decode_frame(frame).expect("trame") {
@@ -122,7 +122,7 @@ fn without_reconciliation() -> EngineConfig {
 }
 
 /// Ouvre le lien à `T0` et lui rend son empreinte comme celle du voisin.
-fn open(engine: &mut TestEngine) -> Output {
+pub(crate) fn open(engine: &mut TestEngine) -> Output {
     let fingerprint = frames(&link_up(engine, 0)).remove(0);
     receive(engine, fingerprint, 0)
 }
@@ -228,7 +228,7 @@ fn asked_twice() -> TestEngine {
     engine
 }
 
-fn deadline(engine: &TestEngine) -> Option<u64> {
+pub(crate) fn deadline(engine: &TestEngine) -> Option<u64> {
     engine.next_deadline().map(|at| at.0 - T0)
 }
 
@@ -277,7 +277,7 @@ fn a_confirmed_wall_clock_does_not_count_towards_the_second() {
 }
 
 /// Tick dont l'horloge murale et l'horloge monotone ne sont pas d'accord.
-fn tick_skewed(engine: &mut TestEngine, unix: u64, monotonic: u64) -> Output {
+pub(crate) fn tick_skewed(engine: &mut TestEngine, unix: u64, monotonic: u64) -> Output {
     let now = clock(unix, monotonic);
     send(engine, Event::Tick { now })
 }

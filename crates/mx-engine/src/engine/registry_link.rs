@@ -6,12 +6,15 @@ use mx_crypto::envelope_digest;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
 
-use super::{Action, Engine, EngineError, HostTime, LinkId, Output};
+use super::{Action, Engine, EngineError, HostTime, Ingestion, LinkId, Output};
 use crate::clock_guard::shifted;
 use crate::frame::encode_registry_fingerprint_frame;
 
 /// Écart minimal, au temps monotone, entre deux relances d'un lien revenu.
 const RESTORE_SPACING: Millis = Millis(1_000);
+
+/// Temps monotone sans opération du voisin après lequel la suivante relance l'échange.
+const RETURN_SILENCE: Millis = Millis(3_000);
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
 const CLOSE_SENDS: u8 = 3;
@@ -39,6 +42,9 @@ pub(super) struct RegistryLink {
     restored: Option<Millis>,
     // Échéance de la relance demandée trop tôt et pas encore faite.
     restore_due: Option<UnixMillis>,
+    // Instant monotone de la dernière opération non refusée du voisin ; à défaut, de
+    // l'ouverture du lien.
+    heard: Millis,
 }
 
 /// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
@@ -61,7 +67,7 @@ impl QueuedBody {
 }
 
 impl RegistryLink {
-    pub(super) fn new(now: UnixMillis) -> Self {
+    pub(super) fn new(now: UnixMillis, monotonic: Millis) -> Self {
         Self {
             since: now,
             spoken: false,
@@ -72,6 +78,7 @@ impl RegistryLink {
             waited: false,
             restored: None,
             restore_due: None,
+            heard: monotonic,
         }
     }
 
@@ -89,6 +96,14 @@ impl RegistryLink {
             self.restore_due = Some(UnixMillis(now.unix.0.saturating_add(wait)));
         }
         wait == 0
+    }
+
+    /// Note une opération du voisin ; vrai si elle rompt un silence d'au moins
+    /// [`RETURN_SILENCE`].
+    fn note_heard(&mut self, now: Millis) -> bool {
+        let silent = now.0.saturating_sub(self.heard.0) >= RETURN_SILENCE.0;
+        self.heard = now;
+        silent
     }
 
     pub(super) fn restore_due(&self) -> Option<UnixMillis> {
@@ -246,6 +261,52 @@ impl<
         Ok(())
     }
 
+    /// Active ou coupe sur `link` la relance sur réception : une opération que le nœud ne refuse
+    /// pas, reçue de ce voisin après au moins 3 s sans aucune (depuis l'ouverture du lien s'il
+    /// n'en a pas encore envoyé), au temps monotone, fait ce que fait
+    /// [`Event::LinkRestored`](super::Event::LinkRestored), sous la même borne d'une relance par
+    /// seconde. Messages de réconciliation, empreintes, accusés et demandes ne comptent pas, pas
+    /// plus qu'une trame dont une référence manque encore.
+    /// Coupée par défaut, à réserver aux liens IP ; le réglage survit à `LinkDown`.
+    pub fn set_link_auto_restore(&mut self, link: LinkId, restore: bool) {
+        if restore {
+            self.auto_restores.insert(link);
+        } else {
+            self.auto_restores.remove(&link);
+        }
+    }
+
+    /// À appeler après les opérations reçues de `from` : relance l'échange si le lien le
+    /// demande et que ce voisin se taisait.
+    pub(super) fn restore_on_return(
+        &mut self,
+        from: LinkId,
+        now: UnixMillis,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        let heard = output.ingestions.iter().any(|ingestion| {
+            matches!(
+                ingestion,
+                Ingestion::Inserted(_)
+                    | Ingestion::AlreadyPresent(_)
+                    | Ingestion::AppliedNotStored(_)
+                    | Ingestion::AwaitingParents { .. }
+            )
+        });
+        if !heard {
+            return Ok(());
+        }
+        let monotonic = self.guard.monotonic();
+        let silent = self
+            .registry_links
+            .get_mut(&from)
+            .is_some_and(|state| state.note_heard(monotonic));
+        if silent && self.auto_restores.contains(&from) {
+            self.restore_link(from, HostTime::new(now, monotonic), output)?;
+        }
+        Ok(())
+    }
+
     /// Fait les relances demandées trop tôt dont la seconde est passée.
     pub(super) fn restore_postponed(
         &mut self,
@@ -283,11 +344,11 @@ impl<
         if let Some(bootstrap) = self.bootstraps.get_mut(&link) {
             bootstrap.rearm(limit, delay, now.unix);
             // Comme une relance, elle ne compte pas comme une empreinte dite.
-            let frame = encode_registry_fingerprint_frame(
-                &self.registry.fingerprint(),
-                self.budget_of(link),
-            )?;
-            self.emit_control_frame(link, frame, &mut output.actions);
+            let fingerprint = self.registry.fingerprint();
+            if let Ok(frame) = encode_registry_fingerprint_frame(&fingerprint, self.budget_of(link))
+            {
+                self.emit_control_frame(link, frame, &mut output.actions);
+            }
         } else {
             self.speak_fingerprint(link, now.unix, &mut output.actions);
             self.reopen_sync(link, now.unix)?;
