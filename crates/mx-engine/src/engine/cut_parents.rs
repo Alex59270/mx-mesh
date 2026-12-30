@@ -93,6 +93,8 @@ pub(super) struct Blocks {
     /// redémarrage.
     pub(super) incomplete: bool,
     /// Écritures annoncées depuis le démarrage.
+    /// Limite : aucune borne propre, un identifiant de plus par écriture bloquée jusqu'au
+    /// redémarrage.
     reported: BTreeSet<OpId>,
     /// Avis qu'aucune sortie réussie n'a encore rendus.
     notices: Vec<Action>,
@@ -701,7 +703,7 @@ impl<
     }
 
     /// Vrai si `op`, au journal ou refusée avant d'y entrer, est bloquée : elle ne sert alors pas
-    /// de moitié à une alerte de contradiction. Contrairement à [`Self::is_blocked`], les
+    /// de moitié à une preuve d'équivoque. Contrairement à [`Self::is_blocked`], les
     /// écritures retirées qui descendent d'une bloquée comptent.
     pub(super) fn blocked_as_half(&mut self, op: &VerifiedOp) -> Result<bool, StoreError> {
         let entity = op.op().id();
@@ -751,9 +753,9 @@ impl<
     }
 
     /// Met en attente l'avis de chaque écriture non retirée et bloquée, pas encore annoncée, des
-    /// entités insérées, et des entités recalculées qui portent assez d'écritures retirées pour en
-    /// avoir une bloquée. Une erreur du journal garde les entités restantes pour
-    /// l'appel suivant.
+    /// entités de `unchecked`, et des entités recalculées qui portent assez d'écritures retirées
+    /// pour en avoir une bloquée. Une erreur du journal garde les entités restantes pour l'appel
+    /// suivant.
     pub(super) fn report_blocked(&mut self) -> Result<(), StoreError> {
         let recalculated = self.merged.take_recalculated();
         if !self.knows_revocations() {

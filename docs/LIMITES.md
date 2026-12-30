@@ -910,10 +910,11 @@ Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissai
 désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines
 convergent, et aucun nœud ne la publie là où plus aucun ne l'a. Aucune écriture d'après l'horizon
 ne reste visible à la fin. **Statut (2026-12-30) : ouverte, suivie par `#521`.** Première partie
-livrée : un nœud qui connaît la révocation ne cite plus d'écriture retirée ni bloquée, et n'envoie
-plus une écriture bloquée (D-234, D-252). Reste à faire : redonner et ranger l'écriture retirée dont
-dépend une écriture valide ; d'ici là, le cas ci-dessus demeure. `#521` bloque la tranche 9a ; d'ici
-là, la révocation se présente « garantie hors partition simultanée » (D-246).
+livrée : un nœud qui connaît la révocation ne cite plus d'écriture retirée ni bloquée, et ne met
+plus une écriture bloquée en file d'envoi ; ce qui y était déjà peut partir (D-234, D-252). Reste à
+faire : redonner et ranger l'écriture retirée dont dépend une écriture valide ; d'ici là, le cas
+ci-dessus demeure. `#521` bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors
+partition simultanée » (D-246).
 
 ---
 

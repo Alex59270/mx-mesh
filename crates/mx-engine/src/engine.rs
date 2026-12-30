@@ -567,7 +567,7 @@ pub enum Action {
     /// y était déjà peut partir. Elle est à refaire. Rendu une fois par démarrage pour chaque
     /// écriture : l'hôte peut le revoir après un redémarrage.
     ///
-    /// Elle ne sert jamais de moitié à une alerte de contradiction. Dans un ensemble ou
+    /// Elle ne sert jamais de moitié à une preuve d'équivoque. Dans un ensemble ou
     /// un dictionnaire, une suppression non bloquée, datée strictement après elle, efface aussi
     /// son ajout : il est à refaire, et le nœud ne le refait pas.
     WriteBlocked {
@@ -1873,6 +1873,7 @@ impl<
         Ok(())
     }
 
+    // Garde les variables de l'écriture locale hors du cadre de pile de `dispatch`.
     #[inline(never)]
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
         let mut signed = 0;
