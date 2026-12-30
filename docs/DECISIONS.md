@@ -5568,7 +5568,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-220 : écriture impossible sur le disque : le nœud s'arrête
 
-- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ;
+  précisée par D-262
 - **Contexte** : disque plein ou carte SD morte. Quand l'écriture échoue, l'état en mémoire peut
   déjà être en avance sur le disque : cesser d'écrire ne suffit pas.
 - **Décision** : rien de ce qui n'a pas pu être écrit n'est envoyé ni confirmé ; le nœud s'arrête
@@ -5638,7 +5639,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-225 : `state` et `_mx` durables avant tout envoi, `obs` validées au plus tard à 30 s
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-051 ; amendée par D-259
+  D-051 ; amendée par D-259 ; précisée par D-262
 - **Contexte** : une validation par opération écrit environ 33 Ko sur disque pour 214 o utiles et
   sature vers 330 op/s. Une étude jetable a comparé regroupement fixe, naturel et adaptatif avec
   `redb` 5.0.1. À l'usage plausible (2 `obs` et 0,33 `state` par seconde), la règle retenue écrit
