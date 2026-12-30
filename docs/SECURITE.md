@@ -28,6 +28,23 @@ que mx fait, ce qui est reporté.
   servir à l'émission, et un tiers qui coupe la réception provoque des essais. Seul le retrait d'une
   clé garantit qu'elle ne sert plus. En XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même
   clé, des trames enregistrées peuvent être acceptées de nouveau.
+- **Clés du mode `noise` en mémoire (`#474`).** Le lien donne à `snow` son propre chiffre AES-GCM :
+  la clé de 32 o de chaque sens est effacée quand le chiffre est détruit. C'est le cas, pour la
+  session de lien remplacée, au plus tard au premier `NoiseLink::poll` qui suit sa durée de
+  garde ; puis à la fermeture, à l'abandon d'une poignée de main non confirmée, à un second
+  remplacement et à la destruction du lien. Un hôte qui n'appelle plus le lien sans le détruire
+  garde ces clés. **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible
+  par qui lit la mémoire.** Ce que `snow` 0.10.3 et ses primitives laissent, lu dans les sources et
+  non essayé :
+  - la clé de chaînage de chaque poignée de main, dont les deux clés de transport se recalculent,
+    ainsi que la clé du dernier chiffrement de poignée de main et le condensé ;
+  - la clé X25519 de longue durée (une copie par identité et par poignée de main construite) et la
+    clé éphémère, qui, ensemble et avec les messages captés, permettent aussi ce calcul ;
+  - sur la pile, les clés de transport au moment où elles sont dérivées, et les valeurs
+    intermédiaires de HMAC.
+
+  Ces copies sont dans de la mémoire libérée ou sur la pile : elles restent jusqu'à leur
+  réécriture, sans durée connue.
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
 - **Statut.** Parade partielle en T8 : `AEAD-PSK`, `external` et `noise` livrés, `noise` sans essai
