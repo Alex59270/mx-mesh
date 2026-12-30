@@ -365,7 +365,9 @@ pub struct EngineConfig {
     /// Plus court délai avant le renvoi d'une requête de réconciliation sans réponse, quand
     /// l'aller-retour du lien est mesuré : le délai est 4 fois l'aller-retour, sans descendre
     /// sous cette valeur ni dépasser 120 s. Une valeur nulle compte pour 1 ms, une valeur au-delà
-    /// de 120 s pour 120 s. Sans mesure, le premier délai reste de 2 s.
+    /// de 120 s pour 120 s. Sans mesure, le premier délai reste de 2 s. Après une requête renvoyée,
+    /// répondue ou abandonnée, l'attente allongée sert encore à la suivante, jusqu'à la mesure
+    /// suivante, prise sur un échange sans renvoi.
     pub sync_resend_min: Millis,
     /// Plafond de l'attente, doublée à chaque renvoi, en multiple du délai tiré de
     /// l'aller-retour mesuré ; à 1, elle ne double pas. Elle ne dépasse jamais 120 s, seul

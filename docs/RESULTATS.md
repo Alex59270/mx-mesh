@@ -5821,7 +5821,8 @@ Toutes les exécutions convergent.
 et refuse 7 trames sur 30 graines, contre aucune avant ; aucun autre cas n'en refuse. La revue 4
 perd 4 s en médiane, la revue 1 une seconde, le canal partagé 30 s au p99. Les octets montent de
 19 % sur les revues 2 et 5, 18 % sur la revue 4, 23 % sur les 10 entités en IP, 13 % sur la chaîne
-d'une entité. Dans la gigue, où rien ne se perd, les 5 à 7 renvois (médiane) sont tous inutiles.
+d'une entité, 12 % sur IP `obs` à 2 % (457 → 510 ko). Dans la gigue, où rien ne se perd, les 5 à 7
+renvois (médiane) sont tous inutiles.
 
 **Temps d'antenne** (Meshtastic, somme des nœuds, médiane) : 396 puis 397 s en court, 1 629 s des
 deux côtés en long.
@@ -5841,6 +5842,20 @@ reste de la configuration par défaut, pas avec le profil entier.
 **Facteur.** À 30 % de pertes, les facteurs 2 et 3 rattrapent plus vite que 4 : de 6 à 18 % avec un
 minimum de 2 s, de 7 à 19 % avec 200 ms. Mais un facteur 2 à 200 ms fait passer la revue 2 de 0 à
 139 s, et un facteur 3 refuse 57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4.
+
+Temps de convergence, médiane en secondes (trames refusées sur 30 graines pour la revue 5) :
+
+| Facteur, minimum | `obs` 30 % | 10 entités 30 % | 1 entité 30 % | revue 2 | revue 5 |
+|---|---:|---:|---:|---:|---:|
+| 2, 2 000 ms | 2346 | 3708 | 18674 | 15 | 189 (13) |
+| 3, 2 000 ms | 2674 | 3904 | 20300 | 0 | 194 (57) |
+| 4, 2 000 ms | 2852 | 4284 | 22382 | 0 | 172 (7) |
+| 2, 200 ms | 2216 | 3674 | 17880 | 139 | 248 (0) |
+| 3, 200 ms | 2442 | 3958 | 19672 | 95 | 215 (393) |
+| 4, 200 ms | 2720 | 4250 | 21850 | 0 | 210 (7) |
+
+**Plafond fixe.** Un plafond fixe de 10 s n'est pas remesuré ici : l'essai du ticket #629 donne S1
+en 231 s au lieu de 197 s.
 
 ### S3 sur 1 200 graines
 

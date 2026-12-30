@@ -91,12 +91,12 @@ valide elle-même, au plus une fois par tour (D-225, D-259 ; voir `Node::step`).
 texte) : une clé inconnue ou une valeur hors bornes est une erreur au démarrage, jamais une valeur
 ignorée.
 
-**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
-`transport.frame_bytes`, `transport.resend_min_ms` et `transport.resend_max_backoff` (facultatives ;
-voir « Régler le renvoi » ci-dessous). Toute autre clé de l'exemple ci-dessous est la cible et est
-refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se choisit par
-`NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
-l'intégrateur de les poser.
+**Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine
+Ed25519), `transport.frame_bytes`, `transport.resend_min_ms` et `transport.resend_max_backoff`
+(facultatives ; voir « Régler le renvoi » ci-dessous). Toute autre clé de l'exemple ci-dessous est
+la cible et est refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se
+choisit par `NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore
+contrôlés : c'est à l'intégrateur de les poser.
 
 Un fichier accepté aujourd'hui :
 
@@ -181,11 +181,12 @@ mesures des tranches 5 et 6.
 
 Une requête restée sans réponse est renvoyée, quatre fois au plus. Le premier délai vaut 4 fois
 l'aller-retour mesuré du lien, sans descendre sous `resend_min_ms` ni dépasser 120 s ; il double à
-chaque renvoi, sans dépasser `resend_max_backoff` fois ce premier délai ni 120 s. Tant que rien
-n'est mesuré, le premier délai est de 2 s et le plafond de 120 s. Avec `NodeBuilder`, seules ces
-deux clés TOML les règlent ; qui construit le moteur lui-même pose `EngineConfig::sync_resend_min`
-et `sync_resend_max_backoff` (un minimum nul y compte pour 1 ms, au-delà de 120 s pour 120 s). Ces
-règles sont la décision D-266.
+chaque renvoi, sans dépasser `resend_max_backoff` fois ce premier délai ni 120 s. Après une requête
+renvoyée, répondue ou abandonnée, l'attente allongée sert encore à la suivante, jusqu'à une mesure
+prise sur un échange sans renvoi. Tant que rien n'est mesuré, le premier délai est de 2 s et le
+plafond de 120 s. Avec `NodeBuilder`, seules ces deux clés TOML les règlent ; qui construit le
+moteur lui-même pose `EngineConfig::sync_resend_min` et `sync_resend_max_backoff` (un minimum nul y
+compte pour 1 ms, au-delà de 120 s pour 120 s). Ces règles sont la décision D-266.
 
 | Votre lien | Ce qui compte | Quand changer |
 |---|---|---|

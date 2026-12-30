@@ -1763,6 +1763,19 @@ fn a_slow_peer_that_answers_after_the_last_resend_costs_at_most_four_resends_a_r
         }
     }
     assert_eq!(sent, 40);
+    // La requête suivante reste cette fois sans réponse : quatre renvois, puis l'abandon.
+    for _ in 0..4 {
+        let due = engine.next_deadline().expect("un renvoi armé");
+        assert_eq!(syncs_of(&tick(&mut engine, due)), vec![awaited.clone()]);
+    }
+    let before = initiated(&handles);
+    let due = engine.next_deadline().expect("l'abandon");
+    let after = syncs_of(&tick(&mut engine, due));
+    assert_eq!(
+        after.len(),
+        initiated(&handles) - before,
+        "aucun cinquième renvoi, seule une session neuve peut partir : {after:?}"
+    );
 }
 
 struct Lossy {

@@ -94,7 +94,8 @@ impl NodeConfig {
         if let Some(value) = self.transport.resend_min_ms {
             engine.sync_resend_min = Millis(value);
         }
-        // `from_toml` borne la valeur : la conversion ne perd rien.
+        // `from_toml` borne la valeur. Une `NodeConfig` désérialisée sans lui ne l'est pas :
+        // un facteur nul ou au-delà de `u32` laisse alors le défaut.
         if let Some(factor) = self
             .transport
             .resend_max_backoff
