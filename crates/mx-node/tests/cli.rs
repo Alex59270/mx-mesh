@@ -272,6 +272,17 @@ fn an_unknown_command_prints_the_usage_with_code_2() {
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr.contains("usage"), "{stderr}");
     }
+    // La forme de `create`, sans et avec le nombre, sous un autre nom.
+    for number in [None, Some("2")] {
+        let dir = empty_dir().join("essai");
+        let mut arguments: Vec<&std::ffi::OsStr> =
+            vec!["autre".as_ref(), dir.as_ref(), "t1".as_ref(), "c1".as_ref()];
+        arguments.extend(number.map(std::ffi::OsStr::new));
+        let (output, _, stderr) = mx_node(&arguments);
+        assert_eq!(output.status.code(), Some(2), "{number:?} : {stderr}");
+        assert!(stderr.contains("usage"), "{stderr}");
+        assert!(!dir.exists(), "{number:?}");
+    }
 }
 
 /// Tous les fichiers sous `dir`, avec leur contenu, et les liens pendants avec leur cible ; les
