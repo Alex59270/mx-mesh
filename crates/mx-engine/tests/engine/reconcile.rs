@@ -1636,8 +1636,8 @@ fn after_several_losses_the_wait_stops_at_four_times_the_delay_of_the_round_trip
     assert_eq!(engine.next_deadline(), None);
 }
 
-/// Le retour d'un lien ouvre une session neuve (D-260) sans toucher au renvoi (D-266) : elle
-/// garde l'attente allongée acquise et n'a que ses quatre renvois.
+/// Le retour d'un lien ouvre une session neuve sans toucher aux règles de renvoi : elle garde
+/// l'attente allongée acquise et n'a que ses quatre renvois.
 #[test]
 fn a_restored_link_keeps_the_lengthened_wait_and_the_four_resends() {
     let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(periodic(Millis(30_000)));
