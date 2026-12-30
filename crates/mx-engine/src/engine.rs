@@ -48,9 +48,12 @@ use crate::parents::{
 };
 use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
+use cut_parents::{Blocks, Retained};
 use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
+mod cut_parents;
+pub(crate) use cut_parents::CutCount;
 mod registry_link;
 mod relay;
 mod sync;
@@ -558,6 +561,20 @@ pub enum Action {
     /// dérivé du temps monotone jusqu'à la sortie. `LocalLate` et `LocalEarly` ne sont qu'un
     /// diagnostic.
     ClockFault(ClockFault),
+    /// Une écriture `state` de `author` est bloquée : plus de 12 écritures retirées par une
+    /// révocation la séparent des écritures les plus proches qui ne le sont pas, ou elle descend
+    /// d'une écriture bloquée. Le nœud ne la cite plus et ne la met plus en file d'envoi ; ce qui
+    /// y était déjà peut partir. Elle est à refaire. Rendu une fois par démarrage pour chaque
+    /// écriture : l'hôte peut le revoir après un redémarrage.
+    ///
+    /// Elle ne sert jamais de moitié à une alerte de contradiction. Dans un ensemble ou
+    /// un dictionnaire, une suppression non bloquée, datée strictement après elle, efface aussi
+    /// son ajout : il est à refaire, et le nœud ne le refait pas.
+    WriteBlocked {
+        entity: EntityName,
+        op: OpId,
+        author: PublicKey,
+    },
 }
 
 /// Sort de l'opération présentée au journal.
@@ -765,6 +782,8 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     equivocations: BTreeMap<PublicKey, u64>,
     reported_equivocations: BTreeSet<(PublicKey, EntityName)>,
     merged: Merged,
+    blocks: Blocks,
+    retained: Retained,
     clock_anomalies: BTreeMap<PublicKey, u64>,
     guard: ClockGuard,
     boot_pending: bool,
@@ -936,6 +955,8 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             equivocations: BTreeMap::new(),
             reported_equivocations: BTreeSet::new(),
             merged: Merged::new(config.state_cache_capacity),
+            blocks: Blocks::default(),
+            retained: Retained::new(config.state_cache_capacity),
             clock_anomalies: BTreeMap::new(),
             guard: ClockGuard::new(
                 config.clock_guard,
@@ -1002,6 +1023,8 @@ impl<
             equivocations: self.equivocations,
             reported_equivocations: self.reported_equivocations,
             merged: self.merged,
+            blocks: self.blocks,
+            retained: self.retained,
             clock_anomalies: self.clock_anomalies,
             guard: self.guard,
             boot_pending: self.boot_pending,
@@ -1295,6 +1318,12 @@ impl<
     /// tête des actions de la prochaine sortie réussie, une seule fois. Le moteur en retient
     /// [`MAX_PENDING_CLOCK_FAULTS`] au plus ; au-delà, les plus anciens sont oubliés.
     pub fn handle(&mut self, event: Event) -> Result<Output, EngineError> {
+        let handled = self.handle_event(event);
+        self.retained.end_event();
+        handled
+    }
+
+    fn handle_event(&mut self, event: Event) -> Result<Output, EngineError> {
         // Une sortie en erreur, ou un `Tick` qui vide déjà tous les liens, a pu en laisser.
         self.relayed.clear();
         self.complete_boot()?;
@@ -1314,12 +1343,16 @@ impl<
         // Reprend un retrait en échec avant que l'événement n'écrive : une `obs` écartée encore au
         // journal ferait écarter une plus ancienne.
         self.remove_withdrawn()?;
+        // Le démarrage, et ce qu'une erreur a laissé à annoncer.
+        self.report_blocked()?;
         // Avant que l'événement ne change le journal ou le registre.
         let republished = self.republication()?;
         let dispatched = self.dispatch(event);
         // Après tous les parcours de l'événement. Une erreur laisse les noms notés : l'événement
         // suivant la rend avant tout traitement, alors que la rendre ici perdrait les actions.
         let _ = self.remove_withdrawn();
+        // De même : les entités non lues restent notées.
+        let _ = self.report_blocked();
         // Aussi après une erreur : ce qui reste en file garde une échéance à venir.
         if let Some(now) = now {
             self.arm_verifs(now.unix);
@@ -1329,6 +1362,7 @@ impl<
         // Une sortie en erreur n'a rien rendu : l'événement suivant relit tout.
         self.republish_pending = false;
         output.actions.splice(0..0, republished);
+        output.actions.extend(self.blocks.take_notices());
         self.record_output(&output);
         let due = core::mem::take(&mut self.pending_faults);
         output
@@ -1385,6 +1419,7 @@ impl<
             authors.extend(self.registry.enrolment_targets(&key));
         }
         for author in &authors {
+            self.check_authored(author)?;
             if withdraw_authored(&mut self.store, &self.registry, author)? {
                 self.note_uncommitted(Uncommitted::Obs);
             }
@@ -1838,6 +1873,7 @@ impl<
         Ok(())
     }
 
+    #[inline(never)]
     fn local_write(&mut self, write: LocalWrite, now: UnixMillis) -> Result<Output, EngineError> {
         let mut signed = 0;
         let planned = self.plan_write(&write, now, &mut signed);
@@ -1877,12 +1913,15 @@ impl<
             let hlc = item.verified.op().hlc();
             let meta = op_meta(&item.verified, item.envelope.encode().len());
             let parents = item.verified.op().parents().to_vec();
-            if merging {
-                inserted.push(item.verified.clone());
-            }
+            // `_mx`, seul à ne pas être fusionné, n'est jamais retenu.
+            let added = merging.then(|| item.verified.clone());
             if mx_dag::insert(&mut self.store, item.verified)?.inserted == Inserted::New {
                 self.note_uncommitted(uncommitted_by(meta.class, meta.priority));
+                if let Some(added) = &added {
+                    self.note_inserted(added);
+                }
             }
+            inserted.extend(added);
             self.syncs.restart(self.config.sync_period);
             self.clock = hlc;
             if meta.class == DataClass::State {
@@ -1904,7 +1943,7 @@ impl<
             self.merged.clear_unstored(op);
         }
         if merging {
-            let update = self.merged.fold(&self.store, &write.entity, &inserted)?;
+            let update = self.merge_inserted(&write.entity, &inserted)?;
             actions.splice(0..0, update.map(Action::Publish));
         }
         actions.splice(0..0, recalculated);
@@ -1987,7 +2026,7 @@ impl<
     }
 
     fn plan_write(
-        &self,
+        &mut self,
         write: &LocalWrite,
         now: UnixMillis,
         signed: &mut u64,
@@ -1996,7 +2035,7 @@ impl<
         let parents = match class {
             DataClass::Obs => Vec::new(),
             DataClass::State if write.entity.cell() == RESERVED_CELL => Vec::new(),
-            DataClass::State => self.store.heads(&write.entity)?,
+            DataClass::State => self.parents_to_cite(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
         let short = self.names.short_name_use(&write.entity);
@@ -2443,7 +2482,7 @@ impl<
         Ok(())
     }
 
-    fn retransmit_data(&self, id: &OpId) -> Result<Option<RetransmitData>, EngineError> {
+    fn retransmit_data(&mut self, id: &OpId) -> Result<Option<RetransmitData>, EngineError> {
         let Some(verified) = self.relayable(id)? else {
             return Ok(None);
         };
@@ -2741,7 +2780,7 @@ impl<
     }
 
     fn answers_for(
-        &self,
+        &mut self,
         to: LinkId,
         request: &ParentsRequest,
     ) -> Result<Vec<Outgoing>, EngineError> {
@@ -2772,7 +2811,7 @@ impl<
         Ok(answers)
     }
 
-    fn relayable(&self, id: &OpId) -> Result<Option<VerifiedOp>, EngineError> {
+    fn relayable(&mut self, id: &OpId) -> Result<Option<VerifiedOp>, EngineError> {
         let Some(held) = self.store.get(id)? else {
             return Ok(None);
         };
@@ -2782,11 +2821,11 @@ impl<
             || (self.registry.is_authorized(&op.author(), op.hlc())
                 && self.can_write(&op.author(), op.id(), op.hlc()));
         let relayable = !self.config.leaf || op.author() == self.signer.public_key();
-        Ok((valid && relayable).then_some(held))
+        Ok((valid && relayable && !self.is_blocked(&held)?).then_some(held))
     }
 
     fn name_answer(
-        &self,
+        &mut self,
         short: ShortNameId,
         budget: usize,
     ) -> Result<Option<Outgoing>, EngineError> {
@@ -3118,11 +3157,13 @@ impl<
         let priority = verified.op().priority();
         // Vrai si `verified` a des parents, tous des têtes : aucune opération tenue n'en partage alors un.
         let mut extends_heads = false;
+        // Vrai si le contrôle des parents en trouve un retiré.
+        let mut cut_parent = false;
         if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
         {
-            match self.parent_blocker(&verified)? {
+            match self.parent_blocker(&verified, &mut cut_parent)? {
                 Some(ParentBlocker::Missing(missing)) => {
                     return self.wait_for_parents(verified, missing, origin, now);
                 }
@@ -3204,6 +3245,8 @@ impl<
         if inserted == Inserted::New {
             // Avant ce qui peut encore échouer : l'opération est déjà au journal.
             self.note_uncommitted(uncommitted_by(class, priority));
+            self.note_inserted(&copy);
+            self.judge_received(&copy, cut_parent);
         }
         let is_registry = registry.is_some();
         if inserted == Inserted::New && class == DataClass::State && !is_registry && !extends_heads
@@ -3238,9 +3281,7 @@ impl<
                     self.merged.clear_unstored(&copy);
                 }
                 if merging {
-                    let update =
-                        self.merged
-                            .fold(&self.store, &entity, core::slice::from_ref(&copy))?;
+                    let update = self.merge_inserted(&entity, core::slice::from_ref(&copy))?;
                     actions.extend(update.map(Action::Publish));
                 }
                 if is_registry {
@@ -3252,6 +3293,22 @@ impl<
                 }
                 Ok(Ingestion::Inserted(id))
             }
+        }
+    }
+
+    /// Fusionne des écritures de `entity` qui viennent d'entrer au journal, et rend la mise à jour
+    /// à publier.
+    fn merge_inserted(
+        &mut self,
+        entity: &EntityName,
+        ops: &[VerifiedOp],
+    ) -> Result<Option<EntityUpdate>, EngineError> {
+        if ops.iter().any(|op| self.needs_rereading(op)) {
+            let access = self.access.as_deref();
+            self.merged
+                .reread(&self.store, &self.registry, access, entity)
+        } else {
+            self.merged.fold(&self.store, entity, ops)
         }
     }
 
@@ -3294,6 +3351,12 @@ impl<
             {
                 continue;
             }
+            if self.blocked_as_half(held)? {
+                return Ok(());
+            }
+            if self.blocked_as_half(&other)? {
+                continue;
+            }
             let (first, second) = match id.cmp(&other_id) {
                 Ordering::Less => (held, &other),
                 Ordering::Greater => (&other, held),
@@ -3314,7 +3377,11 @@ impl<
         Ok(())
     }
 
-    fn parent_blocker(&self, verified: &VerifiedOp) -> Result<Option<ParentBlocker>, EngineError> {
+    fn parent_blocker(
+        &self,
+        verified: &VerifiedOp,
+        cut_parent: &mut bool,
+    ) -> Result<Option<ParentBlocker>, EngineError> {
         let op = verified.op();
         let mut missing = Vec::new();
         for parent in op.parents() {
@@ -3323,7 +3390,7 @@ impl<
                 Some(found) if found.op().id() != op.id() => {
                     return Ok(Some(ParentBlocker::Foreign(*parent)));
                 }
-                Some(_) => {}
+                Some(found) => *cut_parent |= self.is_cut_write(found.op()),
             }
         }
         if missing.is_empty() {
@@ -3409,6 +3476,11 @@ impl<
         let Some(change) = update.map(|update| self.registry.apply(update)) else {
             return Ok(());
         };
+        self.retained.forget();
+        self.blocks.recheck_listed();
+        // Un recalcul qui échoue laisse des entités que rien ne relira : la liste reste alors
+        // incomplète.
+        let incomplete = core::mem::replace(&mut self.blocks.incomplete, true);
         for (key, horizon) in &change.revocation_cutoffs {
             let unsecured = self.custody.on_guardian_revoked(&NodeId(key.0), *horizon);
             actions.extend(unsecured.into_iter().map(Action::Unsecured));
@@ -3421,15 +3493,11 @@ impl<
         if self.access.is_none() {
             targets.extend(change.acl_targets);
         }
-        if targets.is_empty() {
-            return Ok(());
-        }
         if self.config.max_recalc_per_tick.is_some() {
             let budget = self.config.max_recalc_per_tick.map_or(1, NonZeroUsize::get);
             for target in &targets {
                 self.merged.defer_recompute(&self.store, target, budget)?;
             }
-            Ok(())
         } else {
             for target in &targets {
                 actions.extend(self.merged.recompute(
@@ -3439,8 +3507,9 @@ impl<
                     target,
                 )?);
             }
-            Ok(())
         }
+        self.blocks.incomplete = incomplete;
+        Ok(())
     }
 
     /// Vrai si le journal a écarté `op` à cause d'une `obs` plus récente qui ne compte plus, gardée

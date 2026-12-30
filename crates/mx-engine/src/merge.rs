@@ -3,9 +3,10 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
 use mx_core::{DataClass, EntityName, Hlc, OpId, PublicKey, VerifiedOp};
-use mx_crdt::{Causality, EntityState, Entry, Snapshot, StateError};
+use mx_crdt::{Causality, EntityState, Entry, Mutation, Snapshot, StateError};
 use mx_ports::{AccessPolicy, EntityUpdate, Store, StoreError};
 
+use crate::engine::CutCount;
 use crate::engine::{Action, EngineError};
 use mx_registry::{Registry, RESERVED_CELL};
 
@@ -42,6 +43,9 @@ pub(crate) struct Merged {
     awaiting: BTreeMap<PublicKey, RecalcCursor>,
     /// Entités recalculées dont l'`obs` retenue reste à enlever du journal.
     withdrawn: BTreeSet<EntityName>,
+    /// Entités recalculées depuis le dernier [`Merged::take_recalculated`] où une écriture peut
+    /// être bloquée.
+    recalculated: BTreeSet<EntityName>,
 }
 
 /// Empreinte compacte du dernier snapshot connu d'une entité hors cache, pour éviter les
@@ -118,6 +122,8 @@ struct PendingRecalc {
     drop_unstored: bool,
     /// Une révocation écarte l'`obs` retenue par le journal.
     withdraw: bool,
+    /// Une écriture de l'entité peut être bloquée.
+    may_block: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -153,6 +159,7 @@ impl Merged {
             unstored: BTreeMap::new(),
             awaiting: BTreeMap::new(),
             withdrawn: BTreeSet::new(),
+            recalculated: BTreeSet::new(),
         }
     }
 
@@ -534,7 +541,8 @@ impl Merged {
         entity: &EntityName,
     ) -> Result<(Option<Action>, PendingRecalc), EngineError> {
         let cached = self.states.get(entity);
-        let mut state = rebuild_state(store, registry, access, entity)?;
+        let mut cut = CutCount::new(entity);
+        let mut state = rebuild_state_counting(store, registry, access, entity, &mut cut)?;
         let mut drop_unstored = false;
         let mut withdraw = false;
         if entity.class() == DataClass::Obs {
@@ -576,12 +584,16 @@ impl Merged {
             update,
             drop_unstored,
             withdraw,
+            may_block: cut.may_block(),
         };
         Ok((action, recalc))
     }
 
     fn commit_recompute(&mut self, recalc: PendingRecalc) {
         let entity = recalc.entity;
+        if recalc.may_block {
+            self.recalculated.insert(entity.clone());
+        }
         if recalc.drop_unstored {
             self.unstored.remove(&entity);
         }
@@ -598,6 +610,21 @@ impl Merged {
                 self.record_evicted_digest(entity, digest);
             }
         }
+    }
+
+    /// Vrai si le recalcul de `entity` après un changement du registre peut rester à faire, ou si
+    /// ses blocages ne sont pas encore relus. Le journal n'est pas lu : une entité qu'un parcours
+    /// n'a pas passée compte, même si son auteur n'y a rien écrit.
+    pub(crate) fn blocks_may_be_stale(&self, entity: &EntityName) -> bool {
+        self.recalculated.contains(entity)
+            || self.awaiting.values().any(|cursor| {
+                !cursor.done.contains(entity)
+                    && cursor.after.as_ref().is_none_or(|after| entity > after)
+            })
+    }
+
+    pub(crate) fn take_recalculated(&mut self) -> BTreeSet<EntityName> {
+        core::mem::take(&mut self.recalculated)
     }
 
     /// Vrai s'il reste des `obs` notées à enlever.
@@ -649,16 +676,121 @@ impl Merged {
         for op in ops {
             state.apply(&Entry::of(op), &dag)?;
         }
-        let after = state.snapshot();
-        Ok(match after {
-            Some(snapshot) if Some(&snapshot) != before.as_ref() => Some(EntityUpdate {
-                entity: entity.clone(),
-                hlc: snapshot.hlc,
-                value: snapshot.value,
-            }),
-            _ => None,
-        })
+        Ok(changed(entity, before, state.snapshot()))
     }
+
+    /// Comme [`Self::fold`], en relisant du journal l'entité `state` : une écriture qui vient d'y
+    /// entrer peut effacer un ajout bloqué déjà fusionné. En erreur, l'état sort de la
+    /// mémoire : il ne porte pas ce qui vient d'entrer.
+    pub(crate) fn reread<S: Store, A: AccessPolicy>(
+        &mut self,
+        store: &S,
+        registry: &Registry,
+        access: Option<&A>,
+        entity: &EntityName,
+    ) -> Result<Option<EntityUpdate>, EngineError> {
+        let rebuilt = rebuild_state(store, registry, access, entity);
+        let Some(Cached { state, .. }) = self.states.get_mut(entity) else {
+            return Ok(None);
+        };
+        match rebuilt {
+            Ok(rebuilt) => {
+                let before = state.snapshot();
+                *state = rebuilt;
+                Ok(changed(entity, before, state.snapshot()))
+            }
+            Err(error) => {
+                self.states.remove(entity);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// La mise à jour à publier quand la valeur de `entity` passe de `before` à `after`.
+fn changed(
+    entity: &EntityName,
+    before: Option<Snapshot>,
+    after: Option<Snapshot>,
+) -> Option<EntityUpdate> {
+    match after {
+        Some(snapshot) if Some(&snapshot) != before.as_ref() => Some(EntityUpdate {
+            entity: entity.clone(),
+            hlc: snapshot.hlc,
+            value: snapshot.value,
+        }),
+        _ => None,
+    }
+}
+
+/// Ce que vise une mutation d'ensemble ou de dictionnaire : `(élément ou clé, None)`, ou
+/// `(clé, Some(élément))` pour un élément d'une clé.
+pub(crate) type Target = (Vec<u8>, Option<Vec<u8>>);
+
+/// Ce qu'une mutation fait aux ajouts.
+pub(crate) enum Effect {
+    /// L'ajout tombe avec sa première cible, ou avec la seconde quand il en a une.
+    Adds(Target, Option<Target>),
+    Removes(Target),
+    Neither,
+}
+
+impl Effect {
+    pub(crate) fn of(mutation: Mutation) -> Self {
+        match mutation {
+            Mutation::Add(element) => Self::Adds((element, None), None),
+            Mutation::Put { key, .. } => Self::Adds((key, None), None),
+            Mutation::AddTo { key, element } => {
+                Self::Adds((key.clone(), Some(element)), Some((key, None)))
+            }
+            Mutation::Remove(element) => Self::Removes((element, None)),
+            Mutation::RemoveKey { key } => Self::Removes((key, None)),
+            Mutation::DropFrom { key, element } => Self::Removes((key, Some(element))),
+            _ => Self::Neither,
+        }
+    }
+
+    /// Vrai pour un ajout que supprimer `removed` efface.
+    pub(crate) fn adds(&self, removed: &Target) -> bool {
+        match self {
+            Self::Adds(first, second) => first == removed || second.as_ref() == Some(removed),
+            Self::Removes(_) | Self::Neither => false,
+        }
+    }
+}
+
+/// Une suppression non bloquée efface aussi, pour le même élément, les ajouts bloqués
+/// dont la date est strictement antérieure à la sienne. Ils sont écartés avant la fusion : ce
+/// qu'ils descendent reste jugé par les seules règles d'ancêtre.
+fn without_erased_adds(
+    mut held: LinkedList<VerifiedOp>,
+    blocked: &BTreeSet<OpId>,
+) -> Result<LinkedList<VerifiedOp>, EngineError> {
+    let effect = |op: &VerifiedOp| {
+        Mutation::decode(op.op().payload())
+            .map(Effect::of)
+            .map_err(EngineError::Mutation)
+    };
+    // La date de la suppression non bloquée la plus récente de chaque cible.
+    let mut removed: BTreeMap<Target, Hlc> = BTreeMap::new();
+    for op in held.iter().filter(|op| !blocked.contains(&op.id())) {
+        if let Effect::Removes(target) = effect(op)? {
+            let newest = removed.entry(target).or_insert(op.op().hlc());
+            *newest = (*newest).max(op.op().hlc());
+        }
+    }
+    let mut kept = LinkedList::new();
+    while let Some(op) = held.pop_front() {
+        let added = effect(&op)?;
+        let erased = blocked.contains(&op.id())
+            && removed
+                .iter()
+                .any(|(target, hlc)| *hlc > op.op().hlc() && added.adds(target));
+        if !erased {
+            kept.push_back(op);
+        }
+    }
+    Ok(kept)
 }
 
 /// Un [`Action::Publish`] par entité fusionnée du journal qui a une valeur, dans l'ordre des noms,
@@ -771,14 +903,34 @@ fn rebuild_state<S: Store, A: AccessPolicy>(
     access: Option<&A>,
     entity: &EntityName,
 ) -> Result<EntityState, EngineError> {
+    let mut cut = CutCount::new(entity);
+    rebuild_state_counting(store, registry, access, entity, &mut cut)
+}
+
+/// [`rebuild_state`], et montre à `cut` chaque écriture lue. Un ajout bloqué qu'une suppression
+/// efface n'entre pas dans l'état.
+fn rebuild_state_counting<S: Store, A: AccessPolicy>(
+    store: &S,
+    registry: &Registry,
+    access: Option<&A>,
+    entity: &EntityName,
+    cut: &mut CutCount,
+) -> Result<EntityState, EngineError> {
     // Une liste chaînée : un tableau demanderait un bloc contigu à la taille de l'historique,
     // à côté de l'ancien pendant qu'il grandit.
     let mut held = LinkedList::new();
     for id in store.entity_ops(entity)? {
         let Some(op) = store.get(&id)? else { continue };
+        cut.see(registry, op.op());
         if is_op_allowed(registry, access, &op) {
             held.push_back(op);
+        } else {
+            cut.refuse(registry, id, op.op());
         }
+    }
+    let blocked = cut.blocked(registry, held.iter());
+    if !blocked.is_empty() {
+        held = without_erased_adds(held, &blocked)?;
     }
     Ok(EntityState::rebuild(
         entity,
@@ -794,7 +946,6 @@ mod tests {
     use alloc::vec;
     use core::cell::Cell;
     use mx_core::{Attestation, Operation, Priority, Signature};
-    use mx_crdt::Mutation;
     use mx_crypto::{seal_verified, Ed25519Signer};
     use mx_ports::{AllowAll, Inserted, Signer, SyncKey};
     use mx_store_mem::MemStore;
