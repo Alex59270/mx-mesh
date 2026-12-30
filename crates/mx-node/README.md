@@ -68,7 +68,7 @@ autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avan
 est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
+**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur chaque nœud), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
 invisible (#607).
 
@@ -192,8 +192,8 @@ exemple) laisse la connexion ouverte ; « service TAK » (messages `t-x-…`), �
 « venus de ce serveur » sont ordinaires. La ligne « refus d'objets neufs » dit que la borne de
 1 024 objets est atteinte (Limites).
 
-**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s et par
-cause, avec le nombre de fois.
+**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s, par
+cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
@@ -422,8 +422,9 @@ et la confidentialité est perdue.
 
 **Une seule clé pour tous les liens.** Les liens d'un nœud emploient la même clé partagée et le même
 `epoch_file`, chacun avec ses propres époques : aucun réglage ne donne une clé par lien. Tout nœud
-qui détient la clé peut lire les trames des autres liens, et en fabriquer au nom d'un autre nœud.
-Les opérations, elles, restent signées.
+qui détient la clé peut lire les trames des autres liens, et en fabriquer au nom d'un autre nœud. Il
+peut donc aussi couper le lien d'un autre nœud : ne donner la clé qu'à des nœuds de confiance. Les
+opérations, elles, restent signées.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
@@ -465,9 +466,10 @@ mx-node reset-epoch a/node.toml --new-key
 `--new-key` confirme que la clé est neuve ; **mx-node ne peut pas le vérifier**. Rien n'est recréé
 sans cette commande, et un fichier sain n'est pas réécrit. Le journal n'est pas touché.
 
-**Journal, fichier d'époque et clé sur le même volume.** Un conteneur recréé sans volume perd le
-journal et l'époque ; s'il garde `link.key`, l'époque repart à 0 sous la même clé. Sinon, faire une
-clé neuve.
+**Journal, fichier d'époque et clé : garder les trois sur le même volume.** Un conteneur recréé sans
+volume perd le journal et l'époque ; s'il garde `link.key`, l'époque repart à 0 sous la même clé et
+la confidentialité est perdue : dans ce cas, faire une clé neuve sur tous les nœuds qui la partagent
+AVANT de relancer.
 
 Ce que `mx-node` **ne détecte pas** :
 
