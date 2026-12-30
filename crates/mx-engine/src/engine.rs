@@ -1613,7 +1613,9 @@ impl<
             }
             Event::Tick { now } => {
                 self.custody.sync_guardian_expiries(now.unix);
-                self.tick(now)
+                // `tick` reste l'appel terminal, avec ces seuls arguments : sinon le cadre de
+                // `dispatch` reste sur la pile pendant tout le `Tick`.
+                self.tick(now.unix)
             }
             Event::LinkUp { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
@@ -2351,8 +2353,7 @@ impl<
         self.queue(link, Outgoing::CustodyAck { priority, bytes }, &[]);
     }
 
-    fn tick(&mut self, at: HostTime) -> Result<Output, EngineError> {
-        let now = at.unix;
+    fn tick(&mut self, now: UnixMillis) -> Result<Output, EngineError> {
         self.answer_used.clear();
         self.syncs.forget_cut();
         let mut output = Output::default();
@@ -2406,7 +2407,7 @@ impl<
         // Après le vidage : les données en file se servent du crédit avant que la `05` le débite.
         self.announce_registry(now, &mut output.actions);
         self.refresh_emit_due(now);
-        // Dans la sortie du `Tick`, pour ne pas la déplacer une fois de plus sur la pile.
+        let at = HostTime::new(now, self.guard.monotonic());
         self.restore_postponed(at, &mut output)?;
         Ok(output)
     }

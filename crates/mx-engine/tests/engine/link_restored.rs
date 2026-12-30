@@ -12,8 +12,7 @@ use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    host, name, obs_at, open_link_at, registry_enrolling, sealed, signer, verif_budget,
-    REFERENCE_HLC,
+    name, obs_at, registry_enrolling, sealed, signer, verif_budget, REFERENCE_HLC,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -40,27 +39,37 @@ fn peer() -> NodeId {
     NodeId(signer(PEER_SEED).public_key().0)
 }
 
+/// Instant de l'hôte : `unix` ms après le départ, `monotonic` ms depuis son démarrage. Les deux
+/// origines diffèrent, comme chez un hôte : une échéance comptée sur le temps Unix se voit.
+fn clock(unix: u64, monotonic: u64) -> HostTime {
+    HostTime::new(UnixMillis(T0 + unix), Millis(monotonic))
+}
+
+fn after(ms: u64) -> HostTime {
+    clock(ms, ms)
+}
+
 fn send(engine: &mut TestEngine, event: Event) -> Output {
     engine.handle(event).expect("événement")
 }
 
 fn link_up(engine: &mut TestEngine, ms: u64) -> Output {
-    let now = host(UnixMillis(T0 + ms));
+    let now = after(ms);
     send(engine, Event::LinkUp { link: LINK, now })
 }
 
 fn restore(engine: &mut TestEngine, ms: u64) -> Output {
-    let now = host(UnixMillis(T0 + ms));
+    let now = after(ms);
     send(engine, Event::LinkRestored { link: LINK, now })
 }
 
 fn tick(engine: &mut TestEngine, ms: u64) -> Output {
-    let now = host(UnixMillis(T0 + ms));
+    let now = after(ms);
     send(engine, Event::Tick { now })
 }
 
 fn receive(engine: &mut TestEngine, frame: Frame, ms: u64) -> Output {
-    let now = host(UnixMillis(T0 + ms));
+    let now = after(ms);
     send(
         engine,
         Event::FrameReceived {
@@ -78,7 +87,7 @@ fn write(engine: &mut TestEngine, entity: &str, priority: Priority, ms: u64) -> 
         priority,
         payload: vec![7; 40],
     };
-    let now = host(UnixMillis(T0 + ms));
+    let now = after(ms);
     send(engine, Event::LocalWrite { write, now })
 }
 
@@ -111,10 +120,16 @@ fn without_reconciliation() -> EngineConfig {
     config
 }
 
+/// Ouvre le lien à `T0` et lui rend son empreinte comme celle du voisin.
+fn open(engine: &mut TestEngine) -> Output {
+    let fingerprint = frames(&link_up(engine, 0)).remove(0);
+    receive(engine, fingerprint, 0)
+}
+
 /// Lien ouvert et libéré à `T0`, première session de réconciliation partie et restée sans réponse.
 fn established(config: EngineConfig) -> TestEngine {
     let mut engine = engine(config);
-    let output = open_link_at(&mut engine, LINK, peer(), UnixMillis(T0));
+    let output = open(&mut engine);
     assert_eq!(kinds(&output), ["sync"]);
     engine
 }
@@ -149,7 +164,7 @@ fn what_waits_for_credit_still_leaves_and_no_credit_is_given_back() {
     assert_eq!(kinds(&restore(&mut engine, 20)), ["empreinte"]);
     assert_eq!(kinds(&tick(&mut engine, 30)), Vec::<&str>::new());
 
-    let now = host(UnixMillis(T0 + 40));
+    let now = after(40);
     let bytes = ReleasedBytes(fingerprint.bytes.len() * 2);
     let ready = send(
         &mut engine,
@@ -192,7 +207,7 @@ fn a_request_still_queued_is_not_doubled() {
     );
     assert_eq!(kinds(&restore(&mut engine, 2_000)), ["empreinte"]);
 
-    let now = host(UnixMillis(T0 + 2_010));
+    let now = after(2_010);
     let ready = send(
         &mut engine,
         Event::LinkReady {
@@ -245,13 +260,13 @@ fn closing_the_link_forgets_the_postponed_request() {
 fn a_confirmed_wall_clock_moves_the_postponed_request_with_it() {
     let mut engine = asked_twice();
     tick_skewed(&mut engine, 60_000, 301);
-    engine.confirm_wall_clock(HostTime::new(UnixMillis(T0 + 60_000), Millis(T0 + 301)));
+    engine.confirm_wall_clock(clock(60_000, 301));
     assert_eq!(deadline(&engine), Some(60_799));
 }
 
 /// Tick dont l'horloge murale et l'horloge monotone ne sont pas d'accord.
 fn tick_skewed(engine: &mut TestEngine, unix: u64, monotonic: u64) -> Output {
-    let now = HostTime::new(UnixMillis(T0 + unix), Millis(T0 + monotonic));
+    let now = clock(unix, monotonic);
     send(engine, Event::Tick { now })
 }
 
@@ -297,7 +312,7 @@ fn a_restoration_gives_back_no_verification() {
     config.frame_budget = FrameBudget(400);
     config.admission.verif_budget = verif_budget(1, 1);
     let mut engine = engine(config);
-    open_link_at(&mut engine, LINK, peer(), UnixMillis(T0));
+    open(&mut engine);
     for n in 0..2 {
         let op = obs_at(
             PEER_SEED,
