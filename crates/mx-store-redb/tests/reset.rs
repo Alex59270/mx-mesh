@@ -126,8 +126,8 @@ fn only_registry_operations_with_a_valid_signature_are_taken_back() {
         report.to_string(),
         format!(
             "journal remis à zéro : 2 opération(s) _mx reprise(s), d'autres peuvent manquer. \
-             Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
 }
@@ -163,8 +163,8 @@ fn a_file_that_redb_cannot_read_gives_nothing_back_and_says_so() {
         report.to_string(),
         format!(
             "journal remis à zéro : AUCUNE opération _mx reprise, les révocations reçues sont \
-             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
 }
@@ -182,8 +182,8 @@ fn an_empty_journal_is_reset_to_a_usable_one() {
         report.to_string(),
         format!(
             "journal remis à zéro : AUCUNE opération _mx reprise, les révocations reçues sont \
-             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {}",
-            report.preserved.display()
+             oubliées. Joindre un voisin avant d'écrire. Ancien fichier conservé : {:?}",
+            report.preserved
         )
     );
     assert_eq!(store.insert(state(1)), Ok(Inserted::New));
