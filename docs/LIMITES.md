@@ -1108,13 +1108,13 @@ valider par l'utilisateur.**
 ## L-38 : sans réconciliation, un remplacement de session de lien perd la file d'envoi (#472)
 
 **Constat.** En mode `noise`, l'hôte relaie tout remplacement de session de lien, hors
-renouvellement, à son moteur en `LinkDown` puis `LinkUp` (`docs/INTEGRATION.md`). `LinkDown`
-jette la file d'envoi du lien, comme à une coupure. Avec la réconciliation (défaut), tout est
-rattrapé. Avec `reconcile = false` et sans garde, rien ne le rattrape : 30 écritures perdues sur 32 en file dans l'essai (SIMULÉ, deux
-moteurs de classe 0, environ 10 kbit/s), que l'hôte relaie ou non. **Parade** : garder
-`reconcile = true` sur un lien `noise`. **Statut (2026-12-28) : acceptée** (choix de
-l'utilisateur). Un renouvellement (`Renewed`) n'est pas relayé en `LinkDown` : il ne jette pas la
-file d'envoi.
+renouvellement, à son moteur en `LinkDown` puis `LinkUp` (`docs/INTEGRATION.md`). `LinkDown` jette
+la file d'envoi du lien, comme à une coupure. Avec la réconciliation (défaut), tout est rattrapé.
+Avec `reconcile = false` et sans garde, rien ne le rattrape : 30 écritures perdues sur 32 en file
+dans l'essai (SIMULÉ, deux moteurs de classe 0, environ 10 kbit/s), que l'hôte relaie ou non.
+**Parade** : garder `reconcile = true` sur un lien `noise`. **Statut (2026-12-28) : acceptée**
+(choix de l'utilisateur). Un renouvellement (`Renewed`) n'est pas relayé en `LinkDown` : il ne jette
+pas la file d'envoi.
 
 ---
 
