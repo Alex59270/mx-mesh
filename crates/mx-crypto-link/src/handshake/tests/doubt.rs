@@ -433,6 +433,14 @@ fn the_kept_keys_read_a_frame_of_the_replaced_session_and_the_current_ones_do_no
 }
 
 #[test]
+fn a_clock_that_goes_back_after_the_first_data_keeps_the_replaced_session_no_longer() {
+    let (_, mut b, old, _) = replaced();
+    b.session_proven(Millis(OPENED + 5_000), FrameKind::Data);
+    assert_eq!(b.previous(Millis(10)), Some(old));
+    assert_eq!(b.previous(Millis(10 + 10_000)), None);
+}
+
+#[test]
 fn an_old_third_message_does_not_bring_the_replaced_session_back() {
     let (mut a, mut b) = pair();
     let request = sent(a.poll(Millis(0)).unwrap());

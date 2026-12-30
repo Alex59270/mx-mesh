@@ -236,9 +236,14 @@ fn a_renewal_delay_out_of_bounds_is_brought_back_without_any_burst() {
 
 #[test]
 fn a_clock_that_goes_back_counts_the_delay_from_the_earlier_time() {
-    let mut net = Net::opened();
-    net.sleep(10 * HOUR);
-    // L'heure repart de zéro : l'échéance se compte de là.
+    let mut net = Net::new();
+    net.now = 10 * HOUR;
+    net.run(20);
+    assert!(net.agreed());
+    for side in &mut net.sides {
+        side.events.clear();
+    }
+    // L'heure repart de zéro : l'échéance se compte de là, et non de l'ouverture à 10 h.
     net.now = 0;
     net.sleep(0);
     net.sleep(DAY - MINUTE);
