@@ -1,7 +1,7 @@
 # Questionnaire marché : les cinq critères de preuve (D-143)
 
 Les cinq critères viennent de D-143 et de la note N1 (Q4,
-`docs/recherche/etude-faisabilite-t4/notes/N1-usages-concurrents-integration.md`). Pour chacun :
+[`docs/recherche/etude-faisabilite-t4/notes/N1-usages-concurrents-integration.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/etude-faisabilite-t4/notes/N1-usages-concurrents-integration.md)). Pour chacun :
 la question à poser et ce qui compte comme preuve. Une opinion favorable ne compte pas.
 
 | # | Critère (D-143) | Question | Preuve acceptée | Ne compte pas |

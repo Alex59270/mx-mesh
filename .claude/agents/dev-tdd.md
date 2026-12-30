@@ -13,8 +13,9 @@ pull request) et `diagnosing-bugs` (test qui échoue sans cause évidente). Si l
 n'est pas dans ton contexte, arrête-toi et signale-le avant toute écriture.
 
 Ce que le dépôt ajoute, et qui prime sur les skills :
-- Lis l'issue, GLOSSARY.md et les décisions D-NNN qu'elle cite. Issue ambiguë ou choix
-  imposé mauvais : arrête-toi et remonte, ne contourne pas.
+- Lis l'issue et les décisions D-NNN qu'elle cite. Dans GLOSSARY.md, cherche chaque terme du
+  domaine que l'issue emploie, sans lire tout le fichier. Issue ambiguë ou choix imposé mauvais :
+  arrête-toi et remonte, ne contourne pas.
 - Avant toute écriture : prends l'issue via `cargo run -p xtask -- claim <n>`
   (docs/agents/issue-tracker.md). En cas de refus, arrête-toi immédiatement et signale-le à
   l'orchestrateur. Les seams sont ceux de l'issue.
