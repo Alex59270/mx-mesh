@@ -1,5 +1,7 @@
 //! Mutation (#207, #260) : `mutants-diff.sh` et `mutants-full.sh` tirent la liste des crates de
-//! `xtask mutated-packages`, qui lit `CORE` et `MUTATION_EXTRA` de `xtask/src/rules.rs` (D-111).
+//! `xtask mutated-packages`, qui lit les listes de `xtask/src/rules.rs` (D-111). La campagne
+//! complète mute `CORE` et `MUTATION_EXTRA` ; le diff d'une PR (`--diff`) ajoute
+//! `MUTATION_DIFF_ONLY`.
 //! `CORE` ne change pas : `mx-store-mem` n'en fait pas partie, il est seulement muté.
 
 use std::fs;
@@ -49,8 +51,12 @@ fn mutated_of_rules() -> Vec<String> {
 }
 
 fn mutated_packages() -> Vec<String> {
+    packages_of(&["mutated-packages"])
+}
+
+fn packages_of(args: &[&str]) -> Vec<String> {
     let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .arg("mutated-packages")
+        .args(args)
         .output()
         .expect("lancement de xtask");
     assert!(output.status.success());
@@ -66,6 +72,20 @@ fn la_liste_de_mutation_est_le_core_plus_les_ajouts_de_rules_rs() {
     let listed = mutated_packages();
     assert!(listed.len() >= 11, "{listed:?}");
     assert_eq!(listed, mutated_of_rules());
+}
+
+#[test]
+fn la_sortie_sans_option_reste_la_liste_de_la_campagne_complete() {
+    let listed = mutated_packages();
+    assert_eq!(listed, mutated_of_rules());
+    assert!(!listed.iter().any(|name| name == "mx-node"), "{listed:?}");
+}
+
+#[test]
+fn la_liste_du_diff_est_la_liste_complete_plus_mx_node() {
+    let mut expected = mutated_packages();
+    expected.push("mx-node".to_owned());
+    assert_eq!(packages_of(&["mutated-packages", "--diff"]), expected);
 }
 
 #[test]
@@ -102,6 +122,58 @@ fn les_deux_scripts_lisent_la_liste_partagee_sans_la_recopier() {
             assert!(!text.contains(&quoted), "{script} recopie {name}");
         }
         assert!(!text.contains("\"mx-"), "{script} recopie un crate");
+    }
+}
+
+#[test]
+fn la_campagne_complete_ne_mute_pas_mx_node() {
+    let (ok, stdout, stderr) = run("scripts/mutants-full.sh", &["--dry-run"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("--package mx-core"), "{stdout}");
+    assert!(!stdout.contains("mx-node"), "{stdout}");
+}
+
+#[test]
+fn les_listes_de_mutation_ne_se_recoupent_pas() {
+    let diff_only = names_of("const MUTATION_DIFF_ONLY");
+    assert!(!diff_only.is_empty());
+    let mut names = mutated_of_rules();
+    names.extend(diff_only);
+    let count = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), count, "{names:?}");
+}
+
+#[test]
+fn chaque_nom_de_la_liste_du_diff_est_un_crate_du_workspace() {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
+        .current_dir(repository())
+        .output()
+        .expect("cargo metadata");
+    assert!(output.status.success());
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let members: Vec<&str> = metadata["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .filter_map(|package| package["name"].as_str())
+        .collect();
+    let listed = packages_of(&["mutated-packages", "--diff"]);
+    assert!(!listed.is_empty());
+    for name in listed {
+        assert!(members.contains(&name.as_str()), "{name} : {members:?}");
+    }
+}
+
+#[test]
+fn les_scripts_ne_recopient_pas_la_liste_du_diff() {
+    for script in ["scripts/mutants-diff.sh", "scripts/mutants-full.sh"] {
+        let text = read(script);
+        for name in names_of("const MUTATION_DIFF_ONLY") {
+            assert!(!text.contains(&name), "{script} recopie {name}");
+        }
     }
 }
 
@@ -187,9 +259,10 @@ fn diff_run(
     let cargo = format!(
         "#!/usr/bin/env sh\n\
          case \"$*\" in\n\
+         *\"mutated-packages --diff\"*) echo mx-core; echo mx-node ;;\n\
          *mutated-packages*) echo mx-core ;;\n\
          *--list*) printf '%s\\n' \"$*\" >>appels; printf '{listed}'; exit {list_status} ;;\n\
-         *) echo MUTATION ;;\n\
+         *) echo \"MUTATION $*\" ;;\n\
          esac\n"
     );
     fs::write(fake.join("cargo"), cargo).expect("faux cargo");
@@ -237,6 +310,28 @@ fn a_rust_change_without_any_mutant_is_announced_as_a_warning() {
         assert!(calls.contains("--package mx-core"), "{calls}");
         assert!(!calls.contains("--shard"), "{calls}");
     }
+}
+
+#[test]
+fn mutants_diff_passe_mx_node_a_cargo() {
+    let (ok, stdout, calls) = diff_run("mx-node", "a.rs", MUTANT, 0, None);
+    assert!(ok, "{stdout}");
+    let launched = stdout.lines().find(|line| line.starts_with("MUTATION"));
+    assert!(
+        launched.is_some_and(|line| line.contains("--package mx-node")),
+        "{stdout}"
+    );
+    assert!(calls.contains("--package mx-node"), "{calls}");
+}
+
+#[test]
+fn le_message_sans_mutant_cite_la_liste_du_diff() {
+    let (ok, stdout, _) = diff_run("message", "a.rs", "", 0, None);
+    assert!(ok, "{stdout}");
+    assert!(
+        stdout.contains("(crates mutés : mx-core mx-node)"),
+        "{stdout}"
+    );
 }
 
 /// Une seule annotation pour les huit parts, mais chaque journal le dit.

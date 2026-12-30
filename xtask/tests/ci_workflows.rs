@@ -857,3 +857,16 @@ fn mutation_and_the_other_ci_jobs_never_compile_the_zenoh_adapter() {
         assert!(!read(file).contains("--workspace"), "{file}");
     }
 }
+
+#[test]
+fn mutation_on_the_diff_never_compiles_the_zenoh_adapter() {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["mutated-packages", "--diff"])
+        .current_dir(repository())
+        .output()
+        .expect("xtask");
+    assert!(output.status.success());
+    let packages = String::from_utf8(output.stdout).expect("UTF-8");
+    assert!(packages.contains("mx-core"), "{packages}");
+    assert!(!packages.contains("zenoh"), "{packages}");
+}
