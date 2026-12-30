@@ -367,7 +367,8 @@ rustflags = [
   `LinkRestored` renvoie l'empreinte du registre, rend ses relances à un amorçage en attente, sinon
   ouvre une réconciliation sans attendre `sync_period`, et vide la file du lien dans la limite du
   crédit. Au plus une fois par seconde monotone et par lien ; une demande arrivée trop tôt est faite
-  par le premier `Tick` passé la seconde, à l'échéance de `next_deadline`. Avec la façade,
+  par le premier `Tick` passé la seconde, à l'échéance de `next_deadline`. La session neuve
+  garde l'attente de renvoi acquise et ses quatre renvois au plus (D-266). Avec la façade,
   `link_restored` (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
