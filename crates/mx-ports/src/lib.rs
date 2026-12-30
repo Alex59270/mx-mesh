@@ -812,6 +812,9 @@ pub enum LinkChange {
     Replaced,
     /// À relayer en `LinkDown`.
     Closed,
+    /// La session de lien a été renouvelée : ne relayer ni fermeture ni ouverture, mais signaler
+    /// au moteur le retour du lien (`LinkRestored`), qui relance l'échange sans rien jeter.
+    Renewed,
 }
 
 /// Transport dont les trames passent sous une session de lien, ouverte avec un voisin et que

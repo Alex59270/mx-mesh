@@ -291,14 +291,17 @@ fn replaced() -> (Handshake<Draws>, Handshake<Draws>, SessionId, SessionId) {
 }
 
 #[test]
-fn a_replaced_session_stays_readable_on_both_sides_until_a_data_frame() {
+fn a_replaced_session_stays_readable_on_both_sides_10_s_after_a_data_frame() {
     // Répondeur.
     let (_, mut b, old, new) = replaced();
     assert_eq!(b.previous(Millis(OPENED + 2)), Some(old));
     b.session_proven(Millis(OPENED + 3), FrameKind::Confirmation);
     assert_eq!(b.previous(Millis(OPENED + 4)), Some(old));
     b.session_proven(Millis(OPENED + 5), FrameKind::Data);
-    assert_eq!(b.previous(Millis(OPENED + 6)), None);
+    // Une donnée suivante ne repousse rien.
+    b.session_proven(Millis(OPENED + 5_000), FrameKind::Data);
+    assert_eq!(b.previous(Millis(OPENED + 5 + 9_999)), Some(old));
+    assert_eq!(b.previous(Millis(OPENED + 5 + 10_000)), None);
     assert_eq!(b.session(), Some(new));
     // Initiateur, dont la confirmation ouvre la session de lien.
     for (frame, kept) in [(FrameKind::Confirmation, true), (FrameKind::Data, false)] {
@@ -311,7 +314,7 @@ fn a_replaced_session_stays_readable_on_both_sides_until_a_data_frame() {
         let third = sent(a.receive(Millis(OPENED + 3), &answer).unwrap());
         b.receive(Millis(OPENED + 4), &third).unwrap();
         a.peer_confirmed(Millis(OPENED + 5), frame).unwrap();
-        assert_eq!(a.previous(Millis(OPENED + 6)), kept.then_some(old));
+        assert_eq!(a.previous(Millis(OPENED + 5 + 10_000)), kept.then_some(old));
     }
 }
 
@@ -407,16 +410,16 @@ fn the_kept_keys_read_a_frame_of_the_replaced_session_and_the_current_ones_do_no
         .unwrap()
         .write_message_with_additional_data(0, &[4], b"ancienne", &mut frame)
         .unwrap();
-    let read = |node: &mut Handshake<Draws>| {
+    let read = |node: &mut Handshake<Draws>, now| {
         let mut clear = [0; 16];
-        node.previous_transport(Millis(OPENED + 2))
+        node.previous_transport(Millis(now))
             .is_some_and(|keys| {
                 keys.read_message_with_additional_data(0, &[4], &frame[..written], &mut clear)
                     .is_ok()
             })
     };
     exchange(&mut a, &mut b, 0x70, Millis(OPENED + 1));
-    assert!(read(&mut b));
+    assert!(read(&mut b, OPENED + 2));
     assert_ne!(b.session(), Some(old));
     let mut clear = [0; 16];
     assert!(b
@@ -425,7 +428,8 @@ fn the_kept_keys_read_a_frame_of_the_replaced_session_and_the_current_ones_do_no
         .read_message_with_additional_data(0, &[4], &frame[..written], &mut clear)
         .is_err());
     b.session_proven(Millis(OPENED + 3), FrameKind::Data);
-    assert!(!read(&mut b));
+    assert!(read(&mut b, OPENED + 3 + 9_999));
+    assert!(!read(&mut b, OPENED + 3 + 10_000));
 }
 
 #[test]

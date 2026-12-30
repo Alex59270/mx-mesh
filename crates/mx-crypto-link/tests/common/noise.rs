@@ -82,6 +82,10 @@ pub(crate) struct Side {
 
 impl Side {
     pub(crate) fn new(index: usize, instance: u64) -> Self {
+        Self::with_timing(index, instance, HandshakeTiming::default())
+    }
+
+    pub(crate) fn with_timing(index: usize, instance: u64, timing: HandshakeTiming) -> Self {
         let draws = Draws {
             next: (instance << 32) + (u64::from(seed(index)) << 16),
             failing: Rc::default(),
@@ -92,7 +96,7 @@ impl Side {
             pipe.clone(),
             identity(index),
             id(1 - index),
-            HandshakeTiming::default(),
+            timing,
             draws,
             LinkBudget(1_232),
         )
@@ -158,7 +162,16 @@ impl Net {
     }
 
     pub(crate) fn opened_with(instance: u64) -> Self {
-        let mut net = Self::with_entropy(instance);
+        Self::with_entropy(instance).open()
+    }
+
+    pub(crate) fn opened_as(timing: HandshakeTiming) -> Self {
+        let sides = [0, 1].map(|side| Side::with_timing(side, 0, timing));
+        Self { sides, now: 0 }.open()
+    }
+
+    fn open(self) -> Self {
+        let mut net = self;
         net.run(20);
         assert!(net.agreed(), "pas de session commune");
         for side in &mut net.sides {

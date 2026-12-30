@@ -820,10 +820,10 @@ fn an_awaited_confirmation_is_resent_then_given_up() {
 }
 
 #[test]
-fn an_established_session_sends_nothing_by_itself() {
+fn an_established_session_sends_nothing_before_its_renewal() {
     let (mut a, mut b) = pair();
     complete(&mut a, &mut b, Millis(0));
-    for now in [0, 500, EXPIRY, u64::MAX] {
+    for now in [0, 500, EXPIRY, 86_399_999] {
         assert_eq!(a.poll(Millis(now)).unwrap(), Vec::new());
         assert_eq!(b.poll(Millis(now)).unwrap(), Vec::new());
     }
