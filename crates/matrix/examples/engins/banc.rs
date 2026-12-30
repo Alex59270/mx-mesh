@@ -88,8 +88,6 @@ pub(crate) struct Banc {
     pub(crate) poste: Option<NoeudSimule>,
     /// Millisecondes écoulées depuis [`DEPART`].
     pub(crate) ms: u64,
-    /// Les engins mesurent et écrivent leur position.
-    pub(crate) mesures: bool,
 }
 
 impl Drop for Banc {
@@ -117,7 +115,6 @@ impl Banc {
             engins: [None, None],
             poste: None,
             ms: 0,
-            mesures: true,
         };
         banc.engins = [Some(banc.engin(0)?), Some(banc.engin(1)?)];
         let liens = (0..2)
@@ -167,7 +164,7 @@ impl Banc {
             self.horloge_us.set(self.ms * 1_000);
             let t = self.heure();
             let maintenant = self.maintenant();
-            if self.mesures && self.ms.is_multiple_of(PERIODE_MS) {
+            if self.ms.is_multiple_of(PERIODE_MS) {
                 for engin in self.engins.iter_mut().flatten() {
                     engin.position(Position { t, lat: 1, lon: 2 })?;
                 }
