@@ -5887,7 +5887,7 @@ carte). « Avant » : `02fe1407`.
 | pic de pile, essai de profondeur (o) | 19 348 | 19 380 | +32 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
 
-## Relance automatique sur un lien IP (#670, D-260 amendée, 2026-12-30)
+## Relance automatique sur un lien IP (#670, D-269, 2026-12-30)
 
 `main` : `ac32df63`. Méthode : la tête de la PR. Essais **simulés ou en boucle locale, jetables**
 (non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel.
@@ -5943,6 +5943,22 @@ vérifiée : la première relance décale l'échange périodique et la seconde c
 écart n'atteignant pas le double du précédent. Sous pertes, le gain fond : l'échange relancé peut se
 perdre. Un voisin qui écrit toutes les 30 s échappe souvent à la détection.
 
+### Alerte `Flash` écrite après la requête perdue
+
+Deux moteurs, aller de 50 ms, sans perte, `sync_period` de 30 s. B écrit chaque seconde ; A n'écrit
+qu'une alerte `Flash`, 0,5 s avant la fin de la coupure. 60 phases (début de la coupure de 60 à
+89,5 s, pas de 0,5 s). Délai de la fin de la coupure à l'arrivée de l'alerte chez B. Essai jetable,
+`main` : `ac32df63`.
+
+| coupure | `main` médiane / max (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 14,9 / 29,7 | 0,7 / 29,2 |
+| 20 s | 14,9 / 29,7 | 14,4 / 29,2 |
+
+Aucune phase n'est plus lente qu'avec `main`. La relance renvoie telle quelle la requête restée sans
+réponse, avec l'empreinte `Flash` d'alors : quand cette requête précède l'alerte, l'alerte attend
+l'échange périodique.
+
 ### Octets émis
 
 Deux moteurs, une heure, `obs` de 40 o, sans perte, aller de 50 ms puis 1,2 s, voisin qui écrit
@@ -5965,8 +5981,8 @@ radio, où elle est éteinte. Convergence : S1 182 / 209 → 201 / 211 s (média
 convergence n'est pas vérifiée : ne pas s'en prévaloir.
 
 **Voisin hostile** (une obs valide rejouée selon tous les cycles de 1 à 3 écarts pris parmi 0,1, 1,
-3, 6, 12 et 24 s, 1 h) : 720 relances au plus, soit une toutes les 5 s, et 28 672 o émis contre
-5 213 sur `main`.
+3, 6, 12 et 24 s, 1 h) : 720 relances au plus, soit une toutes les 5 s en régime établi (à
+l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `main`.
 
 ### Classe 0 : Flash, pile et tas
 

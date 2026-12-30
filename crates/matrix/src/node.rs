@@ -12,6 +12,8 @@ use mx_ports::{
 };
 use mx_store_mem::MemStore;
 
+use crate::builder::NeighborSetting;
+
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
 const WRITES_PER_STEP: usize = 64;
@@ -205,16 +207,21 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         mut engine: NodeEngine<S>,
         adapter: A,
         transport: T,
-        neighbors: Vec<(NodeId, bool, bool)>,
+        neighbors: Vec<NeighborSetting>,
         frame_bytes: usize,
         notices: Vec<Notice>,
     ) -> Self {
         let neighbors = (0..)
             .map(LinkId)
             .zip(neighbors)
-            .map(|(link, (id, relay, restore))| {
-                engine.set_link_flash_relay(link, relay);
-                engine.set_link_auto_restore(link, restore);
+            .map(|(link, setting)| {
+                let NeighborSetting {
+                    id,
+                    flash_relay,
+                    auto_restore,
+                } = setting;
+                engine.set_link_flash_relay(link, flash_relay);
+                engine.set_link_auto_restore(link, auto_restore);
                 Neighbor {
                     link,
                     id,

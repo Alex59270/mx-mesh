@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use mx_core::{Hlc, Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBody,
-    FrameBudget, HostTime, LinkId, Output, ReleasedBytes,
+    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, EngineError, Event,
+    FrameBody, FrameBudget, HostTime, LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
@@ -477,4 +477,16 @@ fn a_revocation_written_during_a_cut_crosses_as_soon_as_one_side_reports_the_ret
             "coupure à {cut_at} ms, B leaf : {leaf}"
         );
     }
+}
+
+#[test]
+fn a_fingerprint_too_big_during_the_bootstrap_fails_at_the_next_resend_not_at_the_restoration() {
+    let mut engine = engine(EngineConfig::default());
+    link_up(&mut engine, 0);
+    engine.set_link_frame_budget(LINK, FrameBudget(1));
+    assert_eq!(restore(&mut engine, 2_000), Output::default());
+    assert_eq!(tick(&mut engine, 2_100), Output::default());
+    let now = after(30_000);
+    let error = engine.handle(Event::Tick { now }).expect_err("relance");
+    assert!(matches!(error, EngineError::Frame(_)), "{error:?}");
 }

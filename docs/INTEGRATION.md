@@ -1204,30 +1204,35 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   dans le dépôt. Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste
   le filet.
 - **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
-- **Appelez au retour, et non en boucle.** La borne d'une relance par voisin et par seconde
-  monotone empêche un flot, pas un surcoût : chaque relance rouvre l'échange, y compris pendant que
-  le rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
+- **Appelez au retour, et non en boucle.** La borne d'une relance par voisin et par seconde monotone
+  empêche un flot, pas un surcoût : chaque relance rouvre l'échange, y compris pendant que le
+  rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
   passer les octets émis, les deux sens réunis, de 186 à 333 Ko, et le rattrapage de 4,7 à 7,0 s.
   Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
   n'en faisant qu'une. **Quand l'aller du lien dépasse la seconde et que les deux côtés répètent
   l'appel, le rattrapage peut ne jamais aboutir** : chaque appel remplace la requête partie avant
-  que sa réponse arrive. Mesuré en simulation, les deux côtés appelant chaque seconde : bloqué à
-  1,2 s d'aller avec 20 `obs` par côté et à 5 s avec 5 ; à 1,5 s, 5 `obs` par côté arrivent. À 5 s,
-  rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui répète
-  ralentit sans bloquer.
-- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260). Une opération
-  que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au moins deux
-  fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait l'appel,
-  sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non remplacée. Un
-  lien radio ou non déclaré n'a pas cette relance. **Ce n'est pas toujours mieux que rien**, sur
-  des essais simulés jetables :
+  que sa réponse arrive. Mesuré en simulation, aller de 5 s, les deux côtés appelant chaque
+  seconde : rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui
+  répète ralentit sans bloquer.
+- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269). Une
+  opération que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au
+  moins deux fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait
+  l'appel, sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non
+  remplacée. Un lien radio ou non déclaré n'a pas cette relance. Une trame qui ne peut pas encore
+  être vérifiée, faute d'une référence (nom, parent) ou de son auteur, ne compte pas comme entendue.
+  **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
   - le gain est plus faible sous pertes ;
-  - il est presque nul pour une seconde coupure proche de la première : la référence est encore
-    l'écart de la première, et l'échange périodique fait seul le travail ;
+  - pour une seconde coupure proche de la première, la référence est encore l'écart de la
+    première : la médiane du délai de reprise est plus longue que sans relance dans 10 cas sur 48
+    (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
+  - la requête renvoyée est celle d'avant : une alerte `Flash` écrite après elle, pendant la
+    coupure, peut attendre l'échange périodique (simulé, coupure de 5 s : médiane 0,7 s, maximum
+    29,2 s ; de 20 s : 14,4 et 29,2 s ; jamais plus lent que sans relance) ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
-  - dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est plus long que sans
-    relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;
-  - qui rejoue une opération valide obtient au plus une relance toutes les 5 s.
+  - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
+    plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;
+  - qui rejoue une opération valide obtient au plus une relance par seconde, et 720 par heure ;
+    en régime établi une toutes les 5 s, davantage à l'ouverture du lien (à 3, 6 puis 11 s).
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
 - **Les révocations**, après une coupure des deux sens, partent au retour sur un seul appel, celui
   du côté qui a écrit. Mesuré sur deux moteurs, sans perte à latence nulle, une clé révoquée
