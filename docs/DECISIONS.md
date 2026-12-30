@@ -4574,7 +4574,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (utilisateur, 2026-12-24, issue #400) ; précise D-189 et D-183 ; corrigée
   et complétée par D-192 et D-193 ; amendée par D-202 ;
-  complétée par D-203
+  complétée par D-203 ; amendée par D-266
 - **Contexte** : deux causes, prouvées sur S1 et S2 (12 graines, configuration par défaut). (A)
   `sync_messages_per_tick` (16) faisait ignorer l'excédent d'une fenêtre de `Tick` : la session
   s'arrêtait, S1 convergeait 0 fois sur 12 (12 sur 12 sans plafond). (B) une trame de session
@@ -6703,3 +6703,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   lien à session doit écrire toutes les méthodes.
 - **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si le
   renouvellement (`#474`) en demande une autre.
+
+## D-266 : attente de renvoi d'une requête de réconciliation, plafonnée et réglable (#629)
+
+- **Statut** : acceptée (utilisateur, 2026-12-30, `#629`) ; amende D-190 (délai de 2 s à 120 s)
+- **Contexte** : l'attente doublait jusqu'à 120 s sur tous les liens. Sous pertes, un lien restait
+  vide : rattrapage de 2 000 `obs` en 6 702 s simulées à 9,6 kbit/s et 30 % de pertes, 386 s sur un
+  lien IP à 10 %. Mesures : `docs/RESULTATS.md`, section `#629`.
+- **Décision** : avec un aller-retour mesuré, le premier délai est 4 fois l'aller-retour, au moins
+  `sync_resend_min` (500 ms ; 2 s en classe 0), et l'attente doublée ne dépasse pas
+  `sync_resend_max_backoff` (4) fois ce délai. Les deux sont réglables. Sans mesure, départ à 2 s.
+  Restent fixes : 120 s au plus, quatre renvois au plus. Le format des trames ne change pas.
+- **Alternative écartée** : minimum à 200 ms (76 s au lieu de 115 s en IP à 10 %, mais +61 %
+  d'octets au lieu de +23 % sur 10 entités) ; minimum à 2 s (330 s) ; facteurs 2 et 3 (6 à 18 % plus
+  rapides à 30 % de pertes, mais revue 2 plus lente ou plus de trames refusées) ; plafond fixe de
+  10 s (ralentit S1).
+- **Conséquences** : rattrapages plus courts ; revue 5 (1 kbit/s) plus lente, 155 → 210 s, avec des
+  trames refusées ; plus d'octets sur certains liens. Patience totale avant abandon d'une requête :
+  15 fois le premier délai au lieu de 31. Un lien dont l'aller-retour saute subit des renvois
+  inutiles.
+- **On y revient si** : sur un lien réel, les octets d'un rattrapage dépassent de plus d'un quart
+  ceux obtenus à 2 s ; ou des sessions sont abandonnées alors que le pair répond.

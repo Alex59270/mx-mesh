@@ -5764,14 +5764,16 @@ MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc gardes
 
 L'attente avant renvoi doublait jusqu'à 120 s, sur tous les liens, et ne descendait pas sous 2 s.
 Elle est désormais plafonnée à 4 fois le délai tiré de l'aller-retour mesuré, et peut descendre à
-500 ms (2 s en classe 0).
+500 ms (2 s en classe 0) : D-266.
 
 ### Montage
 
 `mx-sim`, simulation déterministe, graines 1 à 30. « Avant » : `02fe1407`. « Après » : réglages par
-défaut (500 ms, facteur 4). Temps de convergence compté depuis le rétablissement du dernier lien,
-en secondes, médiane / p99 (le maximum à 30 graines). Octets : médiane des octets émis jusqu'au
-premier accord.
+défaut (500 ms, facteur 4). Temps de convergence compté depuis le rétablissement du dernier lien, en
+secondes, médiane / p99 (le maximum à 30 graines). Octets : médiane des octets émis jusqu'au premier
+accord. La médiane est le rang n/2 des valeurs triées, donc la plus haute des deux centrales à 30
+graines (`crates/mx-sim/examples/util/quantiles.rs`) ; leur moyenne donnerait par exemple 112 s au
+lieu de 115 pour IP `obs` à 10 %.
 
 - `S1`, `S2`, `canal` (`S2-garde-k2-9k6-burst-canal`), Meshtastic et `revue 1` à `revue 5` : les
   fichiers de `crates/mx-sim/scenarios/`, rejouables avec les clés `sync_resend_min_ms` et
@@ -5836,9 +5838,9 @@ deux côtés en long.
 La ligne à 2 000 ms est celle de la classe 0 pour l'attente de renvoi ; elle est mesurée avec le
 reste de la configuration par défaut, pas avec le profil entier.
 
-**Facteur**, avec un minimum de 200 ms ou de 2 s : 2 et 3 rattrapent 6 à 18 % plus vite à 30 % de
-pertes que 4, mais un facteur 2 à 200 ms fait passer la revue 2 de 0 à 139 s, et un facteur 3 refuse
-57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4.
+**Facteur.** À 30 % de pertes, les facteurs 2 et 3 rattrapent plus vite que 4 : de 6 à 18 % avec un
+minimum de 2 s, de 7 à 19 % avec 200 ms. Mais un facteur 2 à 200 ms fait passer la revue 2 de 0 à
+139 s, et un facteur 3 refuse 57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4.
 
 ### S3 sur 1 200 graines
 
@@ -5854,5 +5856,16 @@ perd.
 
 ### Limites
 
-Liens en duplex intégral hors canal partagé, aucun coût fixe par trame. Flash et pile de classe 0
-non mesurées après ce changement.
+Liens en duplex intégral hors canal partagé, aucun coût fixe par trame.
+
+### Classe 0 : Flash, pile et tas
+
+Mesurés sur `25992b26` avec `mesure-taille-classe0.sh` et `mesures-mcu.sh` (émulateur, pas de
+carte). « Avant » : `02fe1407`.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 444 584 | 444 808 | +224 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 340 | 22 404 | +64 |
+| pic de pile, essai de profondeur (o) | 19 348 | 19 380 | +32 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |

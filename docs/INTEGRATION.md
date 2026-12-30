@@ -184,7 +184,8 @@ l'aller-retour mesuré du lien, sans descendre sous `resend_min_ms` ni dépasser
 chaque renvoi, sans dépasser `resend_max_backoff` fois ce premier délai ni 120 s. Tant que rien
 n'est mesuré, le premier délai est de 2 s et le plafond de 120 s. Avec `NodeBuilder`, seules ces
 deux clés TOML les règlent ; qui construit le moteur lui-même pose `EngineConfig::sync_resend_min`
-et `sync_resend_max_backoff` (un minimum nul y compte pour 1 ms, au-delà de 120 s pour 120 s).
+et `sync_resend_max_backoff` (un minimum nul y compte pour 1 ms, au-delà de 120 s pour 120 s). Ces
+règles sont la décision D-266.
 
 | Votre lien | Ce qui compte | Quand changer |
 |---|---|---|
@@ -380,7 +381,7 @@ rustflags = [
   Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
   `next_deadline` annonce, quatre fois au plus (délai et réglages : « Régler le renvoi » ci-dessus,
-  D-190, #629).
+  D-190, D-266).
   `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale du
   seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
   réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame tient de

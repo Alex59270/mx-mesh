@@ -1449,7 +1449,7 @@ fn a_reply_ends_the_wait_and_a_finished_session_leaves_nothing_to_resend() {
 }
 
 #[test]
-fn the_delay_follows_the_measured_round_trip_between_two_seconds_and_the_backoff() {
+fn the_delay_is_four_times_the_smoothed_round_trip() {
     let (mut engine, handles, first) = silent_peer();
     endless_session(&handles);
     let reply = answer_to(&first);
