@@ -12,6 +12,9 @@ use redb::{BackendError, Builder, Database, StorageBackend};
 
 use crate::RedbOpenError;
 
+/// Cache de `redb`, à la place de son 1 Gio par défaut.
+pub(crate) const CACHE_BYTES: usize = 16 * 1024 * 1024;
+
 /// Écriture retenue, dans l'ordre où `redb` l'a demandée.
 #[derive(Debug)]
 enum Change {
@@ -70,6 +73,7 @@ impl Gate {
     pub(crate) fn database(&self, check: bool) -> Result<Database, redb::Error> {
         let mut builder = Builder::new();
         builder.set_check_integrity_on_open(check);
+        builder.set_cache_size(CACHE_BYTES);
         Ok(builder.create_with_backend(self.clone())?)
     }
 

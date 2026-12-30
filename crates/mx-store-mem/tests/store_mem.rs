@@ -285,3 +285,30 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn len_counts_the_operations_held() {
+    let author = contract::signer(1);
+    let write =
+        |entity, ms| contract::verified(&author, entity, Vec::new(), contract::hlc(ms), b"v");
+    let (state, obs) = ("/t1/c1/state/track/a", "/t1/c1/obs/pos/a");
+    let mut store = MemStore::new();
+    assert!(store.is_empty());
+    assert_eq!(store.len(), 0);
+
+    store.insert(write(state, 1)).expect("state");
+    store.insert(write(state, 1)).expect("doublon");
+    store.insert(write(state, 2)).expect("second state");
+    store.insert(write(obs, 4)).expect("obs");
+    assert_eq!(store.len(), 3);
+    store.insert(write(obs, 5)).expect("obs qui supplante");
+    store.insert(write(obs, 3)).expect("obs supplantée");
+    assert_eq!(store.len(), 3);
+
+    let entity = obs.parse().expect("nom");
+    store.remove_obs(&entity).expect("retrait");
+    assert_eq!(store.len(), 2);
+    store.remove_obs(&entity).expect("retrait sans obs");
+    assert_eq!(store.len(), 2);
+    assert!(!store.is_empty());
+}

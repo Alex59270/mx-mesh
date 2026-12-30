@@ -13,7 +13,7 @@ use mx_core::{
 };
 use mx_crypto::{op_id, open_proof, seal, seal_batch, seal_batch_proof, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store, StoreError};
-use mx_store_redb::{Arrival, RedbOpenError, RedbStore, SchemaVersion};
+use mx_store_redb::{Arrival, FileSize, RedbOpenError, RedbStore, SchemaVersion};
 use redb::{
     Database, MultimapTableDefinition, ReadableDatabase, ReadableTable, TableDefinition,
     TableHandle,
@@ -759,4 +759,45 @@ fn a_removal_or_a_replacement_is_not_in_the_file_before_the_commit() {
 #[test]
 fn a_committed_removal_or_replacement_is_in_the_file() {
     a_removal_or_a_replacement_waits_for_the_commit(true);
+}
+
+#[test]
+fn len_counts_the_operations_across_a_removal_and_a_reopening() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let mut store = open(&path);
+    assert!(store.is_empty());
+    for op in [verified(STATE, 1), verified(OBS, 2), verified(OBS, 3)] {
+        store.insert(op).expect("insertion");
+    }
+    assert_eq!(store.len(), 2);
+    store.commit().expect("validation");
+    drop(store);
+
+    let mut store = open(&path);
+    assert_eq!(store.len(), 2);
+    store
+        .remove_obs(&OBS.parse().expect("nom"))
+        .expect("retrait");
+    assert_eq!(store.len(), 1);
+    assert!(!store.is_empty());
+}
+
+#[test]
+fn file_size_is_that_of_the_file_and_moves_only_at_a_commit() {
+    let scratch = Scratch::new();
+    let path = scratch.path();
+    let on_disk = || std::fs::metadata(&path).expect("fichier").len();
+    let mut store = open(&path);
+    let empty = store.file_size().expect("taille");
+    assert_eq!(empty, FileSize(on_disk()));
+
+    for ms in 0..5_000 {
+        store.insert(verified(STATE, ms)).expect("insertion");
+    }
+    assert_eq!(store.file_size(), Ok(empty), "rien n'est encore validé");
+    store.commit().expect("validation");
+    let full = store.file_size().expect("taille");
+    assert_eq!(full, FileSize(on_disk()));
+    assert!(full > empty, "{full:?} {empty:?}");
 }
