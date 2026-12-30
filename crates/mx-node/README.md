@@ -1,7 +1,7 @@
 # mx-node
 
 Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
-les clés et les droits qu'il désigne, crée les fichiers d'un essai à deux nœuds et, sous Linux,
+les clés et les droits qu'il désigne, crée les fichiers d'un essai de deux à cinq nœuds en chaîne et, sous Linux,
 lance le nœud : un lien par voisin, journal, serveur TAK, jusqu'à un arrêt demandé.
 
 ## Limites, à lire avant de s'en servir
@@ -16,9 +16,11 @@ lance le nœud : un lien par voisin, journal, serveur TAK, jusqu'à un arrêt de
   rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
   d'époque : les objets que les autres nœuds n'ont pas sont alors perdus, et les révocations
   oubliées (L-33 de `docs/LIMITES.md`).
-- **En pratique, deux nœuds encore.** La configuration accepte plusieurs voisins (`[[link]]`), mais
-  `create` n'en prépare que deux et aucune commande n'ajoute un nœud au fichier des droits (#606).
-  La transmission au-delà d'un voisin direct n'a pas été essayée.
+- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud au fichier des
+  droits d'un essai : le recréer avec le bon nombre.
+- **Au-delà d'un voisin direct, c'est lent.** Une position peut mettre jusqu'à 90 s pour traverser la
+  chaîne de cinq (calculé, sans perte). Essayé en boucle locale au temps simulé, pas sur cinq
+  machines.
 - **1 024 objets TAK** suivis au plus. Une fois ce nombre atteint, tout objet neuf est refusé, sur
   tous les nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
 - Rien n'est supprimé sur un serveur TAK avant le `stale` de l'objet, retrait compris.
@@ -214,7 +216,7 @@ cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 ## Commandes
 
 ```text
-mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
+mx-node create <dossier> <théâtre> <cellule> [nombre]  crée un essai de 2 à 5 nœuds en chaîne
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
@@ -232,26 +234,35 @@ commande inconnue.
 Sous Linux ou un autre Unix (ailleurs, la commande refuse) :
 
 ```sh
-mx-node create essai t1 c1
+mx-node create essai t1 c1       # deux nœuds, `a` et `b`
+mx-node create chaine t1 c1 5    # cinq nœuds, `a` à `e`
 ```
 
 Théâtre et cellule : lettres minuscules, chiffres, `_` et `-`, 5 caractères au plus à eux deux.
-Le dossier doit être vide ou absent : rien n'est écrasé. Si la commande échoue en écrivant,
-supprimer le dossier et recommencer.
+`nombre` va de 2 à 5, 2 sans lui. Le dossier doit être vide ou absent : rien n'est écrasé. Si la
+commande échoue en écrivant, supprimer le dossier et recommencer.
 
 ```text
 essai/admin/anchor.key                          clé d'administration : à garder hors des nœuds
 essai/a/{node.toml, identity.key, rights.toml, link.key}  à donner à la première machine
 essai/b/{node.toml, identity.key, rights.toml, link.key}  à donner à la seconde
+chaine/{admin, a, b, c, d, e}                   à cinq nœuds : de même, un dossier par nœud
 ```
 
-La commande affiche la clé publique de `a` et de `b`, et `check` celle du nœud jugé.
-`link.key` est la même dans les deux dossiers : c'est la clé partagée du lien. Les adresses créées
-sont en boucle locale (`a` écoute sur 7400, `b` sur 7401) : sur deux machines, remplacer
-`link.listen` et `link.remote`.
+La commande affiche la clé publique de chaque nœud, et `check` celle du nœud jugé. `link.key` et
+`rights.toml` sont les mêmes dans tous les dossiers.
 
-Copier `a` et `b` en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
+**En chaîne** : `a` est relié à `b`, `b` à `a` et `c`, et ainsi de suite jusqu'au dernier ; aucun
+nœud n'est relié à un autre que ses voisins. Un nœud du milieu arrêté coupe la chaîne. Un bout a une
+table `[link]`, un nœud du milieu deux tables `[[link]]`.
+
+Les adresses créées sont en boucle locale, un port par bout de lien : entre `a` et `b`, 7400 côté `a`
+et 7401 côté `b` ; entre `b` et `c`, 7402 et 7403 ; puis 7404 et 7405, 7406 et 7407. Sur plusieurs
+machines, remplacer chaque `link.listen` et `link.remote`.
+
+Copier chaque dossier en gardant les droits d'accès (`scp -rp`, `rsync -a`), sinon faire
 `chmod 600 identity.key link.key` et `chmod go-w node.toml rights.toml`.
+
 La clé d'administration signe les droits : qui la détient peut tout ouvrir. Aucun nœud ne la lit ;
 la ranger ailleurs, hors ligne.
 
