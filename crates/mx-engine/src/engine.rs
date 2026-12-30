@@ -51,6 +51,7 @@ use crate::resolver::EngineResolver;
 use registry_link::RegistryLink;
 use sync::SyncSchedule;
 
+mod cut_parents;
 mod registry_link;
 mod relay;
 mod sync;
@@ -1996,7 +1997,7 @@ impl<
         let parents = match class {
             DataClass::Obs => Vec::new(),
             DataClass::State if write.entity.cell() == RESERVED_CELL => Vec::new(),
-            DataClass::State => self.store.heads(&write.entity)?,
+            DataClass::State => self.parents_to_cite(&write.entity)?,
             DataClass::Order => return Err(EngineError::UnsupportedClass(class)),
         };
         let short = self.names.short_name_use(&write.entity);

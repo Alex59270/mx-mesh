@@ -6,6 +6,7 @@ mod clock;
 mod clock_guard;
 mod compressed;
 mod custody;
+mod cut_parents;
 mod emit;
 mod equivocation;
 mod flash_relay;
