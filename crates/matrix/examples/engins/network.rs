@@ -14,7 +14,7 @@ use matrix::ports::{Destination, Frame, Signer as _, Transport, TransportError};
 use mx_crypto_link::{Entropy, EntropyError, KeyId, LinkBudget, LinkPeers, Psk, XChaChaPskLink};
 use mx_transport_udp::DEFAULT_PAYLOAD;
 
-pub(crate) type Resultat<T> = Result<T, Box<dyn Error>>;
+pub(crate) type AppResult<T> = Result<T, Box<dyn Error>>;
 
 pub(crate) const THEATRE: &str = "t1";
 /// Le plus grand contenu émis, un segment de trace de 5 s (808 octets), y tient ; et le budget
@@ -33,7 +33,7 @@ impl Entropy for Urandom {
     }
 }
 
-fn secret() -> Resultat<[u8; 32]> {
+fn secret() -> AppResult<[u8; 32]> {
     let mut bytes = [0; 32];
     Urandom.fill(&mut bytes).map_err(|_| "aléa indisponible")?;
     Ok(bytes)
@@ -41,126 +41,123 @@ fn secret() -> Resultat<[u8; 32]> {
 
 /// Un nœud : sa clé (fichier de 32 octets, comme en production) et son journal.
 #[derive(Debug, Clone)]
-pub(crate) struct Identite {
-    pub(crate) nom: &'static str,
+pub(crate) struct Identity {
+    pub(crate) name: &'static str,
     pub(crate) id: NodeId,
-    pub(crate) cle: PathBuf,
+    pub(crate) key: PathBuf,
     pub(crate) journal: PathBuf,
 }
 
 /// Ce que la mise en service distribue : les identités, le registre et une clé par lien.
 #[derive(Debug, Clone)]
-pub(crate) struct Flotte {
-    pub(crate) engins: [Identite; 2],
-    pub(crate) poste: Identite,
-    pub(crate) registre: Registry,
-    cles_de_lien: [[u8; 32]; 2],
+pub(crate) struct Fleet {
+    pub(crate) vehicles: [Identity; 2],
+    pub(crate) station: Identity,
+    pub(crate) registry: Registry,
+    link_keys: [[u8; 32]; 2],
 }
 
-impl Flotte {
+impl Fleet {
     /// Tire les clés et écrit dans `dir` ce que chaque nœud garde. La clé d'administration
     /// signe le registre puis est jetée : aucun nœud ne la détient.
-    pub(crate) fn provisionner(dir: &Path, maintenant_ms: u64) -> Resultat<Self> {
+    pub(crate) fn provision(dir: &Path, now_ms: u64) -> AppResult<Self> {
         let admin = Ed25519Signer::from_seed(secret()?);
-        let mut registre = Registry::new(THEATRE, [admin.public_key()])?;
-        let tout: EntityPrefix = "".parse()?;
-        let date = Hlc::from_raw(maintenant_ms << 16);
-        let mut identite = |nom: &'static str| -> Resultat<Identite> {
-            let graine = secret()?;
-            let cle = dir.join(format!("{nom}.key"));
-            ecrire_prive(&cle, &graine)?;
-            let publique = Ed25519Signer::from_seed(graine).public_key();
-            for contenu in [
-                mx_registry::enrolment(THEATRE, &publique)?,
-                mx_registry::acl_grant(THEATRE, &publique, &tout)?,
+        let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
+        let everything: EntityPrefix = "".parse()?;
+        let date = Hlc::from_raw(now_ms << 16);
+        let mut identity = |name: &'static str| -> AppResult<Identity> {
+            let seed = secret()?;
+            let key = dir.join(format!("{name}.key"));
+            write_private(&key, &seed)?;
+            let public = Ed25519Signer::from_seed(seed).public_key();
+            for payload in [
+                mx_registry::enrolment(THEATRE, &public)?,
+                mx_registry::acl_grant(THEATRE, &public, &everything)?,
             ] {
-                registre.admit(&signer(contenu, &admin, date)?)?;
+                registry.admit(&sign(payload, &admin, date)?)?;
             }
-            Ok(Identite {
-                nom,
-                id: NodeId(publique.0),
-                cle,
-                journal: dir.join(format!("{nom}.redb")),
+            Ok(Identity {
+                name,
+                id: NodeId(public.0),
+                key,
+                journal: dir.join(format!("{name}.redb")),
             })
         };
-        let engins = [identite("a")?, identite("b")?];
-        let poste = identite("poste")?;
+        let vehicles = [identity("a")?, identity("b")?];
+        let station = identity("poste")?;
         Ok(Self {
-            engins,
-            poste,
-            registre,
-            cles_de_lien: [secret()?, secret()?],
+            vehicles,
+            station,
+            registry,
+            link_keys: [secret()?, secret()?],
         })
     }
 
-    /// Le lien chiffré entre l'engin `engin` (0 ou 1) et le poste, vu de `local`.
-    pub(crate) fn chiffrer<T: Transport>(
+    /// Le lien chiffré entre l'engin `vehicle` (0 ou 1) et le poste, vu de `local`.
+    pub(crate) fn encrypt<T: Transport>(
         &self,
-        engin: usize,
+        vehicle: usize,
         local: NodeId,
-        voisin: NodeId,
-        brut: T,
-    ) -> Resultat<XChaChaPskLink<T>> {
-        let cle = self.cles_de_lien.get(engin).ok_or("engin inconnu")?;
+        neighbor: NodeId,
+        raw: T,
+    ) -> AppResult<XChaChaPskLink<T>> {
+        let key = self.link_keys.get(vehicle).ok_or("engin inconnu")?;
         Ok(XChaChaPskLink::open(
-            brut,
-            LinkPeers {
-                local,
-                neighbor: voisin,
-            },
+            raw,
+            LinkPeers { local, neighbor },
             KeyId::try_from(1)?,
-            &Psk::new(*cle),
+            &Psk::new(*key),
             LinkBudget(DEFAULT_PAYLOAD),
             &mut Urandom,
         )?)
     }
 }
 
-fn ecrire_prive(chemin: &Path, octets: &[u8]) -> Resultat<()> {
+fn write_private(path: &Path, bytes: &[u8]) -> AppResult<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(chemin)?, octets)?;
+    std::io::Write::write_all(&mut options.open(path)?, bytes)?;
     Ok(())
 }
 
-fn signer(
-    (entite, contenu): (EntityName, Vec<u8>),
+fn sign(
+    (entity, payload): (EntityName, Vec<u8>),
     admin: &Ed25519Signer,
     date: Hlc,
-) -> Resultat<VerifiedOp> {
+) -> AppResult<VerifiedOp> {
     let op = Operation::new(
-        entite,
+        entity,
         Vec::new(),
         date,
         admin.public_key(),
         Priority::Flash,
-        contenu,
+        payload,
     )?;
     Ok(open(seal(&op, admin)?)?)
 }
 
 /// Les liens d'un nœud, un par voisin : `matrix::Node` ne prend qu'un `Transport`.
 #[derive(Debug)]
-pub(crate) struct Liens<T> {
-    liens: Vec<(NodeId, T)>,
-    tour: usize,
+pub(crate) struct Links<T> {
+    links: Vec<(NodeId, T)>,
+    turn: usize,
 }
 
-impl<T> Liens<T> {
-    pub(crate) fn new(liens: Vec<(NodeId, T)>) -> Self {
-        Self { liens, tour: 0 }
+impl<T> Links<T> {
+    pub(crate) fn new(links: Vec<(NodeId, T)>) -> Self {
+        Self { links, turn: 0 }
     }
 
-    pub(crate) fn voisins(&self) -> Vec<NodeId> {
-        self.liens.iter().map(|(id, _)| *id).collect()
+    pub(crate) fn neighbors(&self) -> Vec<NodeId> {
+        self.links.iter().map(|(id, _)| *id).collect()
     }
 }
 
-impl<T: Transport> Transport for Liens<T> {
+impl<T: Transport> Transport for Links<T> {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        self.liens
+        self.links
             .iter_mut()
             .find(|(id, _)| *to == Destination::Peer(*id))
             .ok_or(TransportError::Unreachable)?
@@ -169,10 +166,10 @@ impl<T: Transport> Transport for Liens<T> {
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        for _ in 0..self.liens.len() {
-            self.tour = (self.tour + 1) % self.liens.len();
-            if let Some(recu) = self.liens.get_mut(self.tour)?.1.poll_recv() {
-                return Some(recu);
+        for _ in 0..self.links.len() {
+            self.turn = (self.turn + 1) % self.links.len();
+            if let Some(received) = self.links.get_mut(self.turn)?.1.poll_recv() {
+                return Some(received);
             }
         }
         None
@@ -181,23 +178,23 @@ impl<T: Transport> Transport for Liens<T> {
 
 /// Une coupure provoquée par l'essai : tant qu'elle dure, rien ne part et rien n'arrive.
 #[derive(Debug)]
-pub(crate) struct Coupable<T> {
-    pub(crate) lien: T,
-    pub(crate) coupe: Rc<Cell<bool>>,
+pub(crate) struct Cuttable<T> {
+    pub(crate) link: T,
+    pub(crate) cut: Rc<Cell<bool>>,
 }
 
-impl<T: Transport> Transport for Coupable<T> {
+impl<T: Transport> Transport for Cuttable<T> {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        if self.coupe.get() {
+        if self.cut.get() {
             return Ok(());
         }
-        self.lien.send(to, frame)
+        self.link.send(to, frame)
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        while let Some(recu) = self.lien.poll_recv() {
-            if !self.coupe.get() {
-                return Some(recu);
+        while let Some(received) = self.link.poll_recv() {
+            if !self.cut.get() {
+                return Some(received);
             }
         }
         None

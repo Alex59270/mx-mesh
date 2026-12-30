@@ -14,214 +14,222 @@ use matrix::HostTime;
 use mx_crypto_link::XChaChaPskLink;
 use mx_transport_udp::UdpTransport;
 
-use crate::noeud::{Noeud, Position, Trace};
-use crate::reseau::{Coupable, Flotte, Identite, Liens, Resultat};
+use crate::fleet_node::{FleetNode, Position, Trace};
+use crate::network::{AppResult, Cuttable, Fleet, Identity, Links};
 
 /// Segments d'une seconde, au lieu des cinq d'un usage réel, pour qu'il en passe quelques-uns.
 const TRACE: Trace = Trace {
-    positions_par_segment: 10,
-    anneau: 240,
+    positions_per_segment: 10,
+    ring: 240,
 };
 
 /// Instants de la démonstration, en millisecondes depuis son départ.
-const COUPURE: u64 = 1_500;
-const ALERTES: u64 = 2_000;
-const ARRET: u64 = 2_500;
-const REPRISE: u64 = 3_000;
-const RETOUR: u64 = 4_000;
-const FIN: u64 = 6_000;
+const CUT_AT: u64 = 1_500;
+const ALERTS_AT: u64 = 2_000;
+const CRASH_AT: u64 = 2_500;
+const RESTART_AT: u64 = 3_000;
+const RESTORE_AT: u64 = 4_000;
+const END_AT: u64 = 6_000;
 
-type NoeudUdp = Noeud<Liens<Coupable<XChaChaPskLink<UdpTransport>>>>;
+type UdpNode = FleetNode<Links<Cuttable<XChaChaPskLink<UdpTransport>>>>;
 
 /// Ce que le poste a à la fin.
 #[derive(Debug, Default)]
-pub(crate) struct Bilan {
+pub(crate) struct Report {
     /// Alertes au poste, et alertes émises pendant la coupure.
-    pub(crate) alertes: [usize; 2],
+    pub(crate) alerts: [usize; 2],
     /// Positions de la coupure rendues par la trace, et positions mesurées pendant elle.
     pub(crate) trace: [usize; 2],
     /// Âge de la position courante de chaque engin au poste, en millisecondes.
     pub(crate) age_ms: [u64; 2],
-    pub(crate) refus: usize,
+    pub(crate) rejected: usize,
 }
 
-impl fmt::Display for Bilan {
+impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [[alertes, emises], [rendues, mesurees]] = [self.alertes, self.trace];
+        let [[alerts, emitted], [returned, measured]] = [self.alerts, self.trace];
         let [a, b] = self.age_ms;
-        writeln!(f, "alertes de la coupure au poste : {alertes} sur {emises}")?;
+        writeln!(f, "alertes de la coupure au poste : {alerts} sur {emitted}")?;
         writeln!(
             f,
             "âge de la position courante au poste : a {a} ms, b {b} ms"
         )?;
         writeln!(
             f,
-            "trace de la coupure au poste : {rendues} positions sur {mesurees}"
+            "trace de la coupure au poste : {returned} positions sur {measured}"
         )?;
-        write!(f, "écritures refusées : {}", self.refus)
+        write!(f, "écritures refusées : {}", self.rejected)
     }
 }
 
 /// Une paire de sockets par lien : côté engin, côté poste.
 struct Sockets {
-    engin: SocketAddr,
-    poste: SocketAddr,
+    vehicle: SocketAddr,
+    station: SocketAddr,
 }
 
-fn lien_udp(
-    flotte: &Flotte,
-    engin: usize,
-    (local, ecoute): (NodeId, UdpSocket),
-    (voisin, distante): (NodeId, SocketAddr),
-    coupe: &Rc<Cell<bool>>,
-) -> Resultat<Coupable<XChaChaPskLink<UdpTransport>>> {
-    let udp = UdpTransport::from_socket(ecoute, distante, voisin)?;
-    Ok(Coupable {
-        lien: flotte.chiffrer(engin, local, voisin, udp)?,
-        coupe: coupe.clone(),
+fn udp_link(
+    fleet: &Fleet,
+    vehicle: usize,
+    (local, socket): (NodeId, UdpSocket),
+    (neighbor, remote): (NodeId, SocketAddr),
+    cut: &Rc<Cell<bool>>,
+) -> AppResult<Cuttable<XChaChaPskLink<UdpTransport>>> {
+    let udp = UdpTransport::from_socket(socket, remote, neighbor)?;
+    Ok(Cuttable {
+        link: fleet.encrypt(vehicle, local, neighbor, udp)?,
+        cut: cut.clone(),
     })
 }
 
-fn noeud(
-    flotte: &Flotte,
-    moi: &Identite,
-    liens: Liens<Coupable<XChaChaPskLink<UdpTransport>>>,
-) -> Resultat<NoeudUdp> {
-    let voisins = liens.voisins();
-    Noeud::assembler(flotte, moi, liens, &voisins, TRACE)
+fn fleet_node(
+    fleet: &Fleet,
+    me: &Identity,
+    links: Links<Cuttable<XChaChaPskLink<UdpTransport>>>,
+) -> AppResult<UdpNode> {
+    let neighbors = links.neighbors();
+    FleetNode::assemble(fleet, me, links, &neighbors, TRACE)
 }
 
-fn unix_ms() -> Resultat<u64> {
-    let depuis = SystemTime::now().duration_since(UNIX_EPOCH)?;
-    Ok(u64::try_from(depuis.as_millis())?)
+fn unix_ms() -> AppResult<u64> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(u64::try_from(since.as_millis())?)
 }
 
 /// Joue la démonstration dans `dir`, qui reçoit les clés et les journaux.
-pub(crate) fn jouer(dir: &Path) -> Resultat<Bilan> {
+pub(crate) fn run(dir: &Path) -> AppResult<Report> {
     std::fs::create_dir_all(dir)?;
-    let flotte = Flotte::provisionner(dir, unix_ms()?)?;
-    let coupe: Rc<Cell<bool>> = Rc::default();
-    let poste_id = flotte.poste.id;
+    let fleet = Fleet::provision(dir, unix_ms()?)?;
+    let cut: Rc<Cell<bool>> = Rc::default();
+    let station_id = fleet.station.id;
 
-    let mut adresses = Vec::new();
-    let mut liens_engins = Vec::new();
-    let mut liens_poste = Vec::new();
-    for (i, moi) in flotte.engins.iter().enumerate() {
-        let cote_engin = UdpSocket::bind("127.0.0.1:0")?;
-        let cote_poste = UdpSocket::bind("127.0.0.1:0")?;
+    let mut addresses = Vec::new();
+    let mut vehicle_nodes = Vec::new();
+    let mut station_links = Vec::new();
+    for (i, me) in fleet.vehicles.iter().enumerate() {
+        let vehicle_socket = UdpSocket::bind("127.0.0.1:0")?;
+        let station_socket = UdpSocket::bind("127.0.0.1:0")?;
         let sockets = Sockets {
-            engin: cote_engin.local_addr()?,
-            poste: cote_poste.local_addr()?,
+            vehicle: vehicle_socket.local_addr()?,
+            station: station_socket.local_addr()?,
         };
-        let engin = lien_udp(
-            &flotte,
+        let vehicle = udp_link(
+            &fleet,
             i,
-            (moi.id, cote_engin),
-            (poste_id, sockets.poste),
-            &coupe,
+            (me.id, vehicle_socket),
+            (station_id, sockets.station),
+            &cut,
         )?;
-        let poste = lien_udp(
-            &flotte,
+        let station = udp_link(
+            &fleet,
             i,
-            (poste_id, cote_poste),
-            (moi.id, sockets.engin),
-            &coupe,
+            (station_id, station_socket),
+            (me.id, sockets.vehicle),
+            &cut,
         )?;
-        liens_engins.push(noeud(&flotte, moi, Liens::new(vec![(poste_id, engin)]))?);
-        liens_poste.push((moi.id, poste));
-        adresses.push(sockets);
+        vehicle_nodes.push(fleet_node(
+            &fleet,
+            me,
+            Links::new(vec![(station_id, vehicle)]),
+        )?);
+        station_links.push((me.id, station));
+        addresses.push(sockets);
     }
-    let mut engins: Vec<Option<NoeudUdp>> = liens_engins.into_iter().map(Some).collect();
-    let mut poste = noeud(&flotte, &flotte.poste, Liens::new(liens_poste))?;
+    let mut vehicles: Vec<Option<UdpNode>> = vehicle_nodes.into_iter().map(Some).collect();
+    let mut station = fleet_node(&fleet, &fleet.station, Links::new(station_links))?;
 
-    let depart = Instant::now();
-    let (mut prochaine_mesure, mut dates_coupure) = (0, Vec::new());
-    let (mut alertes, mut arretes, mut repris, mut revenu) = (Vec::new(), false, false, false);
+    let start = Instant::now();
+    let (mut next_measure, mut cut_dates) = (0, Vec::new());
+    let (mut alerts, mut crashed, mut restarted, mut restored) = (Vec::new(), false, false, false);
     loop {
-        let ms = u64::try_from(depart.elapsed().as_millis())?;
-        if ms >= FIN {
+        let ms = u64::try_from(start.elapsed().as_millis())?;
+        if ms >= END_AT {
             break;
         }
-        let maintenant = HostTime::new(UnixMillis(unix_ms()?), Millis(ms));
-        coupe.set((COUPURE..RETOUR).contains(&ms));
-        if ms >= ALERTES && alertes.is_empty() {
-            for (engin, texte) in engins.iter_mut().flatten().zip(["obstacle", "batterie"]) {
-                engin.alerte(maintenant.unix.0, texte)?;
-                alertes.push(maintenant.unix.0);
+        let now = HostTime::new(UnixMillis(unix_ms()?), Millis(ms));
+        cut.set((CUT_AT..RESTORE_AT).contains(&ms));
+        if ms >= ALERTS_AT && alerts.is_empty() {
+            for (vehicle, text) in vehicles.iter_mut().flatten().zip(["obstacle", "batterie"]) {
+                vehicle.alert(now.unix.0, text)?;
+                alerts.push(now.unix.0);
             }
         }
-        if ms >= ARRET && !arretes {
+        if ms >= CRASH_AT && !crashed {
             // Sans arrêt propre, comme une coupure de courant : le segment en cours est perdu.
-            engins[1] = None;
-            arretes = true;
+            vehicles[1] = None;
+            crashed = true;
         }
-        if ms >= REPRISE && !repris {
-            let moi = &flotte.engins[1];
-            let ecoute = UdpSocket::bind(adresses[1].engin)?;
-            let lien = lien_udp(
-                &flotte,
+        if ms >= RESTART_AT && !restarted {
+            let me = &fleet.vehicles[1];
+            let socket = UdpSocket::bind(addresses[1].vehicle)?;
+            let link = udp_link(
+                &fleet,
                 1,
-                (moi.id, ecoute),
-                (poste_id, adresses[1].poste),
-                &coupe,
+                (me.id, socket),
+                (station_id, addresses[1].station),
+                &cut,
             )?;
-            engins[1] = Some(noeud(&flotte, moi, Liens::new(vec![(poste_id, lien)]))?);
-            repris = true;
+            vehicles[1] = Some(fleet_node(
+                &fleet,
+                me,
+                Links::new(vec![(station_id, link)]),
+            )?);
+            restarted = true;
         }
-        if ms >= RETOUR && !revenu {
+        if ms >= RESTORE_AT && !restored {
             // mx ne détecte pas le retour d'un lien : c'est à l'hôte de le dire.
-            for (engin, moi) in engins.iter_mut().zip(&flotte.engins) {
-                if let Some(engin) = engin {
-                    engin.lien_revenu(poste_id)?;
+            for (vehicle, me) in vehicles.iter_mut().zip(&fleet.vehicles) {
+                if let Some(vehicle) = vehicle {
+                    vehicle.link_restored(station_id)?;
                 }
-                poste.lien_revenu(moi.id)?;
+                station.link_restored(me.id)?;
             }
-            revenu = true;
+            restored = true;
         }
-        if ms >= prochaine_mesure {
-            prochaine_mesure += 100;
-            for engin in engins.iter_mut().flatten() {
-                engin.position(Position {
-                    t: maintenant.unix.0,
+        if ms >= next_measure {
+            next_measure += 100;
+            for vehicle in vehicles.iter_mut().flatten() {
+                vehicle.position(Position {
+                    t: now.unix.0,
                     lat: 488_566_000,
                     lon: 23_522_000,
                 })?;
-                if coupe.get() {
-                    dates_coupure.push((engin.nom(), maintenant.unix.0));
+                if cut.get() {
+                    cut_dates.push((vehicle.name(), now.unix.0));
                 }
             }
         }
-        for n in engins.iter_mut().flatten().chain([&mut poste]) {
-            n.pas(maintenant)?;
+        for n in vehicles.iter_mut().flatten().chain([&mut station]) {
+            n.step(now)?;
         }
         thread::sleep(Duration::from_millis(5));
     }
 
-    let maintenant = unix_ms()?;
+    let now = unix_ms()?;
     // Arrêt propre : chaque engin écrit son segment en cours et valide son journal.
-    let fin = HostTime::new(UnixMillis(maintenant), Millis(FIN));
-    for engin in engins.iter_mut().flatten() {
-        engin.arreter(fin)?;
+    let end = HostTime::new(UnixMillis(now), Millis(END_AT));
+    for vehicle in vehicles.iter_mut().flatten() {
+        vehicle.stop(end)?;
     }
-    let vue = poste.vue();
-    let recues = alertes
+    let view = station.view();
+    let received = alerts
         .iter()
-        .zip(&flotte.engins)
-        .filter(|(t, moi)| vue.alertes.contains(&format!("{}-{t}", moi.nom)))
+        .zip(&fleet.vehicles)
+        .filter(|(t, me)| view.alerts.contains(&format!("{}-{t}", me.name)))
         .count();
-    let rendues = dates_coupure
+    let returned = cut_dates
         .iter()
-        .filter(|(nom, t)| vue.trace.contains(&((*nom).to_owned(), *t)))
+        .filter(|(name, t)| view.trace.contains(&((*name).to_owned(), *t)))
         .count();
-    let age = |nom| {
-        vue.positions
-            .get(nom)
-            .map_or(u64::MAX, |p| maintenant.saturating_sub(p.t))
+    let age = |name| {
+        view.positions
+            .get(name)
+            .map_or(u64::MAX, |p| now.saturating_sub(p.t))
     };
-    Ok(Bilan {
-        alertes: [recues, alertes.len()],
-        trace: [rendues, dates_coupure.len()],
+    Ok(Report {
+        alerts: [received, alerts.len()],
+        trace: [returned, cut_dates.len()],
         age_ms: [age("a"), age("b")],
-        refus: poste.refus + engins.iter().flatten().map(|n| n.refus).sum::<usize>(),
+        rejected: station.rejected + vehicles.iter().flatten().map(|n| n.rejected).sum::<usize>(),
     })
 }
