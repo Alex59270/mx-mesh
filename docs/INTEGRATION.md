@@ -1139,15 +1139,28 @@ silence. Dites-le alors au nœud :
 node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout de suite
 ```
 
-- **Un seul côté suffit** quand les deux nœuds s'étaient déjà parlé : sur un lien sans perte à
-  latence nulle, ce qui a été écrit des deux côtés pendant la coupure arrive moins d'une seconde
-  après la relance (immédiate, sauf s'il y en a eu une dans la seconde qui précède).
-  Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste le filet.
+- **Un seul côté suffit** pour les `obs` et les `state` quand les deux nœuds s'étaient déjà parlé.
+  **Le délai de rattrapage croît avec ce qui s'est accumulé.** Mesuré avec la façade, sur un lien
+  sans perte à latence nulle, des `obs` `Routine` d'un octet écrites de chaque côté pendant la
+  coupure, un seul appel :
+
+  | `obs` par côté | tout arrivé des deux côtés après |
+  |---|---|
+  | 10 | 0,06 s |
+  | 60 | 0,35 s |
+  | 100 | 1,4 s |
+  | 150 | 2,0 s |
+  | 300 | 4,7 s |
+
+  Un vrai lien y ajoute sa latence et son débit. Sous pertes, l'échange relancé peut se perdre
+  aussi : l'échange périodique reste le filet.
 - **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
-- **Appeler souvent ne remplit pas le lien** : une relance au plus par voisin et par seconde
-  monotone. Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de cette
-  seconde, plusieurs n'en faisant qu'une. Appelez quand même au retour, pas à chaque trame reçue :
-  chaque relance coûte des octets.
+- **Appelez au retour, et non en boucle.** La borne d'une relance par voisin et par seconde
+  monotone empêche un flot, pas un surcoût : chaque relance rouvre l'échange, y compris pendant que
+  le rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
+  passer les octets émis, les deux sens réunis, de 186 à 333 Ko, et le rattrapage de 4,7 à 7,0 s.
+  Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
+  n'en faisant qu'une.
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
 - **Ce que l'appel n'accélère pas** : un voisin avec qui le premier échange n'est pas terminé peut
   attendre jusqu'à la prochaine annonce du voisin ou la fin des relances (9 s par défaut après le
@@ -1157,9 +1170,9 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
 
 ### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
 
-Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkReady`, `Tick`) porte un
-`HostTime` : le temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare
-l'un à l'autre à chaque événement, avant de dater quoi que ce soit.
+Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `LinkReady`,
+`Tick`) porte un `HostTime` : le temps Unix et le temps monotone, lus ensemble au même instant. Le
+moteur compare l'un à l'autre à chaque événement, avant de dater quoi que ce soit.
 
 Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTTIME`, pas
 `CLOCK_MONOTONIC`. Sinon une veille d'une heure ressemble à un saut d'une heure de l'horloge

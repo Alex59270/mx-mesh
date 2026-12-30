@@ -446,6 +446,7 @@ la tranche 3 ; la forme visée est :
 | `FrameReceived { from, frame, now }` | `Publish(update)` ; `Send { to, frame }` (relais, réponses) |
 | `Tick(now)` | `Send { to, frame }` |
 | `LinkUp(peer)`, `LinkDown(peer)` | `Send` de l'empreinte du registre au `LinkUp` ; le trafic attend l'empreinte du voisin |
+| `LinkRestored(peer, now)` | `Send` de l'empreinte du registre et ouverture d'une réconciliation, sans rien jeter de ce qui attend (D-260) |
 
 La boucle de la façade (ou de `mx-sim`, en temps virtuel) :
 

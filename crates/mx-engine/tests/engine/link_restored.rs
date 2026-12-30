@@ -264,6 +264,17 @@ fn a_confirmed_wall_clock_moves_the_postponed_request_with_it() {
     assert_eq!(deadline(&engine), Some(60_799));
 }
 
+#[test]
+fn a_confirmed_wall_clock_does_not_count_towards_the_second() {
+    let mut engine = established(EngineConfig::default());
+    restore(&mut engine, 100);
+    engine.confirm_wall_clock(clock(60_000, 200));
+    let now = clock(60_100, 300);
+    let early = send(&mut engine, Event::LinkRestored { link: LINK, now });
+    assert_eq!(early, Output::default());
+    assert_eq!(deadline(&engine), Some(60_900));
+}
+
 /// Tick dont l'horloge murale et l'horloge monotone ne sont pas d'accord.
 fn tick_skewed(engine: &mut TestEngine, unix: u64, monotonic: u64) -> Output {
     let now = clock(unix, monotonic);
