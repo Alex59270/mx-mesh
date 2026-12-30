@@ -318,9 +318,9 @@ _À éviter_ : horodatage
 
 **Instant de l'hôte** (`HostTime`) :
 Temps Unix et temps local monotone lus ensemble par l'hôte, portés par chaque événement daté
-(`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) ; le moteur compare l'un à l'autre à chaque
-événement pour détecter un saut de l'horloge murale (D-187). Le temps monotone doit continuer
-pendant la veille.
+(`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `LinkReady`, `Tick`) ; le moteur compare l'un à
+l'autre à chaque événement pour détecter un saut de l'horloge murale (D-187). Le temps monotone
+doit continuer pendant la veille.
 _À éviter_ : now (nu), horodatage
 
 **Plafond de dérive** :
@@ -449,7 +449,7 @@ _À éviter_ : empreinte d'auteur (usage et contexte différents)
 Les 32 octets de SHA-256(`"mx/v1/registry-fp"` ‖ contenu canonique du registre), échangés au
 `LinkUp`, puis sur chaque lien ouvert à la période de réconciliation, pour décider si les
 opérations `_mx` partent en `Flash` ; au `LinkUp`, avant tout autre trafic. Un écart qui dure
-espace les envois (D-142, D-163, D-171, D-195 ; `docs/FORMAT.md` §11).
+espace les envois (D-142, D-163, D-171, D-195, D-267 ; `docs/FORMAT.md` §11).
 _À éviter_ : hash du registre, empreinte d'auteur
 
 **Résolveur** (`Resolver`) :
@@ -489,8 +489,8 @@ _À éviter_ : transport, canal
 
 **Identifiant de lien** :
 Ce qui distingue les liens d'un nœud dans les événements du moteur (`LinkUp`, `LinkDown`,
-`LinkReady`, `FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien
-(D-051, D-193).
+`LinkRestored`, `LinkReady`, `FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec
+un seul lien (D-051, D-193).
 _À éviter_ : interface, port (sauf au sens réseau)
 
 **Fenêtre de disponibilité** :

@@ -900,7 +900,13 @@ graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa 
 renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut dépasser un second registre
 (à 1 kbit/s et 100 opérations `_mx`, relecture de la PR #466 : 17 397 o contre 16 440 o émis avec
 une copie de retour). Une `sync_period` nulle ôte la borne d'un envoi par période : chaque empreinte
-différente reçue fait partir `_mx` en entier, dès que la file du lien est vide.
+différente reçue fait partir `_mx` en entier, dès que la file du lien est vide. Au retour d'un
+lien signalé par l'hôte (D-260), un envoi parti depuis moins d'une période fait attendre le
+suivant : une révocation écrite pendant un second écart proche peut tarder jusqu'à une période.
+Si un seul sens était coupé, elle peut tarder bien davantage, jusqu'à `sync_period_max` :
+l'émetteur, qui recevait encore les `05`, a usé ses envois dans le vide et leur espacement s'est
+allongé (mesuré en simulation : 30 s après 45 s de coupure, 390 s après 10 min, malgré l'appel)
+(D-267).
 **Statut (2026-12-26) : acceptée (D-200).**
 
 ## L-32 : après une révocation, une écriture honnête peut ne pas atteindre un nœud coupé (#486, #521)

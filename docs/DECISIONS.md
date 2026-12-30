@@ -4901,7 +4901,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200
+  précise D-144 ; amendée par D-200 et D-267
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -5075,7 +5075,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-200 : une seule `05` par lien et par période, et trois envois de `_mx` avant d'espacer
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195 ; amendée par D-267
 - **Contexte** : la première version de D-195 (#453, `9a218ca`) doublait l'attente dès le premier
   envoi de `_mx` et laissait passer, par sens et par période, une annonce `05` et une réponse.
   Mesuré : p99 d'une révocation sur 3 sauts à 30 % de perte de 462,6 s ; 70 o au repos par sens et
@@ -6729,3 +6729,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   qui répond à tout en 100 ms en obtient déjà 36 000.
 - **On y revient si** : sur un lien réel, les octets d'un rattrapage dépassent de plus d'un quart
   ceux obtenus à 2 s ; ou des sessions sont abandonnées alors que le pair répond.
+
+## D-267 : une `05` de plus par période quand un envoi de `_mx` vient d'être accordé
+
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-195 et D-200
+- **Contexte** : au retour d'un lien (D-260), l'hôte d'un côté envoie sa `05`. Le voisin, s'il a
+  émis la sienne depuis moins d'une période, se taisait : l'appelant ne voyait pas l'écart et son
+  `_mx` attendait la prochaine annonce. Mesuré sur deux moteurs, sans perte à latence nulle,
+  période de 30 s : une clé révoquée pendant une coupure commencée à 40 ou 100 s arrivait 15 s
+  après le retour.
+- **Décision** : un nœud répond à une empreinte au plus une fois par lien et par période, plus une
+  fois quand un envoi du registre vient d'être accordé parce que les registres diffèrent. Une
+  feuille répond de même, sans rien envoyer. Une `sync_period` nulle n'ouvre pas cette réponse de
+  plus. Les envois de `_mx` gardent leur espacement (D-200).
+- **Alternatives écartées** : répondre à toute empreinte différente (sans borne) ; ne rien changer
+  (la révocation attend jusqu'à une période) ; lever aussi l'espacement des envois de `_mx` au
+  retour (la seule borne à ce trafic est l'espacement que tient celui qui envoie `_mx`, et un
+  voisin pourrait alors la faire sauter).
+- **Conséquences** :
+  - la même mesure donne 0 s après le retour ;
+  - sur des registres égaux, rien ne change et l'échange s'éteint comme avant ; sur des registres
+    différents, chaque réponse de plus consomme un envoi accordé, et ceux-ci restent séparés d'une
+    période puis s'espacent : les réponses à un voisin qui diffère restent bornées par cet
+    espacement ;
+  - mesuré sur une heure et des registres qui diffèrent durablement : 128 `05` au lieu de 120,
+    21 234 o au lieu de 20 954 par nœud (+1,3 %) ; au repos, registres égaux : inchangé ;
+  - un second écart proche du premier attend encore l'espacement : 8 s avec un seul appel, une
+    période entière si les deux côtés appellent ;
+  - si un seul sens était coupé, l'attente ne se limite pas à une période : l'émetteur, qui
+    recevait encore les `05` du voisin, a usé ses envois dans le vide et leur espacement s'est
+    allongé, jusqu'à `sync_period_max`. Mesuré en simulation : 30 s après 45 s de coupure, 390 s
+    après 10 min, malgré l'appel ;
+  - l'essai `a_revocation_written_during_a_cut_crosses_as_soon_as_one_side_reports_the_return`
+    (`cargo test -p mx-engine --test engine a_revocation_written`) reproduit le 0 s ; les autres
+    chiffres viennent d'essais jetables, non gardés dans le dépôt ;
+  - le format sur le fil ne change pas.
+- **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
+  écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.

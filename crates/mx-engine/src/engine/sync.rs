@@ -586,11 +586,30 @@ impl<
     }
 
     pub(super) fn start_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {
+        if !self.syncs.is_due(link, now) {
+            return Ok(());
+        }
+        self.open_sync(link, now)
+    }
+
+    /// Ouvre une session sans attendre la période, sauf si une requête attend encore en file.
+    pub(super) fn reopen_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {
+        let awaiting = self
+            .syncs
+            .links
+            .get(&link)
+            .and_then(|s| s.awaiting.as_ref());
+        if awaiting.is_some_and(|awaiting| awaiting.sent.is_none()) {
+            return Ok(());
+        }
+        self.open_sync(link, now)
+    }
+
+    fn open_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {
         if !self.config.reconcile
             || !self.schedulers.contains_key(&link)
             || self.bootstraps.contains_key(&link)
             || self.registry_syncs.contains_key(&link)
-            || !self.syncs.is_due(link, now)
         {
             return Ok(());
         }

@@ -38,6 +38,8 @@ pub enum NodeError {
     Stopped,
     #[error("moteur : {0}")]
     Engine(#[from] EngineError),
+    #[error("voisin non déclaré : {0:?}")]
+    UnknownNeighbor(NodeId),
     /// Le stockage a échoué : le nœud est arrêté et ne redevient pas utilisable.
     #[error("stockage en échec, nœud arrêté : {error}")]
     Storage {
@@ -140,6 +142,8 @@ struct Neighbor {
     parts: VecDeque<Frame>,
     /// Le moteur a différé une trame de ce voisin : il n'en reçoit pas d'autre d'ici là.
     waiting: bool,
+    /// L'hôte a dit le lien revenu ; le moteur ne le sait pas encore.
+    restored: bool,
 }
 
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
@@ -217,6 +221,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                     bytes: 0,
                     parts: VecDeque::new(),
                     waiting: false,
+                    restored: false,
                 }
             })
             .collect();
@@ -243,9 +248,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
-    /// voisin ; puis au plus 64 écritures de l'adaptateur, au plus 1 024 trames lues du
-    /// transport, au plus 128 trames données au moteur (256 quand une file pleine allait en
-    /// jeter), et les échéances. Les publications vont à l'adaptateur, les trames au transport.
+    /// voisin ; relance les voisins donnés à [`link_restored`](Self::link_restored) ; puis au plus
+    /// 64 écritures de l'adaptateur, au plus 1 024 trames lues du transport, au plus 128 trames
+    /// données au moteur (256 quand une file pleine allait en jeter), et les échéances. Les
+    /// publications vont à l'adaptateur, les trames au transport.
     ///
     /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
     /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
@@ -301,11 +307,11 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// l'erreur ([`Notice::WriteRejected`]). Une `obs` déjà publiée n'y est pas nommée, même si le
     /// journal ne la garde pas. Les trames que le tour avait retirées du transport peuvent être
     /// perdues ou enregistrées sans qu'un avis le dise.
-    /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture de lien, une trame ou
-    /// l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme ci-dessus, le
-    /// nœud continue, et les notifications sont rendues par le prochain `step` ou `shutdown`
-    /// réussi. Si la validation de ce tour échoue ensuite, seul [`NodeError::Storage`] est rendu :
-    /// l'erreur du moteur est perdue.
+    /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture ou un retour de lien,
+    /// une trame ou l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme
+    /// ci-dessus, le nœud continue, et les notifications sont rendues par le prochain `step` ou
+    /// `shutdown` réussi. Si la validation de ce tour échoue ensuite, seul [`NodeError::Storage`]
+    /// est rendu : l'erreur du moteur est perdue.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         self.last = Some(now);
@@ -326,6 +332,15 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                     .map_err(|error| self.fail(error))?;
             }
             self.opened = true;
+        }
+        let restored: Vec<LinkId> = self
+            .neighbors
+            .iter_mut()
+            .filter_map(|n| core::mem::take(&mut n.restored).then_some(n.link))
+            .collect();
+        for link in restored {
+            self.handle(Event::LinkRestored { link, now })
+                .map_err(|error| self.fail(error))?;
         }
         let mut writes = 0;
         while writes < WRITES_PER_STEP {
@@ -380,6 +395,35 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         self.engine.commit().map_err(|error| self.halt(error))?;
         self.uncommitted_since = None;
         self.unsettled.clear();
+        Ok(())
+    }
+
+    /// L'hôte dit que `peer` est de nouveau joignable : le prochain [`step`](Self::step), que
+    /// [`next_deadline`](Self::next_deadline) demande alors tout de suite, relance l'échange avec
+    /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne détecte pas ce retour
+    /// lui-même. Avant le premier `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins
+    /// d'une seconde monotone après la dernière relance de ce voisin, la nouvelle est faite à la
+    /// fin de cette seconde, par le `step` que `next_deadline` demande alors.
+    ///
+    /// `Ok` ne dit pas que le voisin a été joint ni que l'échange aboutira.
+    /// [`shutdown`](Self::shutdown) appelé avant le `step` suivant ne relance rien.
+    ///
+    /// # Errors
+    ///
+    /// [`NodeError::Stopped`] après [`shutdown`](Self::shutdown), [`NodeError::Storage`] après un
+    /// arrêt sur panne du stockage, [`NodeError::UnknownNeighbor`] si `peer` n'est pas un voisin
+    /// déclaré.
+    pub fn link_restored(&mut self, peer: NodeId) -> Result<(), NodeError> {
+        self.running()?;
+        let neighbor = self
+            .neighbors
+            .iter_mut()
+            .find(|n| n.id == peer)
+            .ok_or(NodeError::UnknownNeighbor(peer))?;
+        if self.opened {
+            neighbor.restored = true;
+            self.backlog = true;
+        }
         Ok(())
     }
 

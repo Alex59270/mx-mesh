@@ -6,6 +6,7 @@ mod common;
 mod famine;
 mod flash_relay;
 mod inondation;
+mod lien;
 mod node;
 mod pas;
 mod rafale;

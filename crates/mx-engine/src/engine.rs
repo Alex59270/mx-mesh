@@ -355,12 +355,14 @@ pub struct EngineConfig {
     /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
     /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
     /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
-    /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
-    /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune
-    /// `05` périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est
-    /// alors réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les
-    /// envois de `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le
-    /// précédent a quitté la file du lien.
+    /// voisin, plus une avec chaque envoi de `_mx` accordé parce que les registres diffèrent (une
+    /// feuille l'émet sans rien envoyer) ; celle de l'ouverture du lien et ses relances ne
+    /// comptent pas, et [`Event::LinkRestored`] en émet une sans attendre la période, nulle ou
+    /// non, au plus une par seconde et par lien. Un lien dont le budget ne porte pas la trame est
+    /// passé sans erreur. Nulle, elle ne fait émettre aucune `05` périodique, et une seule réponse
+    /// par ouverture de lien : une perte de `_mx` n'est alors réparée que si le voisin annonce la
+    /// sienne. Nulle, elle ne borne pas non plus les envois de `_mx` : chaque empreinte différente
+    /// reçue en fait partir un complet, dès que le précédent a quitté la file du lien.
     pub sync_period: Millis,
     /// Plus court délai avant le renvoi d'une requête de réconciliation sans réponse, quand
     /// l'aller-retour du lien est mesuré : le délai est 4 fois l'aller-retour, sans descendre
@@ -535,6 +537,20 @@ pub enum Event {
     LinkDown {
         link: LinkId,
     },
+    /// L'hôte dit que le voisin d'un lien ouvert est de nouveau joignable : l'empreinte du
+    /// registre repart, un amorçage en attente retrouve toutes ses relances, et sinon une session
+    /// de réconciliation s'ouvre sans attendre la période, sauf si une requête attend encore en
+    /// file. Rien de ce qui attend n'est jeté, et ni crédit ni quota de travail reçu n'est rendu.
+    ///
+    /// Une relance au plus par lien et par seconde monotone : une demande arrivée trop tôt est
+    /// faite par le premier `Tick` passé la seconde, à l'échéance qu'annonce
+    /// [`Engine::next_deadline`] ; plusieurs demandes n'en font qu'une, et `LinkDown` l'oublie.
+    /// Sans effet sur un lien jamais ouvert ou fermé. Rien ne confirme que le voisin a reçu quoi
+    /// que ce soit.
+    LinkRestored {
+        link: LinkId,
+        now: HostTime,
+    },
     /// Le lien a fini de sérialiser ou transmettre `bytes` octets : recharge le crédit d'octets
     /// en vol et vide la file d'envoi du lien jusqu'au crédit disponible.
     LinkReady {
@@ -552,6 +568,7 @@ impl Event {
             | Self::FrameReceived { now, .. }
             | Self::Tick { now }
             | Self::LinkUp { now, .. }
+            | Self::LinkRestored { now, .. }
             | Self::LinkReady { now, .. } => Some(now),
             Self::LinkDown { .. } => None,
         }
@@ -1164,7 +1181,8 @@ impl<
     /// voisin ; l'échéance de regroupement des écritures locales `Routine` ; la prochaine échéance
     /// de réémission de garde ; l'échéance du plus ancien lot d'accusés de garde en attente ; le
     /// prochain renvoi d'une requête de réconciliation restée sans réponse ; le prochain jeton d'un
-    /// message de réconciliation ou d'une demande de parents en attente. Il vaut l'instant courant
+    /// message de réconciliation ou d'une demande de parents en attente ; la relance reportée d'un
+    /// [`Event::LinkRestored`]. Il vaut l'instant courant
     /// quand attendent la fenêtre de `Tick` suivante : des réponses d'un lien qui a du crédit, la
     /// synchronisation de `_mx` sur un tel lien, des réémissions de garde différées ou des
     /// recalculs. Les réponses d'un lien sans crédit ne le rendent pas immédiat : elles partent
@@ -1205,6 +1223,13 @@ impl<
         .min();
         for bootstrap in self.bootstraps.values() {
             let at = bootstrap.next_deadline();
+            deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
+        }
+        for at in self
+            .registry_links
+            .values()
+            .filter_map(RegistryLink::restore_due)
+        {
             deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
@@ -1516,6 +1541,16 @@ impl<
                     fault,
                 )
             }
+            Event::LinkRestored { link, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkRestored {
+                        link,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
     }
@@ -1610,11 +1645,19 @@ impl<
             }
             Event::Tick { now } => {
                 self.custody.sync_guardian_expiries(now.unix);
+                // `tick` reste l'appel terminal, avec ces seuls arguments : sinon le cadre de
+                // `dispatch` reste sur la pile pendant tout le `Tick`.
                 self.tick(now.unix)
             }
             Event::LinkUp { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
                 self.bring_up(link, now.unix)
+            }
+            Event::LinkRestored { link, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                let mut output = Output::default();
+                self.restore_link(link, now, &mut output)?;
+                Ok(output)
             }
             Event::LinkReady { link, bytes, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
@@ -2396,6 +2439,8 @@ impl<
         // Après le vidage : les données en file se servent du crédit avant que la `05` le débite.
         self.announce_registry(now, &mut output.actions);
         self.refresh_emit_due(now);
+        let at = HostTime::new(now, self.guard.monotonic());
+        self.restore_postponed(at, &mut output)?;
         Ok(output)
     }
 

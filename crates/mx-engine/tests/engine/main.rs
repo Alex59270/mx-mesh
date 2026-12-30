@@ -22,6 +22,7 @@ mod hex;
 mod inactivity;
 mod leaf;
 mod link_budget;
+mod link_restored;
 mod linkup;
 mod local_write;
 mod merge;
