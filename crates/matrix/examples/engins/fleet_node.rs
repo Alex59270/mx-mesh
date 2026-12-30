@@ -9,7 +9,7 @@ use matrix::ports::{Adapter, EntityUpdate, LocalWrite, Transport};
 use matrix::{HostTime, LinkKind, Node, NodeBuilder, NodeConfig, Notice};
 use mx_store_redb::RedbStore;
 
-use crate::network::{AppResult, Fleet, Identity, FRAME_BYTES, THEATRE};
+use crate::network::{random, AppResult, Fleet, Identity, FRAME_BYTES, THEATRE};
 
 /// Une position : 16 octets sur le fil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,7 +54,7 @@ pub(crate) struct View {
     writes: VecDeque<LocalWrite>,
     /// Dernière position connue de chaque engin.
     pub(crate) positions: BTreeMap<String, Position>,
-    /// Alertes reçues : « engin-date ».
+    /// Alertes reçues : « engin-aléa ».
     pub(crate) alerts: BTreeSet<String>,
     /// Positions rendues par les segments : engin et date.
     pub(crate) trace: BTreeSet<(String, u64)>,
@@ -210,10 +210,15 @@ impl<T: Transport> FleetNode<T> {
         Ok(())
     }
 
-    pub(crate) fn alert(&mut self, t: u64, text: &str) -> AppResult<()> {
-        // Un nom par alerte : sous un même nom, une `obs` remplacerait la précédente.
-        let name = format!("/t1/c42/obs/alert/{}-{t}", self.name);
-        self.write(&name, Priority::Flash, text.as_bytes().to_vec())
+    /// Lève une alerte et rend le nom sous lequel le poste la recevra.
+    pub(crate) fn alert(&mut self, text: &str) -> AppResult<String> {
+        // Un nom par alerte : sous un même nom, une `obs` remplacerait la précédente. Il est tiré au
+        // hasard : une date se partage et peut reculer, et un numéro relu dans les publications
+        // manque tant que le premier pas n'a pas eu lieu. Un nom n'a que 40 octets : pas les deux.
+        let alert = format!("{}-{:016x}", self.name, u64::from_be_bytes(random()?));
+        let name = format!("/t1/c42/obs/alert/{alert}");
+        self.write(&name, Priority::Flash, text.as_bytes().to_vec())?;
+        Ok(alert)
     }
 
     pub(crate) fn step(&mut self, now: HostTime) -> AppResult<()> {

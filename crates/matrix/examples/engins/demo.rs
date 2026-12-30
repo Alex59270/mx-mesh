@@ -150,8 +150,7 @@ pub(crate) fn run(dir: &Path) -> AppResult<Report> {
         cut.set((CUT_AT..RESTORE_AT).contains(&ms));
         if ms >= ALERTS_AT && alerts.is_empty() {
             for (vehicle, text) in vehicles.iter_mut().flatten().zip(["obstacle", "batterie"]) {
-                vehicle.alert(now.unix.0, text)?;
-                alerts.push(now.unix.0);
+                alerts.push(vehicle.alert(text)?);
             }
         }
         if ms >= CRASH_AT && !crashed {
@@ -214,8 +213,7 @@ pub(crate) fn run(dir: &Path) -> AppResult<Report> {
     let view = station.view();
     let received = alerts
         .iter()
-        .zip(&fleet.vehicles)
-        .filter(|(t, me)| view.alerts.contains(&format!("{}-{t}", me.name)))
+        .filter(|alert| view.alerts.contains(*alert))
         .count();
     let returned = cut_dates
         .iter()

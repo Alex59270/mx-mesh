@@ -22,9 +22,8 @@ fn after_a_cut_the_station_has_every_alert_and_each_current_position() -> AppRes
     bench.advance(2_000)?;
     bench.cut.set(true);
     for i in 0..3 {
-        let t = bench.wall_ms();
-        bench.vehicle_mut(0).alert(t, "obstacle")?;
-        bench.vehicle_mut(1).alert(t, "batterie")?;
+        bench.vehicle_mut(0).alert("obstacle")?;
+        bench.vehicle_mut(1).alert("batterie")?;
         bench.advance(1_000 + i * 100)?;
     }
     assert!(
@@ -47,8 +46,7 @@ fn an_engine_restarted_during_the_cut_loses_no_recorded_alert() -> AppResult<()>
     let mut bench = Bench::new("redemarrage", UNLIMITED, TRACE)?;
     bench.advance(2_000)?;
     bench.cut.set(true);
-    let t = bench.wall_ms();
-    bench.vehicle_mut(0).alert(t, "obstacle")?;
+    let raised = bench.vehicle_mut(0).alert("obstacle")?;
     // Le pas qui écrit l'alerte la valide ; l'engin s'éteint ensuite sans arrêt propre.
     bench.advance(20)?;
     bench.vehicles[0] = None;
@@ -58,7 +56,7 @@ fn an_engine_restarted_during_the_cut_loses_no_recorded_alert() -> AppResult<()>
     bench.restore()?;
     bench.advance(1_000)?;
     let alerts = bench.station().view().alerts.clone();
-    assert_eq!(alerts, [format!("a-{t}")].into(), "{alerts:?}");
+    assert_eq!(alerts, [raised].into(), "{alerts:?}");
     Ok(())
 }
 
@@ -280,5 +278,35 @@ fn print_the_delay_table_from_64_to_512_kbits() -> AppResult<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn two_alerts_raised_in_the_same_step_both_reach_the_station() -> AppResult<()> {
+    let mut bench = Bench::new("meme-instant", UNLIMITED, TRACE)?;
+    bench.advance(2_000)?;
+    bench.vehicle_mut(0).alert("obstacle")?;
+    bench.vehicle_mut(0).alert("batterie")?;
+    bench.advance(1_000)?;
+    let alerts = bench.station().view().alerts.clone();
+    assert_eq!(alerts.len(), 2, "{alerts:?}");
+    Ok(())
+}
+
+/// Le cas le plus défavorable : l'horloge de l'engin est revenue à la date de la première alerte,
+/// et le nœud n'a pas encore fait son premier pas, donc rien republié de son journal.
+#[test]
+fn an_alert_raised_after_a_restart_with_the_clock_back_replaces_no_older_one() -> AppResult<()> {
+    let mut bench = Bench::new("horloge", UNLIMITED, TRACE)?;
+    bench.advance(2_000)?;
+    bench.vehicle_mut(0).alert("obstacle")?;
+    bench.advance(1_000)?;
+    bench.vehicles[0] = None;
+    bench.vehicles[0] = Some(bench.vehicle(0)?);
+    bench.clock_back_ms[0] = 1_000;
+    bench.vehicle_mut(0).alert("batterie")?;
+    bench.advance(1_000)?;
+    let alerts = bench.station().view().alerts.clone();
+    assert_eq!(alerts.len(), 2, "{alerts:?}");
     Ok(())
 }

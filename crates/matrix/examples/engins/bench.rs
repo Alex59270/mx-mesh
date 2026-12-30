@@ -88,6 +88,8 @@ pub(crate) struct Bench {
     pub(crate) station: Option<SimulatedNode>,
     /// Millisecondes écoulées depuis [`START`].
     pub(crate) ms: u64,
+    /// Recul de l'horloge murale de chaque engin, en millisecondes.
+    pub(crate) clock_back_ms: [u64; 2],
 }
 
 impl Drop for Bench {
@@ -115,6 +117,7 @@ impl Bench {
             vehicles: [None, None],
             station: None,
             ms: 0,
+            clock_back_ms: [0; 2],
         };
         bench.vehicles = [Some(bench.vehicle(0)?), Some(bench.vehicle(1)?)];
         let links = (0..2)
@@ -172,15 +175,18 @@ impl Bench {
         for _ in 0..duration_ms / STEP_MS {
             self.ms += STEP_MS;
             self.clock_us.set(self.ms * 1_000);
-            let t = self.wall_ms();
             let now = self.now();
-            if self.ms.is_multiple_of(PERIOD_MS) {
-                for vehicle in self.vehicles.iter_mut().flatten() {
+            for (vehicle, back) in self.vehicles.iter_mut().zip(self.clock_back_ms) {
+                let Some(vehicle) = vehicle else { continue };
+                let now = HostTime::new(UnixMillis(now.unix.0 - back), now.monotonic);
+                if self.ms.is_multiple_of(PERIOD_MS) {
+                    let t = now.unix.0;
                     vehicle.position(Position { t, lat: 1, lon: 2 })?;
                 }
+                vehicle.step(now)?;
             }
-            for fleet_node in self.vehicles.iter_mut().flatten().chain(&mut self.station) {
-                fleet_node.step(now)?;
+            if let Some(station) = &mut self.station {
+                station.step(now)?;
             }
         }
         Ok(())

@@ -33,8 +33,9 @@ impl Entropy for Urandom {
     }
 }
 
-fn secret() -> AppResult<[u8; 32]> {
-    let mut bytes = [0; 32];
+/// `N` octets tirés de l'aléa du système.
+pub(crate) fn random<const N: usize>() -> AppResult<[u8; N]> {
+    let mut bytes = [0; N];
     Urandom.fill(&mut bytes).map_err(|_| "aléa indisponible")?;
     Ok(bytes)
 }
@@ -61,12 +62,12 @@ impl Fleet {
     /// Tire les clés et écrit dans `dir` ce que chaque nœud garde. La clé d'administration
     /// signe le registre puis est jetée : aucun nœud ne la détient.
     pub(crate) fn provision(dir: &Path, now_ms: u64) -> AppResult<Self> {
-        let admin = Ed25519Signer::from_seed(secret()?);
+        let admin = Ed25519Signer::from_seed(random()?);
         let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
         let everything: EntityPrefix = "".parse()?;
         let date = Hlc::from_raw(now_ms << 16);
         let mut identity = |name: &'static str| -> AppResult<Identity> {
-            let seed = secret()?;
+            let seed = random()?;
             let key = dir.join(format!("{name}.key"));
             write_private(&key, &seed)?;
             let public = Ed25519Signer::from_seed(seed).public_key();
@@ -89,7 +90,7 @@ impl Fleet {
             vehicles,
             station,
             registry,
-            link_keys: [secret()?, secret()?],
+            link_keys: [random()?, random()?],
         })
     }
 
