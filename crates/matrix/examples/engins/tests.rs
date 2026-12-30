@@ -73,18 +73,43 @@ struct Measurement {
     catch_up_ms: Option<u64>,
     /// Octets mis sur les fils des deux engins après le retour : vers le poste, puis depuis lui.
     bytes: [u64; 2],
+    /// Pire délai jusqu'au poste d'une alerte levée après le retour ; `None` sans alerte levée.
+    worst_alert_ms: Option<u64>,
+}
+
+const TEN_MINUTES: u64 = 600_000;
+
+/// Une coupure à observer.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    wire: Wire,
+    trace: Trace,
+    duration_ms: u64,
+    /// Après le retour, chaque engin lève une alerte par seconde.
+    alerts: bool,
+}
+
+impl Cut {
+    fn of_ten_minutes(wire: Wire) -> Self {
+        Self {
+            wire,
+            trace: TRACE,
+            duration_ms: TEN_MINUTES,
+            alerts: false,
+        }
+    }
 }
 
 fn ten_minute_cut(name: &str, wire: Wire) -> AppResult<Measurement> {
-    cut_with(name, wire, TRACE)
+    cut_with(name, Cut::of_ten_minutes(wire))
 }
 
-fn cut_with(name: &str, wire: Wire, trace: Trace) -> AppResult<Measurement> {
-    let mut bench = Bench::new(name, wire, trace)?;
+fn cut_with(name: &str, cut: Cut) -> AppResult<Measurement> {
+    let mut bench = Bench::new(name, cut.wire, cut.trace)?;
     bench.advance(5_000)?;
     bench.cut.set(true);
     let begin = bench.wall_ms();
-    bench.advance(600_000)?;
+    bench.advance(cut.duration_ms)?;
     let end = bench.wall_ms();
     let during = |t: u64| t > begin && t <= end;
     let emitted = 2 * (end - begin) / PERIOD_MS;
@@ -92,8 +117,29 @@ fn cut_with(name: &str, wire: Wire, trace: Trace) -> AppResult<Measurement> {
     let (mut fresh_ms, mut worst_age_ms, mut catch_up_ms) = (None, 0, None);
     let mut returned = 0;
     let before = bench.bytes();
-    for _ in 0..1_500 {
-        bench.advance(100)?;
+    // Alertes levées et pas encore au poste, avec leur date.
+    let mut awaited = Vec::new();
+    let mut worst_alert_ms = None;
+    for tick in 0..1_500 {
+        // Les dix dernières secondes n'en lèvent plus : toutes ont le temps d'arriver.
+        if cut.alerts && tick % 10 == 0 && tick < 1_400 {
+            for i in 0..2 {
+                let alert = bench.vehicle_mut(i).alert("obstacle")?;
+                awaited.push((alert, bench.wall_ms()));
+            }
+        }
+        for _ in 0..5 {
+            bench.advance(20)?;
+            let now = bench.wall_ms();
+            let view = bench.station().view();
+            awaited.retain(|(alert, raised)| {
+                let arrived = view.alerts.contains(alert);
+                if arrived {
+                    worst_alert_ms = worst_alert_ms.max(Some(now - raised));
+                }
+                !arrived
+            });
+        }
         let elapsed = bench.wall_ms() - end;
         let view = bench.station().view();
         let age = ["a", "b"]
@@ -113,6 +159,7 @@ fn cut_with(name: &str, wire: Wire, trace: Trace) -> AppResult<Measurement> {
             catch_up_ms = Some(elapsed);
         }
     }
+    assert!(awaited.is_empty(), "alertes jamais arrivées : {awaited:?}");
     let measurement = Measurement {
         emitted: usize::try_from(emitted)?,
         returned,
@@ -120,8 +167,9 @@ fn cut_with(name: &str, wire: Wire, trace: Trace) -> AppResult<Measurement> {
         worst_age_ms,
         catch_up_ms,
         bytes: [0, 1].map(|direction| bench.bytes()[direction] - before[direction]),
+        worst_alert_ms,
     };
-    println!("{name} {wire:?} : {measurement:?}");
+    println!("{name} {cut:?} : {measurement:?}");
     Ok(measurement)
 }
 
@@ -253,7 +301,33 @@ fn at_256_kbits_the_trace_still_delays_the_current_position_more_than_5_s() -> A
     Ok(())
 }
 
-/// La table du guide d'intégration, avec et sans trace.
+/// Les alertes attendent aussi dans la file du lien, bien qu'elles soient `Flash`.
+fn alerts_during_the_catch_up(name: &str, kbits: u64) -> AppResult<()> {
+    let measurement = cut_with(
+        name,
+        Cut {
+            alerts: true,
+            ..Cut::of_ten_minutes(radio(kbits))
+        },
+    )?;
+    assert!(
+        measurement.worst_alert_ms.is_some_and(|ms| ms <= 5_000),
+        "{measurement:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn alerts_raised_during_the_catch_up_reach_the_station_within_5_s_at_384_kbits() -> AppResult<()> {
+    alerts_during_the_catch_up("alerte384", 384)
+}
+
+#[test]
+fn alerts_raised_during_the_catch_up_reach_the_station_within_5_s_at_512_kbits() -> AppResult<()> {
+    alerts_during_the_catch_up("alerte512", 512)
+}
+
+/// Les tables du guide d'intégration : 10 min avec et sans trace, puis 15 min.
 #[test]
 #[ignore = "mesure : à lancer à la main avec --ignored --nocapture"]
 fn print_the_delay_table_from_64_to_512_kbits() -> AppResult<()> {
@@ -262,19 +336,40 @@ fn print_the_delay_table_from_64_to_512_kbits() -> AppResult<()> {
         ..TRACE
     };
     for kbits in [64, 128, 256, 384, 512, 64_000] {
-        for (name, trace) in [("avec", TRACE), ("sans", no_trace)] {
-            let measurement = cut_with(&format!("table{kbits}-{name}"), radio(kbits), trace)?;
-            let Measurement {
-                returned,
-                emitted,
-                worst_age_ms,
-                catch_up_ms,
-                bytes: [to_station, since],
-                ..
-            } = measurement;
+        for (label, trace) in [("avec", TRACE), ("sans", no_trace)] {
+            for alerts in [false, true] {
+                let cut = Cut {
+                    trace,
+                    alerts,
+                    ..Cut::of_ten_minutes(radio(kbits))
+                };
+                let m = cut_with(&format!("table{kbits}-{label}-{alerts}"), cut)?;
+                println!(
+                    "10 min, {kbits} kbit/s, {label} trace, alertes {alerts} : {}/{}, pire âge {} \
+                     ms, rattrapage {:?} ms, pire alerte {:?} ms, octets vers le poste {}, depuis {}",
+                    m.returned,
+                    m.emitted,
+                    m.worst_age_ms,
+                    m.catch_up_ms,
+                    m.worst_alert_ms,
+                    m.bytes[0],
+                    m.bytes[1]
+                );
+            }
+        }
+    }
+    for kbits in [384, 512] {
+        for alerts in [false, true] {
+            let cut = Cut {
+                alerts,
+                duration_ms: 900_000,
+                ..Cut::of_ten_minutes(radio(kbits))
+            };
+            let m = cut_with(&format!("quart{kbits}-{alerts}"), cut)?;
             println!(
-                "{kbits} kbit/s, {name} trace : {returned}/{emitted}, pire âge {worst_age_ms} ms, \
-                 rattrapage {catch_up_ms:?} ms, octets vers le poste {to_station}, depuis {since}"
+                "15 min, {kbits} kbit/s, alertes {alerts} : {}/{}, pire âge {} ms, rattrapage {:?} \
+                 ms, pire alerte {:?} ms",
+                m.returned, m.emitted, m.worst_age_ms, m.catch_up_ms, m.worst_alert_ms
             );
         }
     }
