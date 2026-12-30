@@ -235,6 +235,7 @@ fn the_snapshot_holds_no_key_content_or_entity_name() {
     assert_eq!(first.0.metrics(), second.0.metrics());
     assert_eq!(first.1.metrics(), second.1.metrics());
 
+    assert!(first.0.metrics().energy().frames_tx > 0);
     let shown = format!("{:?}", first.0.metrics());
     for secret in ["alpha", "track", "secret-un"] {
         assert!(!shown.contains(secret), "{shown}");
@@ -263,6 +264,7 @@ fn the_snapshot_is_still_read_after_shutdown() {
 fn the_snapshot_is_still_read_after_a_storage_failure() {
     let mut net = linked();
     let before = net.a.metrics();
+    assert!(before.energy().frames_tx > 0);
     *net.faults.borrow_mut() = Fault::Inserts { after: 0 };
     net.host_a
         .push(write("/t1/c42/obs/track/a", Priority::Flash, b"1"));
