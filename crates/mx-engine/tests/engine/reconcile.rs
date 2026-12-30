@@ -1752,16 +1752,20 @@ fn a_peer_that_answers_once_per_session_then_goes_quiet_gets_at_most_four_resend
     // Peu de tours : sans `LinkReady`, le crédit du lien s'épuise.
     for _ in 0..5 {
         let mut frames = syncs_of(&deliver(&mut engine, &answer_to(&opening), at(now + 100))).len();
-        let reopened = loop {
+        let mut reopened = None;
+        // Quatre renvois, l'abandon puis la période : bien moins de 16 échéances.
+        for _ in 0..16 {
             let due = engine
                 .next_deadline()
                 .map_or(at(now + 30_000), |due| due.min(at(now + 30_000)));
             let sent = syncs_of(&tick(&mut engine, due));
             if due == at(now + 30_000) {
-                break sent;
+                reopened = Some(sent);
+                break;
             }
             frames += sent.len();
-        };
+        }
+        let reopened = reopened.expect("une échéance reste due : la période n'est pas atteinte");
         assert_eq!(frames, 5, "la requête suivante et ses quatre renvois");
         let [next] = reopened.as_slice() else {
             panic!("la période rouvre une session : {reopened:?}");
