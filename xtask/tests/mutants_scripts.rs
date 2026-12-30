@@ -160,7 +160,9 @@ fn chaque_nom_de_la_liste_du_diff_est_un_crate_du_workspace() {
         .iter()
         .filter_map(|package| package["name"].as_str())
         .collect();
-    for name in names_of("const MUTATION_DIFF_ONLY") {
+    let listed = packages_of(&["mutated-packages", "--diff"]);
+    assert!(!listed.is_empty());
+    for name in listed {
         assert!(members.contains(&name.as_str()), "{name} : {members:?}");
     }
 }
