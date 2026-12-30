@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod checksum;
+#[cfg(test)]
+mod cut;
 mod error;
 mod files;
 mod gate;

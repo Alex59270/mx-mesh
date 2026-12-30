@@ -370,6 +370,8 @@ refusée.
 | `rights` | fichier des droits ; le nœud doit y être enrôlé et pouvoir écrire sous `<cell>/obs/cot` |
 | `matrix.node.identity` | clé du nœud |
 | `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
+| `matrix.transport.resend_min_ms` | plus court délai avant le renvoi d'une requête de réconciliation, de 100 à 120 000 ms. Sans lui, 500 |
+| `matrix.transport.resend_max_backoff` | plafond de l'attente doublée, en multiple du délai mesuré, de 1 à 1 000. Sans lui, 4 |
 | `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
 | `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé : pas encore proposé par `mx-node` |
 | `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur tous les nœuds reliés |

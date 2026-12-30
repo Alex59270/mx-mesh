@@ -328,7 +328,7 @@ fn s3_converges_on_only_11_of_30_seeds_until_521() {
         .collect();
     assert_eq!(
         failing,
-        [1, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 26, 29, 30],
+        [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 15, 17, 20, 24, 25, 26, 28, 29, 30],
         "graines de S3 sans convergence changées (#521). Défaut corrigé : exiger `check_converged` \
          sur les 30 graines, puis mettre à jour L-32 et docs/RESULTATS.md. Sinon : expliquer \
          l'écart avant de toucher à la liste."
@@ -374,7 +374,7 @@ fn s3_an_older_valid_observation_reaches_every_honest_node_while_one_still_holds
     .into_iter()
     .flatten()
     .collect();
-    assert_eq!(lost, [6, 8, 10, 13, 17, 21, 25, 30]);
+    assert_eq!(lost, [1, 6, 8, 14, 15, 17, 20, 21, 24, 25, 26, 30]);
 }
 
 const PAIR: &str = r#"

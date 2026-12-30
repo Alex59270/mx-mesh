@@ -23,6 +23,8 @@
 //! sync_period_ms = 30_000
 //! sync_period_max_ms = 3_600_000
 //! sync_messages_per_tick = 16
+//! sync_resend_min_ms = 500   # voir `EngineConfig::sync_resend_min` ; non nulle
+//! sync_resend_max_backoff = 4 # voir `EngineConfig::sync_resend_max_backoff` ; non nul
 //! frame_budget_o = 200
 //! custody_ack_delay_ms = 1_000 # attente d'un accusé de garde, nulle permise (défaut 0)
 //!
@@ -83,7 +85,7 @@ mod run;
 pub mod trace;
 
 use std::collections::BTreeSet;
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use mx_core::{DataClass, EntityName, Millis, Priority, UnixMillis};
 use mx_custody::{GuardFactor, RetransmitConfig};
@@ -145,6 +147,8 @@ struct EngineSettings {
     sync_period: Option<Millis>,
     sync_period_max: Option<Millis>,
     sync_messages_per_tick: Option<NonZeroUsize>,
+    sync_resend_min: Option<Millis>,
+    sync_resend_max_backoff: Option<NonZeroU32>,
     frame_budget: Option<FrameBudget>,
     custody_ack_delay: Option<Millis>,
 }
@@ -162,6 +166,12 @@ impl EngineSettings {
         }
         if let Some(cap) = self.sync_messages_per_tick {
             config.sync_messages_per_tick = cap;
+        }
+        if let Some(delay) = self.sync_resend_min {
+            config.sync_resend_min = delay;
+        }
+        if let Some(factor) = self.sync_resend_max_backoff {
+            config.sync_resend_max_backoff = factor;
         }
         if let Some(budget) = self.frame_budget {
             config.frame_budget = budget;
@@ -298,8 +308,18 @@ fn engine_settings(raw: &RawEngine, section: FieldPath) -> Result<EngineSettings
             })
         })
         .transpose()?;
+    let sync_resend_max_backoff = raw
+        .sync_resend_max_backoff
+        .map(|factor| {
+            NonZeroU32::new(factor).ok_or(ScenarioError::Zero {
+                field: section.named("sync_resend_max_backoff"),
+            })
+        })
+        .transpose()?;
     Ok(EngineSettings {
         reconcile: raw.reconcile,
+        sync_resend_min: period(raw.sync_resend_min_ms, "sync_resend_min_ms")?,
+        sync_resend_max_backoff,
         sync_period: period(raw.sync_period_ms, "sync_period_ms")?,
         sync_period_max: period(raw.sync_period_max_ms, "sync_period_max_ms")?,
         sync_messages_per_tick,

@@ -5759,3 +5759,130 @@ MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retard <obs/s> <
 MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc retrait
 MX_DIR=<dossier> tools/mesure-alloc/target/release/mesure-alloc gardes
 ```
+
+## Attente de renvoi d'une requête de réconciliation (#629, 2026-12-30)
+
+L'attente avant renvoi doublait jusqu'à 120 s, sur tous les liens, et ne descendait pas sous 2 s.
+Elle est désormais plafonnée à 4 fois le délai tiré de l'aller-retour mesuré, et peut descendre à
+500 ms (2 s en classe 0) : D-266.
+
+### Montage
+
+`mx-sim`, simulation déterministe, graines 1 à 30. « Avant » : `02fe1407`. « Après » : réglages par
+défaut (500 ms, facteur 4). Temps de convergence compté depuis le rétablissement du dernier lien, en
+secondes, médiane / p99 (le maximum à 30 graines). Octets : médiane des octets émis jusqu'au premier
+accord. La médiane est le rang n/2 des valeurs triées, donc la plus haute des deux centrales à 30
+graines (`crates/mx-sim/examples/util/quantiles.rs`) ; leur moyenne donnerait par exemple 112 s au
+lieu de 115 pour IP `obs` à 10 %.
+
+- `S1`, `S2`, `canal` (`S2-garde-k2-9k6-burst-canal`), Meshtastic et `revue 1` à `revue 5` : les
+  fichiers de `crates/mx-sim/scenarios/`, rejouables avec les clés `sync_resend_min_ms` et
+  `sync_resend_max_backoff` de leur section `[engine]`.
+- Rattrapages à 9,6 kbit/s : trois nœuds comme S2 (`a`, `relais` porteur de l'ancre, `c`), 50 ms,
+  file de 4 096 o, lien `relais`-`c` coupé de 1 s à 60 s, 2 000 écritures de `a` à partir de 2 s,
+  une toutes les 10 ms. `obs` : 2 000 entités, 24 o ; `state` : 16 o sur 10 entités ou une seule.
+  30 % : rafales de S2 ; 10 % : pertes indépendantes.
+- Rattrapages IP : deux nœuds, 20 ms par sens, ni débit ni file limités, mêmes écritures et mêmes
+  instants.
+- Gigue : IP à 1 Mbit/s, file de 1 Mo, 150 ko de charge concurrente toutes les 4 s, sans perte :
+  l'aller-retour passe de 40 ms à environ 1,2 s. `mx-sim` n'a pas de latence variable.
+
+Le programme qui écrit les scénarios de rattrapage, IP et gigue n'est pas dans le dépôt.
+
+### Résultats
+
+| Cas | Temps avant | Temps après | ko avant | ko après |
+|---|---:|---:|---:|---:|
+| `obs`, 30 %, 9,6 kbit/s | 6702 / 9928 | 2734 / 3448 | 1524 | 1546 |
+| 10 entités, 30 % | 7362 / 9738 | 4242 / 4926 | 3547 | 3800 |
+| 1 entité, 30 % | 32048 / 43172 | 21328 / 26520 | 13479 | 15200 |
+| `obs`, 10 % | 900 / 1412 | 778 / 854 | 1170 | 1195 |
+| 10 entités, 10 % | 4238 / 7280 | 3272 / 6154 | 7288 | 5776 |
+| S1 | 182 / 209 | 182 / 209 | 107 | 107 |
+| S2 | 414 / 1044 | 212 / 961 | 381 | 305 |
+| canal radio partagé | 101 / 212 | 72 / **242** | 119 | 116 |
+| Meshtastic court | 199 / 920 | 127 / 294 | 139 | 134 |
+| Meshtastic long | 1242 / 3767 | 1068 / 3767 | 29 | 29 |
+| revue 1 | 629 / 630 | 630 / 630 | 188 | 197 |
+| revue 2 | 0 / 0 | 0 / 0 | 74 | 88 |
+| revue 3 | 0 / 204 | 0 / 127 | 119 | 119 |
+| revue 4 | 221 / 225 | **225 / 235** | 40 | 47 |
+| revue 5 | 155 / 162 | **210 / 213** | 122 | 145 |
+| IP `obs`, 10 % | 386 / 564 | 115 / 186 | 583 | 578 |
+| IP `obs`, 2 % | 37,5 / 91 | 30,5 / 60,5 | 457 | 510 |
+| IP `obs`, 0 % | 13,5 / 13,5 | 13,5 / 13,5 | 669 | 669 |
+| IP 10 entités, 10 % | 307 / 556 | 97 / 217 | 878 | 1078 |
+| IP gigue, `obs` | 24 / 24 | 24 / 24 | 669 | 673 |
+| IP gigue, 10 entités | 24 / 24 | 24 / 24 | 711 | 715 |
+
+Toutes les exécutions convergent.
+
+**Ce qui se dégrade.** La revue 5 (1 kbit/s, `sync_period` de 1 s) est plus lente de 55 s en médiane
+et refuse 7 trames sur 30 graines, contre aucune avant ; aucun autre cas n'en refuse. La revue 4
+perd 4 s en médiane, la revue 1 une seconde, le canal partagé 30 s au p99. Les octets montent de
+19 % sur les revues 2 et 5, 18 % sur la revue 4, 23 % sur les 10 entités en IP, 13 % sur la chaîne
+d'une entité, 12 % sur IP `obs` à 2 % (457 → 510 ko). Dans la gigue, où rien ne se perd, les 5 à 7
+renvois (médiane) sont tous inutiles.
+
+**Temps d'antenne** (Meshtastic, somme des nœuds, médiane) : 396 puis 397 s en court, 1 629 s des
+deux côtés en long.
+
+### Choix du minimum, facteur 4
+
+| Minimum | IP `obs` 10 % | IP `obs` 2 % | IP 10 entités 10 % | `obs` 30 %, 9,6 kbit/s | revue 5 |
+|---|---:|---:|---:|---:|---:|
+| 2 000 ms (classe 0) | 331 s, 577 ko | 37,5 s, 457 ko | 286 s, 879 ko | 2852 s, 1522 ko | 172 s, 130 ko |
+| 1 000 ms | 181 s, 575 ko | 30,5 s, 479 ko | 157 s, 1017 ko | 2798 s, 1535 ko | 200 s, 143 ko |
+| 500 ms (défaut) | 115 s, 578 ko | 30,5 s, 510 ko | 97 s, 1078 ko | 2734 s, 1546 ko | 210 s, 145 ko |
+| 200 ms | 76 s, 586 ko | 30,5 s, 559 ko | 88 s, 1412 ko | 2720 s, 1546 ko | 210 s, 145 ko |
+
+La ligne à 2 000 ms est celle de la classe 0 pour l'attente de renvoi ; elle est mesurée avec le
+reste de la configuration par défaut, pas avec le profil entier.
+
+**Facteur.** À 30 % de pertes, les facteurs 2 et 3 rattrapent plus vite que 4 : de 6 à 18 % avec un
+minimum de 2 s, de 7 à 19 % avec 200 ms. Mais un facteur 2 à 200 ms fait passer la revue 2 de 0 à
+139 s, et un facteur 3 refuse 57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4. Un
+facteur 3 à 200 ms ralentit aussi la revue 2, à 95 s, et un facteur 2 à 2 s refuse 13 trames sur la
+revue 5.
+
+Temps de convergence, médiane en secondes (trames refusées sur 30 graines pour la revue 5) :
+
+| Facteur, minimum | `obs` 30 % | 10 entités 30 % | 1 entité 30 % | revue 2 | revue 5 |
+|---|---:|---:|---:|---:|---:|
+| 2, 2 000 ms | 2346 | 3708 | 18674 | 15 | 189 (13) |
+| 3, 2 000 ms | 2674 | 3904 | 20300 | 0 | 194 (57) |
+| 4, 2 000 ms | 2852 | 4284 | 22382 | 0 | 172 (7) |
+| 2, 200 ms | 2216 | 3674 | 17880 | 139 | 248 (0) |
+| 3, 200 ms | 2442 | 3958 | 19672 | 95 | 215 (393) |
+| 4, 200 ms | 2720 | 4250 | 21850 | 0 | 210 (7) |
+
+**Plafond fixe.** Un plafond fixe de 10 s n'est pas remesuré ici : l'essai du ticket #629 donne S1
+en 231 s au lieu de 197 s.
+
+### S3 sur 1 200 graines
+
+| Mesure | Avant | Après |
+|---|---:|---:|
+| Ancienne observation valide perdue par tous les nœuds | 323 (26,9 %) | 255 (21,2 %) |
+| Sans convergence (#521) | 791 (65,9 %) | 753 (62,8 %) |
+
+Sur les 30 graines des essais, les pertes passent de 8 à 12 : c'est un décalage des instants. Sur
+les mêmes graines, 211 pertes disparaissent et 143 apparaissent. La perte suit la coupure de `b` à
+70 s : `b` a reçu l'observation avant elle sur 944 graines (875 avant), et aucune de celles-là ne la
+perd.
+
+### Limites
+
+Liens en duplex intégral hors canal partagé, aucun coût fixe par trame.
+
+### Classe 0 : Flash, pile et tas
+
+Mesurés sur `25992b26` avec `mesure-taille-classe0.sh` et `mesures-mcu.sh` (émulateur, pas de
+carte). « Avant » : `02fe1407`.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 444 584 | 444 808 | +224 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 340 | 22 404 | +64 |
+| pic de pile, essai de profondeur (o) | 19 348 | 19 380 | +32 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |

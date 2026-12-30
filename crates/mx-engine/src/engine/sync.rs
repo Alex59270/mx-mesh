@@ -1,5 +1,6 @@
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
+use core::num::NonZeroU32;
 
 use mx_core::{Millis, OpId, Priority, UnixMillis, VerifiedOp};
 use mx_ports::{
@@ -8,7 +9,10 @@ use mx_ports::{
 };
 use mx_sync::{is_request, message_priority, message_session, send_window};
 
-use super::{op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal};
+use super::{
+    op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal,
+    DEFAULT_SYNC_RESEND_MAX_BACKOFF, DEFAULT_SYNC_RESEND_MIN,
+};
 use crate::bucket::ShareBucket;
 use crate::clock_guard::shifted;
 use crate::emission::encode_reply_body;
@@ -28,12 +32,46 @@ impl Session {
     }
 }
 
-const MIN_RESEND_DELAY: u64 = 2_000;
+// Sans aller-retour mesuré : rien ne dit que le lien répond en moins de deux secondes.
+const INITIAL_RESEND_DELAY: u64 = 2_000;
 const MAX_RESEND_DELAY: u64 = 120_000;
 const MAX_RESENDS: u8 = 4;
 const DELAY_PER_ROUND_TRIP: u64 = 4;
 // Identifiants écartés retenus par lien et par fenêtre ; au-delà, un descendant peut partir seul.
 const MAX_CUT_PER_WINDOW: usize = 4_096;
+
+/// Les réglages de renvoi d'[`EngineConfig`](super::EngineConfig).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ResendDelays {
+    pub(super) min: Millis,
+    pub(super) max_backoff: NonZeroU32,
+}
+
+impl Default for ResendDelays {
+    fn default() -> Self {
+        Self {
+            min: DEFAULT_SYNC_RESEND_MIN,
+            max_backoff: DEFAULT_SYNC_RESEND_MAX_BACKOFF,
+        }
+    }
+}
+
+impl ResendDelays {
+    /// Jamais nul : quatre renvois partiraient au même instant.
+    fn measured(self, round_trip: u64) -> u64 {
+        round_trip
+            .saturating_mul(DELAY_PER_ROUND_TRIP)
+            .clamp(self.min.0.clamp(1, MAX_RESEND_DELAY), MAX_RESEND_DELAY)
+    }
+
+    fn longest(self, round_trip: Option<u64>) -> u64 {
+        round_trip.map_or(MAX_RESEND_DELAY, |round_trip| {
+            self.measured(round_trip)
+                .saturating_mul(u64::from(self.max_backoff.get()))
+                .min(MAX_RESEND_DELAY)
+        })
+    }
+}
 
 #[derive(Debug)]
 struct Awaiting {
@@ -171,9 +209,17 @@ pub(super) struct SyncSchedule {
     cut: LinkTable<BTreeSet<OpId>>,
     deferred: LinkTable<VecDeque<Work>>,
     due: Option<UnixMillis>,
+    resend: ResendDelays,
 }
 
 impl SyncSchedule {
+    pub(super) fn new(resend: ResendDelays) -> Self {
+        Self {
+            resend,
+            ..Self::default()
+        }
+    }
+
     fn is_due(&self, link: LinkId, now: UnixMillis) -> bool {
         self.links.get(&link).is_none_or(|sync| {
             let queued = sync
@@ -276,6 +322,7 @@ impl SyncSchedule {
     }
 
     fn answered(&mut self, link: LinkId, reply: &SyncMessage, session: u32, now: UnixMillis) {
+        let resend = self.resend;
         let Some(sync) = self.links.get_mut(&link) else {
             return;
         };
@@ -302,17 +349,14 @@ impl SyncSchedule {
                     None => sample,
                 };
                 sync.round_trip = Some(smoothed);
-                sync.delay = Millis(
-                    smoothed
-                        .saturating_mul(DELAY_PER_ROUND_TRIP)
-                        .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY),
-                );
+                sync.delay = Millis(resend.measured(smoothed));
             }
         }
     }
 
     fn due_resends(&mut self, now: UnixMillis) -> Vec<(LinkId, SyncMessage, Option<Priority>)> {
         let mut due = Vec::new();
+        let resend = self.resend;
         for (link, sync) in self.links.iter_mut() {
             let Some(awaiting) = sync.awaiting.as_mut().filter(|_| sync.heard) else {
                 continue;
@@ -330,7 +374,8 @@ impl SyncSchedule {
             }
             awaiting.resends = awaiting.resends.saturating_add(1);
             awaiting.sent = None;
-            sync.delay = Millis(sync.delay.0.saturating_mul(2).min(MAX_RESEND_DELAY));
+            let longest = resend.longest(sync.round_trip);
+            sync.delay = Millis(sync.delay.0.saturating_mul(2).min(longest));
             due.push((*link, awaiting.request.clone(), awaiting.floor));
         }
         due
@@ -340,7 +385,7 @@ impl SyncSchedule {
         let (delay, round_trip) = self
             .links
             .get(&link)
-            .map_or((Millis(MIN_RESEND_DELAY), None), |previous| {
+            .map_or((Millis(INITIAL_RESEND_DELAY), None), |previous| {
                 (previous.delay, previous.round_trip)
             });
         let period = match self.links.get(&link) {
@@ -874,6 +919,57 @@ mod tests {
     use mx_core::Hlc;
 
     const LINK: LinkId = LinkId(1);
+
+    /// Une requête partie, une session déjà entendue : il ne manque que l'échéance.
+    fn awaiting_reply(round_trip: Option<u64>, delay: u64) -> SyncSchedule {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(30_000), Millis(3_600_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(0));
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.heard = true;
+            sync.round_trip = round_trip;
+            sync.delay = Millis(delay);
+        }
+        syncs
+    }
+
+    fn delay_after_a_resend(round_trip: Option<u64>, delay: u64) -> Option<u64> {
+        let mut syncs = awaiting_reply(round_trip, delay);
+        assert_eq!(syncs.due_resends(UnixMillis(u64::MAX)).len(), 1);
+        syncs.links.get(&LINK).map(|sync| sync.delay.0)
+    }
+
+    #[test]
+    fn without_a_measured_round_trip_the_delay_starts_at_two_seconds_and_doubles_to_two_minutes() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(30_000), Millis(3_600_000));
+        assert_eq!(syncs.links.get(&LINK).map(|s| s.delay), Some(Millis(2_000)));
+
+        assert_eq!(delay_after_a_resend(None, 2_000), Some(4_000));
+        assert_eq!(delay_after_a_resend(None, 59_999), Some(119_998));
+        assert_eq!(delay_after_a_resend(None, 80_000), Some(120_000));
+    }
+
+    #[test]
+    fn a_configured_minimum_above_two_seconds_leaves_the_unmeasured_start_alone() {
+        let mut syncs = SyncSchedule::new(ResendDelays {
+            min: Millis(5_000),
+            max_backoff: NonZeroU32::MIN,
+        });
+        syncs.open(LINK, UnixMillis(0), Millis(30_000), Millis(3_600_000));
+
+        assert_eq!(syncs.links.get(&LINK).map(|s| s.delay), Some(Millis(2_000)));
+    }
+
+    #[test]
+    fn the_longest_round_trip_saturates_at_two_minutes() {
+        assert_eq!(delay_after_a_resend(Some(u64::MAX), 120_000), Some(120_000));
+        assert_eq!(delay_after_a_resend(Some(10_000), 80_000), Some(120_000));
+    }
 
     #[test]
     fn a_resent_request_keeps_the_priority_floor_it_was_first_sent_with() {
