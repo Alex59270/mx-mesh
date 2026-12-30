@@ -37,9 +37,9 @@ const HELD_SESSIONS: usize = 3;
 pub enum LinkEvent {
     /// Le voisin a prouvé qu'il a eu les clés, et aucune session de lien n'était établie.
     Opened(SessionId),
-    /// De même, à la place d'une session de lien établie assez jeune pour que le voisin ait
-    /// redémarré, et qui n'émet plus. L'hôte le relaie comme
-    /// une fermeture suivie d'une ouverture : sinon son moteur peut ne rien émettre sous la
+    /// De même, à la place d'une session de lien établie, qui n'émet plus et qui était trop jeune
+    /// pour un renouvellement : le voisin a pu redémarrer. L'hôte le relaie comme une fermeture
+    /// suivie d'une ouverture : sinon son moteur peut ne rien émettre sous la
     /// nouvelle session de lien avant que le voisin ne l'abandonne.
     Replaced {
         previous: SessionId,
@@ -412,7 +412,8 @@ fn count(counter: &mut u64) {
 impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
     /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
-    /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement. Ceux des trames que `send` a refusées
+    /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement. Ceux des
+    /// trames que `send` a refusées
     /// sans les remettre au lien interne sont rendus aussi, sauf refus antérieur au dernier
     /// événement retiré. À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
