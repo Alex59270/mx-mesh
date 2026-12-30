@@ -243,6 +243,8 @@ impl<
     }
 
     /// Fait les relances demandées trop tôt dont la seconde est passée.
+    // Garde les variables de la relance hors des cadres de pile de `tick` et de `dispatch`.
+    #[inline(never)]
     pub(super) fn restore_postponed(
         &mut self,
         now: HostTime,
@@ -262,6 +264,7 @@ impl<
 
     /// Relance l'échange d'un lien ouvert sans toucher à ce qui attend, ou la remet à la fin de
     /// la seconde qui suit la précédente.
+    #[inline(never)]
     pub(super) fn restore_link(
         &mut self,
         link: LinkId,

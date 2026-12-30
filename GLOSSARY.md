@@ -318,7 +318,7 @@ _À éviter_ : horodatage
 
 **Instant de l'hôte** (`HostTime`) :
 Temps Unix et temps local monotone lus ensemble par l'hôte, portés par chaque événement daté
-(`LocalWrite`, `FrameReceived`, `LinkUp`, `Tick`) ; le moteur compare l'un à l'autre à chaque
+(`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `Tick`) ; le moteur compare l'un à l'autre à chaque
 événement pour détecter un saut de l'horloge murale (D-187). Le temps monotone doit continuer
 pendant la veille.
 _À éviter_ : now (nu), horodatage
@@ -489,7 +489,7 @@ _À éviter_ : transport, canal
 
 **Identifiant de lien** :
 Ce qui distingue les liens d'un nœud dans les événements du moteur (`LinkUp`, `LinkDown`,
-`LinkReady`, `FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien
+`LinkRestored`, `LinkReady`, `FrameReceived`) et dans l'action `Send`, dès la tranche 3, même avec un seul lien
 (D-051, D-193).
 _À éviter_ : interface, port (sauf au sens réseau)
 
