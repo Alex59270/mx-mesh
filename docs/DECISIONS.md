@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193 et D-225
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225 et D-265
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -6521,3 +6521,22 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - un hôte ou un voisin qui marque tout `Flash` ramène une validation par tour.
 - **On y revient si** : une mesure sur la carte SD visée montre une validation de plus de 100 ms, ou
   si les alertes d'un usage réel écrivent plus de 1 Go par jour sur un nœud.
+
+## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
+
+- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051)
+- **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
+  `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
+  peut donc pas employer `NoiseLink`.
+- **Décision** :
+  - un port `SessionTransport`, qui étend `Transport`, dit si la session est ouverte, fait avancer
+    la poignée de main, rend les changements (ouverte, remplacée, fermée) et s'il reste à lire ;
+  - il n'a aucune méthode par défaut ; faire avancer la poignée de main peut rendre une erreur ;
+  - `Transport` ne change pas.
+- **Alternatives écartées** : des méthodes par défaut sur `Transport` (une enveloppe les perdrait
+  sans erreur) ; des événements remis par l'hôte (les lectures ont lieu dans `step`) ; le port dans
+  `mx-crypto-link` (`matrix` dépendrait de ce crate).
+- **Conséquences** : un hôte en clé partagée ou en `external` ne change rien ; une enveloppe d'un
+  lien à session doit écrire toutes les méthodes.
+- **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si le
+  renouvellement (`#474`) en demande une autre.

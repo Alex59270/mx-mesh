@@ -24,9 +24,18 @@ pub(crate) const CORE: [&str; 12] = [
 /// `no_std` et restent classés dans `NON_CORE`, seules les listes de mutation les lisent.
 pub(crate) const MUTATION_EXTRA: [&str; 3] = ["mx-store-mem", "mx-store-redb", "matrix"];
 
-/// Crates que `cargo mutants` mute : `CORE` puis `MUTATION_EXTRA`, source unique (D-111).
+/// Crates mutés sur le diff d'une PR seulement : la campagne complète ne les mute pas.
+pub(crate) const MUTATION_DIFF_ONLY: [&str; 1] = ["mx-node"];
+
+/// Crates de la campagne complète de `cargo mutants` : `CORE` puis `MUTATION_EXTRA`, source
+/// unique (D-111).
 pub(crate) fn mutated() -> impl Iterator<Item = &'static str> {
     CORE.into_iter().chain(MUTATION_EXTRA)
+}
+
+/// Crates mutés sur le diff d'une PR : ceux de [`mutated`] puis `MUTATION_DIFF_ONLY`.
+pub(crate) fn mutated_on_diff() -> impl Iterator<Item = &'static str> {
+    mutated().chain(MUTATION_DIFF_ONLY)
 }
 
 /// Crates hors du cœur connus du workspace.

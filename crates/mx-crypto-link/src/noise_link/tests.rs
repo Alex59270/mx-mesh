@@ -6,7 +6,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use mx_crypto::Ed25519Signer;
-use mx_ports::Signer;
+use mx_ports::{SessionTransport, Signer};
 
 use super::*;
 use crate::credit::ENTRY_SIZE;
@@ -111,6 +111,34 @@ fn the_last_counter_is_used_then_the_link_is_closed() {
     a.poll(Millis(1_000_000)).unwrap();
     assert!(a.inner.sent.is_empty());
     assert_eq!(a.inner.incoming.len(), 1);
+}
+
+#[test]
+fn is_up_is_false_once_the_counters_are_exhausted() {
+    let [mut a, _] = opened();
+    a.handshake.keys().unwrap().set_next_counter(u64::MAX);
+    let frame = Frame {
+        bytes: b"mx".to_vec(),
+    };
+    let to = Destination::Peer(id(2));
+    assert_eq!(a.send(&to, frame), Err(TransportError::Closed));
+    let link: &dyn SessionTransport<Error = HandshakeError> = &a;
+    assert!(!link.is_up(&id(2)));
+}
+
+#[test]
+fn is_up_follows_the_head_of_a_closure_then_an_opening() {
+    let [mut a, _] = opened();
+    let session = a.session().unwrap();
+    // File bâtie à la main : après un événement, le lien n'ajoute lui-même qu'une fermeture.
+    a.events.push_back(LinkEvent::Closed(session));
+    a.events.push_back(LinkEvent::Opened(session));
+    let link: &mut dyn SessionTransport<Error = HandshakeError> = &mut a;
+    assert!(link.is_up(&id(2)));
+    assert!(link.poll_event().is_some());
+    assert!(!link.is_up(&id(2)));
+    assert!(link.poll_event().is_some());
+    assert!(link.is_up(&id(2)));
 }
 
 /// Une demande due au doute attend sa réponse quand les compteurs s'épuisent : elle n'est plus
