@@ -33,15 +33,21 @@ que mx fait, ce qui est reporté.
   session de lien remplacée, au plus tard au premier `NoiseLink::poll` qui suit sa durée de
   garde ; puis à la fermeture, à l'abandon d'une poignée de main non confirmée, à un second
   remplacement et à la destruction du lien. Un hôte qui n'appelle plus le lien sans le détruire
-  garde ces clés. **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible
-  par qui lit la mémoire.** Ce que `snow` 0.10.3 et ses primitives laissent, lu dans les sources et
-  non essayé :
+  garde ces clés. De même, un lien au compteur d'envoi épuisé (2^64 trames, théorique) ne mène
+  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction.
+  **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible par qui lit la
+  mémoire.** Ce que `snow` 0.10.3 et ses primitives laissent, lu dans les sources et non essayé :
   - la clé de chaînage de chaque poignée de main, dont les deux clés de transport se recalculent,
     ainsi que la clé du dernier chiffrement de poignée de main et le condensé ;
   - la clé X25519 de longue durée (une copie par identité et par poignée de main construite) et la
     clé éphémère, qui, ensemble et avec les messages captés, permettent aussi ce calcul ;
-  - sur la pile, les clés de transport au moment où elles sont dérivées, et les valeurs
-    intermédiaires de HMAC.
+  - sur la pile, les clés de transport au moment de leur dérivation, les secrets X25519 partagés
+    (`HandshakeState::dh`) et les valeurs intermédiaires de HMAC.
+
+  Constaté par essai sur x86-64 en `--release`, et non seulement à la dérivation : chaque trame lue
+  laisse aussi sur la pile la clé de réception, en morceaux, y compris après la destruction du
+  lien, jusqu'à la réécriture de cette zone. La cause exacte n'est pas établie. Ni ARM ni petite
+  carte n'ont été essayés.
 
   Ces copies sont dans de la mémoire libérée ou sur la pile : elles restent jusqu'à leur
   réécriture, sans durée connue.

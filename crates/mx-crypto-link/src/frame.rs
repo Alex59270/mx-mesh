@@ -90,10 +90,14 @@ impl Keys {
         let (kind, position) = header.split_at_mut(TYPE_LEN);
         kind.copy_from_slice(&[DATA]);
         position.copy_from_slice(&counter.to_be_bytes());
-        self.transport
+        let room = sealed.len();
+        let written = self
+            .transport
             .write_message_with_additional_data(counter, &[DATA], clear, sealed)
             // Le compteur, le rôle et la place sont bons : seule la taille peut être refusée.
             .map_err(|_| SealError::TooLarge)?;
+        // Le chiffre rend 0 s'il n'a rien écrit, et `snow` rend cette longueur sans erreur.
+        debug_assert_eq!(written, room);
         self.next_counter = counter.saturating_add(1);
         Ok(frame)
     }

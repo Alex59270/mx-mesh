@@ -87,10 +87,14 @@ volée, l'identité est à révoquer.
 
 Le lien donne à `snow` son propre chiffre AES-GCM, qui efface sa clé à sa destruction : après la
 durée de garde de la session remplacée (au plus tard au `poll` qui la suit), à la fermeture, à
-l'abandon d'une poignée de main non confirmée et à la destruction du lien.
+l'abandon d'une poignée de main non confirmée et à la destruction du lien. Exception : un lien au
+compteur d'envoi épuisé (2^64 trames, théorique) ne mène plus la poignée de main, et ses clés
+restent jusqu'à sa destruction.
 
 `snow` 0.10.3 n'efface rien de ce qu'il garde lui-même : clé X25519 de longue durée, clé éphémère,
-clé de chaînage, dernière clé de poignée de main, ni les clés de transport passées par la pile.
+clé de chaînage, dernière clé de poignée de main, ni les secrets X25519 partagés et les clés de
+transport passés par la pile. Une trame lue peut y laisser la clé de réception, même après la
+destruction du lien.
 **La clé de chaînage restée en mémoire suffit à recalculer les clés de transport d'une session,
 effacées ou non.** `NoiseIdentity::new` et chaque état de poignée de main construit (demande,
 réponse, troisième message essayé) laissent en mémoire une copie de la clé X25519 de longue durée.
