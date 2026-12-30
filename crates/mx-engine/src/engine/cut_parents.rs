@@ -1,7 +1,7 @@
 //! Écritures `state` posées sur des écritures qu'un horizon de révocation retire : ce que le nœud
 //! cite comme parents, et ce qu'il bloque.
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mx_core::{EntityName, OpId, Operation};
@@ -18,8 +18,8 @@ struct Node {
     cut: bool,
 }
 
-/// Les écritures d'une entité au journal.
-struct Lineage(BTreeMap<OpId, Node>);
+/// Les écritures d'une entité au journal, triées par identifiant.
+struct Lineage(Vec<(OpId, Node)>);
 
 impl Lineage {
     fn read<S: Store>(
@@ -27,25 +27,31 @@ impl Lineage {
         registry: &Registry,
         entity: &EntityName,
     ) -> Result<Self, StoreError> {
-        let mut nodes = BTreeMap::new();
+        let mut nodes = Vec::new();
+        // `entity_ops` rend les identifiants triés : la recherche par dichotomie en dépend.
         for id in store.entity_ops(entity)? {
             if let Some(held) = store.get(&id)? {
                 let node = Node {
                     parents: held.op().parents().to_vec(),
                     cut: is_cut(registry, held.op()),
                 };
-                nodes.insert(id, node);
+                nodes.push((id, node));
             }
         }
         Ok(Self(nodes))
     }
 
+    fn get(&self, id: &OpId) -> Option<&Node> {
+        let at = self.0.binary_search_by(|(held, _)| held.cmp(id)).ok()?;
+        self.0.get(at).map(|(_, node)| node)
+    }
+
     fn is_cut(&self, id: &OpId) -> bool {
-        self.0.get(id).is_some_and(|node| node.cut)
+        self.get(id).is_some_and(|node| node.cut)
     }
 
     fn parents(&self, id: &OpId) -> &[OpId] {
-        self.0.get(id).map_or(&[], |node| &node.parents)
+        self.get(id).map_or(&[], |node| &node.parents)
     }
 
     /// Vrai si plus de [`MAX_CUT_PARENTS`] écritures retirées distinctes séparent `node` des
@@ -67,21 +73,20 @@ impl Lineage {
     /// Les écritures trop loin des écritures non retirées, et toutes leurs descendantes.
     fn blocked(&self) -> BTreeSet<OpId> {
         let mut blocked = BTreeSet::new();
-        if self.0.values().filter(|node| node.cut).count() <= MAX_CUT_PARENTS {
+        if self.0.iter().filter(|(_, node)| node.cut).count() <= MAX_CUT_PARENTS {
             return blocked;
         }
         // Chaque écriture est jugée après ses parents. Elle ne remet des parents sur la pile
         // qu'une fois : le parcours reste proportionnel à la taille de l'historique.
         let mut judged = BTreeSet::new();
-        let mut stack: Vec<OpId> = self.0.keys().copied().collect();
+        let mut stack: Vec<OpId> = self.0.iter().map(|(id, _)| *id).collect();
         while let Some(&id) = stack.last() {
-            let Some(node) = self.0.get(&id).filter(|_| !judged.contains(&id)) else {
+            let Some(node) = self.get(&id).filter(|_| !judged.contains(&id)) else {
                 stack.pop();
                 continue;
             };
             let height = stack.len();
-            let unjudged =
-                |parent: &&OpId| !judged.contains(*parent) && self.0.contains_key(*parent);
+            let unjudged = |parent: &&OpId| !judged.contains(*parent) && self.get(parent).is_some();
             stack.extend(node.parents.iter().filter(unjudged));
             if stack.len() > height {
                 continue;
