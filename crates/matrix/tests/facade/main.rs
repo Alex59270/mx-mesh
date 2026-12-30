@@ -3,6 +3,7 @@
 mod attente;
 mod build;
 mod common;
+mod cut;
 mod famine;
 mod flash_relay;
 mod inondation;
