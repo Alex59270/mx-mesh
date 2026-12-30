@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Mutation complète des crates mutés (CORE et MUTATION_EXTRA de xtask/src/rules.rs), en fin de tranche.
+# Mutation complète en fin de tranche (CORE et MUTATION_EXTRA de xtask/src/rules.rs ; les crates de
+# MUTATION_DIFF_ONLY n'y sont pas).
 # Un crate à la fois ; un mutant survivant ou un dépassement de temps fait échouer le script à la fin.
 # Usage : sh scripts/mutants-full.sh [--jobs N] [--output DOSSIER] [--dry-run]
 #   --jobs N    : 4 par défaut.

@@ -4,7 +4,8 @@
 //! `check-docs` la cohérence de la documentation, `guard-hook` les garde-fous `PreToolUse`, `session-check` l'avertissement `SessionStart` (worktree sale ou partagé),
 //! `status` et `set-tier` le niveau de risque de la
 //! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
-//! et `claim` la prise d'issue via `gh`, et `mutated-packages` la liste des crates mutés. Il n'appartient ni au cœur ni à l'architecture
+//! et `claim` la prise d'issue via `gh`, et `mutated-packages [--diff]` la liste des crates mutés
+//! (avec `--diff`, sur le diff d'une PR). Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
@@ -46,9 +47,9 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- review-pack\n       \
                      cargo run -p xtask -- check-review --head <sha> --comments <fichier>\n       \
                      cargo run -p xtask -- project-status [--input <fichier>]\n       \
-                     cargo run -p xtask -- claim <n>
-                            cargo run -p xtask -- mutated-packages
-                                   cargo run -p xtask -- compare-sessions <séance> <séance>...";
+                     cargo run -p xtask -- claim <n>\n       \
+                     cargo run -p xtask -- mutated-packages [--diff]\n       \
+                     cargo run -p xtask -- compare-sessions <séance> <séance>...";
 
 #[derive(Clone, Copy)]
 enum Command {
@@ -67,7 +68,7 @@ enum Command {
     Claim(u64),
     CompareSessions,
     SessionCheck,
-    MutatedPackages,
+    MutatedPackages { diff: bool },
 }
 
 impl Command {
@@ -88,7 +89,7 @@ impl Command {
             Self::Claim(_) => "claim",
             Self::CompareSessions => "compare-sessions",
             Self::SessionCheck => "session-check",
-            Self::MutatedPackages => "mutated-packages",
+            Self::MutatedPackages { .. } => "mutated-packages",
         }
     }
 }
@@ -176,7 +177,14 @@ fn parse(args: &[&str]) -> Option<Options> {
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
         "status" => return standalone(Command::Status, rest.is_empty()),
         "session-check" => return standalone(Command::SessionCheck, rest.is_empty()),
-        "mutated-packages" => return standalone(Command::MutatedPackages, rest.is_empty()),
+        "mutated-packages" => {
+            let diff = match rest {
+                [] => false,
+                ["--diff"] => true,
+                _ => return None,
+            };
+            return standalone(Command::MutatedPackages { diff }, true);
+        }
         "stamp-ci" => return standalone(Command::StampCi, rest.is_empty()),
         "review-pack" => return standalone(Command::ReviewPack, rest.is_empty()),
         "check-review" => {
@@ -282,8 +290,13 @@ fn main() -> ExitCode {
         }
         Command::Claim(issue) => return claim::run(issue),
         Command::SessionCheck => return session_check::run(),
-        Command::MutatedPackages => {
-            for name in rules::mutated() {
+        Command::MutatedPackages { diff } => {
+            let names: Vec<&str> = if diff {
+                rules::mutated_on_diff().collect()
+            } else {
+                rules::mutated().collect()
+            };
+            for name in names {
                 println!("{name}");
             }
             return ExitCode::SUCCESS;
@@ -318,7 +331,7 @@ fn main() -> ExitCode {
             | Command::ProjectStatus
             | Command::CompareSessions
             | Command::SessionCheck
-            | Command::MutatedPackages
+            | Command::MutatedPackages { .. }
             | Command::Claim(_) => Ok(Vec::new()),
         }),
     };
@@ -343,6 +356,21 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutated_packages_accepts_diff() {
+        assert!(parse(&["mutated-packages", "--diff"]).is_some());
+    }
+
+    #[test]
+    fn mutated_packages_refuses_an_argument_after_diff() {
+        assert!(parse(&["mutated-packages", "--diff", "x"]).is_none());
+    }
+
+    #[test]
+    fn mutated_packages_refuses_an_unknown_option() {
+        assert!(parse(&["mutated-packages", "--bad"]).is_none());
+    }
 
     #[test]
     fn default_workspace_requires_every_core_crate() {
