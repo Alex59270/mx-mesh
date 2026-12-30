@@ -385,3 +385,43 @@ sync_period_max_ms = 5000",
     Scenario::parse(&MINIMAL.replace("latency_ms = 10", "latency_ms = 60000"))
         .expect("latence égale à la durée");
 }
+
+/// Trames émises sur S2, graine 1, avec `settings` ajoutés à la section `[engine]`.
+fn frames_of_s2(settings: &str) -> u64 {
+    let text = include_str!("../scenarios/S2-perte-30pct-burst.toml");
+    assert!(text.contains("[engine]\n"));
+    let text = text.replace("[engine]\n", &format!("[engine]\n{settings}"));
+    let run = Scenario::parse(&text)
+        .expect("lu")
+        .run(1)
+        .expect("exécution");
+    run.outcome
+        .nodes
+        .iter()
+        .map(|node| node.counts.emitted.frames)
+        .sum()
+}
+
+#[test]
+fn each_resend_setting_of_a_scenario_changes_what_is_sent() {
+    let default = frames_of_s2("");
+    assert_eq!(
+        frames_of_s2("sync_resend_min_ms = 500\nsync_resend_max_backoff = 4\n"),
+        default,
+        "les défauts écrits"
+    );
+    assert_ne!(frames_of_s2("sync_resend_min_ms = 60000\n"), default);
+    assert_ne!(frames_of_s2("sync_resend_max_backoff = 1\n"), default);
+}
+
+#[test]
+fn a_null_resend_setting_of_a_scenario_is_refused_with_its_field() {
+    for field in ["sync_resend_min_ms", "sync_resend_max_backoff"] {
+        let error = parse_err(&with_engine(&format!("{field} = 0")));
+        assert!(format!("{error:?}").starts_with("Zero"), "{error:?}");
+        assert!(
+            error.to_string().contains(&format!("engine.{field}")),
+            "{error}"
+        );
+    }
+}

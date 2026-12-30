@@ -4,7 +4,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
-use core::num::NonZeroUsize;
+use core::num::{NonZeroU32, NonZeroUsize};
 
 use mx_core::{
     CustodyAck, DataClass, EntityName, Envelope, EquivocationProof, Hlc, HlcError, Millis, NameRef,
@@ -50,7 +50,7 @@ use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
 use cut_parents::{Blocks, Retained};
 use registry_link::RegistryLink;
-use sync::SyncSchedule;
+use sync::{ResendDelays, SyncSchedule};
 
 mod cut_parents;
 pub(crate) use cut_parents::CutCount;
@@ -149,6 +149,17 @@ pub const DEFAULT_LINK_CREDIT_FRAMES: NonZeroUsize = match NonZeroUsize::new(4) 
 
 /// Plafond de la période d'un lien dont les réconciliations restent vaines (une heure).
 pub const DEFAULT_SYNC_PERIOD_MAX: Millis = Millis(3_600_000);
+/// Valeur de [`EngineConfig::sync_resend_min`] par défaut, choisie par mesure
+/// (`docs/RESULTATS.md`).
+pub const DEFAULT_SYNC_RESEND_MIN: Millis = Millis(500);
+/// Valeur de [`EngineConfig::sync_resend_max_backoff`] par défaut, choisie par mesure
+/// (`docs/RESULTATS.md`).
+pub const DEFAULT_SYNC_RESEND_MAX_BACKOFF: NonZeroU32 = match NonZeroU32::new(4) {
+    Some(factor) => factor,
+    None => NonZeroU32::MIN,
+};
+/// [`EngineConfig::sync_resend_min`] de [`EngineConfig::class_0`].
+const CLASS_0_SYNC_RESEND_MIN: Millis = Millis(2_000);
 
 /// Nombre de relances d'une demande de parents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +362,16 @@ pub struct EngineConfig {
     /// envois de `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le
     /// précédent a quitté la file du lien.
     pub sync_period: Millis,
+    /// Plus court délai avant le renvoi d'une requête de réconciliation sans réponse, quand
+    /// l'aller-retour du lien est mesuré : le délai est 4 fois l'aller-retour, sans descendre
+    /// sous cette valeur ni dépasser 120 s. Une valeur nulle compte pour 1 ms, une valeur au-delà
+    /// de 120 s pour 120 s. Sans mesure, le premier délai reste de 2 s.
+    pub sync_resend_min: Millis,
+    /// Plafond de l'attente, doublée à chaque renvoi, en multiple du délai tiré de
+    /// l'aller-retour mesuré ; à 1, elle ne double pas. Elle ne dépasse jamais 120 s, seul
+    /// plafond quand l'aller-retour n'est pas mesuré. Quatre renvois au plus, quelle que soit
+    /// la valeur.
+    pub sync_resend_max_backoff: NonZeroU32,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle
     /// revient à `sync_period` à l'ouverture du lien ou à l'insertion d'une opération nouvelle.
@@ -425,6 +446,8 @@ impl Default for EngineConfig {
             clock_guard: ClockGuardConfig::default(),
             reconcile: true,
             sync_period: DEFAULT_SYNC_PERIOD,
+            sync_resend_min: DEFAULT_SYNC_RESEND_MIN,
+            sync_resend_max_backoff: DEFAULT_SYNC_RESEND_MAX_BACKOFF,
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: DEFAULT_SYNC_MESSAGES_PER_TICK,
             sync_frames_per_tick: DEFAULT_SYNC_FRAMES_PER_TICK,
@@ -467,6 +490,8 @@ impl EngineConfig {
             clock_guard: ClockGuardConfig::default(),
             reconcile: true,
             sync_period: Millis(DEFAULT_SYNC_PERIOD.0.saturating_mul(4)),
+            sync_resend_min: CLASS_0_SYNC_RESEND_MIN,
+            sync_resend_max_backoff: DEFAULT_SYNC_RESEND_MAX_BACKOFF,
             sync_period_max: DEFAULT_SYNC_PERIOD_MAX,
             sync_messages_per_tick: sized(4),
             sync_frames_per_tick: sized(16),
@@ -968,7 +993,10 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             uncommitted: Uncommitted::Nothing,
             pending_faults: Vec::new(),
             reconciler: RangeReconciler::default(),
-            syncs: SyncSchedule::default(),
+            syncs: SyncSchedule::new(ResendDelays {
+                min: config.sync_resend_min,
+                max_backoff: config.sync_resend_max_backoff,
+            }),
             metrics: Metrics::default(),
         }
     }
