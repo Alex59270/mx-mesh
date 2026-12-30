@@ -92,8 +92,9 @@ texte) : une clé inconnue ou une valeur hors bornes est une erreur au démarrag
 ignorée.
 
 **Lues aujourd'hui** : `node.identity` (obligatoire : fichier de 32 octets bruts, la graine Ed25519)
-et `transport.frame_bytes` (facultative). Toute autre clé de l'exemple ci-dessous est la cible et
-est refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se choisit par
+`transport.frame_bytes`, `transport.resend_min_ms` et `transport.resend_max_backoff` (facultatives ;
+voir « Régler le renvoi » ci-dessous). Toute autre clé de l'exemple ci-dessous est la cible et est
+refusée. La section `[store]` arrive avec la tranche 9a ; d'ici là, le journal se choisit par
 `NodeBuilder::store(...)`. Les droits du fichier d'identité ne sont pas encore contrôlés : c'est à
 l'intégrateur de les poser.
 
@@ -106,7 +107,11 @@ identity = "/etc/mx/node.key"
 
 [transport]
 frame_bytes = 1200                 # 200 à 65535 ; absente, 200
+resend_min_ms = 500                # 100 à 120000 ; absente, 500
+resend_max_backoff = 4             # 1 à 1000 ; absente, 4
 ```
+
+Dans le fichier de `mx-node`, ces clés s'écrivent sous `[matrix.transport]`.
 
 Le théâtre n'est pas dans ce fichier : c'est celui de `Registry::new` (§5). La cellule est le
 2e segment des noms que vous écrivez (§8).
@@ -161,6 +166,8 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 | `node.max_clock_pull_ms` | 5000 (D-137) | 0 à 3 600 000 |
 | `store.backend` | `memory` | `memory`, `redb` |
 | `transport.frame_bytes` | 200 | 200 à 65 535 |
+| `transport.resend_min_ms` | 500 | 100 à 120 000 |
+| `transport.resend_max_backoff` | 4 | 1 à 1 000 |
 | `transport.rate_bps` | aucun : obligatoire | > 0 |
 | `scheduler.routine_reserve_percent` | 5 | 0 à 50 |
 | `custody.retransmit_after_ms` | 5000 | > 0 |
@@ -170,15 +177,34 @@ repair_percent = 25                # symboles de réparation en plus des symbole
 Les valeurs par défaut et les bornes sont provisoires ; elles seront ajustées par les
 mesures des tranches 5 et 6.
 
+### Régler le renvoi d'une requête de réconciliation
+
+Une requête restée sans réponse est renvoyée, quatre fois au plus. Le premier délai vaut 4 fois
+l'aller-retour mesuré du lien, sans descendre sous `resend_min_ms` ni dépasser 120 s ; il double à
+chaque renvoi, sans dépasser `resend_max_backoff` fois ce premier délai ni 120 s. Tant que rien
+n'est mesuré, le premier délai est de 2 s et le plafond de 120 s. Avec `NodeBuilder`, seules ces
+deux clés TOML les règlent ; qui construit le moteur lui-même pose `EngineConfig::sync_resend_min`
+et `sync_resend_max_backoff` (un minimum nul y compte pour 1 ms, au-delà de 120 s pour 120 s).
+
+| Votre lien | Ce qui compte | Quand changer |
+|---|---|---|
+| IP (aller-retour de quelques dizaines de ms) | le minimum : 4 fois l'aller-retour reste sous lui | **baisser** vers 200 ms pour rattraper plus vite sous pertes ; **monter** vers 1 ou 2 s si les octets coûtent |
+| Radio lente (9,6 kbit/s, LoRa) | le facteur : 4 fois l'aller-retour dépasse souvent le minimum | le minimum change peu les temps ; un facteur de 2 ou 3 rattrape un peu plus vite, avec plus d'octets ou de trames refusées sur certains scénarios |
+
+Coût mesuré d'un minimum court : sur lien IP à 10 % de pertes, pour 10 entités `state`, 879 ko à
+2 s, 1 017 ko à 1 s, 1 078 ko à 500 ms et 1 412 ko à 200 ms, pour 286, 157, 97 et 88 s. Un renvoi
+parti trop tôt coûte aussi sur un lien dont l'aller-retour saute (file qui se remplit). Chiffres et
+montage : `docs/RESULTATS.md`, « Attente de renvoi d'une requête de réconciliation (#629) ».
+
 ### Profil de classe 0 (`EngineConfig::class_0()`)
 
-Réglages du moteur, pas encore des clés TOML : un intégrateur de microcontrôleur construit
-`EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ; la mesure de classe 0
-sur l'hôte (`docs/RESULTATS.md`, section « Tranche 4 : profil de classe 0 sur l'hôte et
-compilation croisée no_std », #241, D-160) ne change aucune valeur : le cache de 8 entités garde le
-moteur à 20 Ko hors journal, mais rend le recalcul de révocation 12 fois plus long, d'où le
-recalcul étalé (`max_recalc_per_tick`, #275, D-162, ci-dessous). La mesure sur cible MCU réelle
-les confirmera ou les corrigera.
+Réglages du moteur, pas des clés TOML hors les deux du renvoi ci-dessus : un intégrateur de
+microcontrôleur construit `EngineConfig::class_0()` (D-131, D-142). Les valeurs sont provisoires ;
+la mesure de classe 0 sur l'hôte (`docs/RESULTATS.md`, section « Tranche 4 : profil de classe 0 sur
+l'hôte et compilation croisée no_std », #241, D-160) ne change aucune valeur : le cache de 8 entités
+garde le moteur à 20 Ko hors journal, mais rend le recalcul de révocation 12 fois plus long, d'où le
+recalcul étalé (`max_recalc_per_tick`, #275, D-162, ci-dessous). La mesure sur cible MCU réelle les
+confirmera ou les corrigera.
 
 **Prérequis d'allocation (D-158)** : le cœur compile en `#![no_std]` mais **exige un allocateur
 global (`alloc` / *heap*)**. Le *bare metal* sans *heap* (Cortex-M0, RTOS statique sans `malloc`)
@@ -222,6 +248,8 @@ rustflags = [
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
+| `sync_resend_min` | 500 ms | 2 s |
+| `sync_resend_max_backoff` | 4 | 4 |
 | `sync_messages_per_tick` | 16 | 4 |
 | `sync_frames_per_tick` | 64 | 16 |
 | `sync_requests_per_tick` | 64 | 16 |
@@ -351,7 +379,8 @@ rustflags = [
   demandes de parents en attente sont regroupées, jusqu'à 8 références par demande.
   Une requête de
   session restée sans réponse alors que le pair a déjà répondu est renvoyée à l'échéance que
-  `next_deadline` annonce (délai mesuré, 2 s à 120 s, quatre renvois au plus, D-190).
+  `next_deadline` annonce, quatre fois au plus (délai et réglages : « Régler le renvoi » ci-dessus,
+  D-190, #629).
   `sync_frames_per_tick` (trames du budget du lien, en octets de corps d'opération) est la rafale du
   seau d'octets. Un message part en entier et le seau peut finir endetté : le message de
   réconciliation suivant du lien n'est traité que quand la dette est payée et qu'une trame tient de
