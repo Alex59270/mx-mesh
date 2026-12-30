@@ -847,10 +847,14 @@ assemblez-en un neuf. Après un arrêt entre la révocation et le retrait, le pr
 l'achève, après avoir parcouru toutes les entités des clés révoquées. Aucun effacement des octets
 sur le support n'est promis.
 
-**Redémarrage après une révocation** : limite acceptée (utilisateur, 2026-12-27), suivie par
-#591. La relecture du journal reprend l'observation d'un auteur dont le droit d'écriture est retiré,
-ou d'un auteur révoqué si le nœud s'est arrêté avant de l'enlever, et l'hôte ne reçoit aucun
-`Retract` pour elle : l'objet peut repartir vers le serveur jusqu'à son `stale`.
+**Après un redémarrage** : aucun objet ne part vers TAK avant le premier `step`, à faire tout de
+suite (`next_deadline` le demande). Ce pas republie les valeurs du journal que le registre admet
+d'après ce que le nœud sait alors, donc sans celles qu'une révocation, un retrait du droit
+d'écriture ou l'expiration d'un enrôlement écarte. Avec `Engine`, rien ne part avant que l'hôte ait
+passé à `Adapter::publish` les `Action::Publish` de sa première sortie réussie. Une observation
+valide, plus ancienne qu'une autre écartée et reçue après elle, peut manquer après un redémarrage,
+jusqu'à la suivante (`docs/LIMITES.md`, « Publication vers TAK : doublons et position plus
+ancienne »).
 
 **Contenu à l'UID d'un autre objet** : publié sous un nom que son UID ne donne pas, il est ignoré,
 et la dernière valeur valide reste à publier. Limite acceptée pour le MVP (utilisateur,

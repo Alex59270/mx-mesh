@@ -131,6 +131,9 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
     /// Relit dans `store` l'observation de chaque entité de `area`, de tous les auteurs : à
     /// appeler avant de confier `store` au nœud. Parcourt tout le journal une fois.
     ///
+    /// La relecture ne donne que les références de la réception : la sortie reste vide jusqu'à ce
+    /// que [`Adapter::publish`] la remplisse, au premier `Node::step`.
+    ///
     /// `Ok` ne dit pas que chaque entité de `area` a une référence : un contenu illisible est
     /// ignoré, et au-delà de la borne des entités sont laissées de côté (voir
     /// [`Refusals::too_many_uids`] pour celles qui sont comptées).
@@ -148,9 +151,9 @@ impl<C: Fn() -> UnixMillis> CotAdapter<C> {
         let mut references = References::new(area, limits.tracked_uids.get());
         let now = clock();
         let mut refusals = Refusals::default();
-        let left_out = references.reload(store, now, |entity, done| {
+        // La relecture ne consulte pas le registre : rien n'en va à la sortie.
+        let left_out = references.reload(store, now, |_, done| {
             count_ignored(&done, &mut refusals);
-            output.apply(entity, done);
         })?;
         refusals.too_many_uids = left_out;
         let inbox = Inbox {

@@ -337,12 +337,20 @@ fn the_objects_of_the_store_are_sent_by_a_later_client() {
         .expect("insertion");
     let area = EntityArea::new("t1", "c42").expect("espace");
     let clock = || UnixMillis(NOW);
-    let adapter = CotAdapter::new(area, clock, CotLimits::default(), &store).expect("adaptateur");
-    let client = adapter
-        .output()
-        .subscribe(ConnectionId::new("tak-b").expect("connexion"));
-    client.connected(UnixMillis(NOW));
-    assert_eq!(drain(&client, NOW), [sent("u", NOW)]);
+    let mut host = Host {
+        adapter: CotAdapter::new(area, Box::new(clock) as Clock, CotLimits::default(), &store)
+            .expect("adaptateur"),
+        now: Rc::new(Cell::new(NOW)),
+    };
+    let early = client(&host, "tak-b");
+    early.connected(UnixMillis(NOW));
+    assert_eq!(drain(&early, NOW), []);
+    // La republication du premier `step` du nœud, que le test joue.
+    publish(&mut host, &object("u", NOW));
+    assert_eq!(drain(&early, NOW), [sent("u", NOW)]);
+    let later = client(&host, "tak-c");
+    later.connected(UnixMillis(NOW));
+    assert_eq!(drain(&later, NOW), [sent("u", NOW)]);
 }
 
 #[test]
