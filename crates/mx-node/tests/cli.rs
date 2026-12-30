@@ -81,6 +81,29 @@ fn create_takes_a_number_of_nodes_and_check_accepts_each() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn create_of_two_nodes_says_who_gets_each_folder_with_or_without_the_number() {
+    for number in [None, Some("2")] {
+        let dir = empty_dir().join("essai");
+        let mut arguments: Vec<&std::ffi::OsStr> = vec![
+            "create".as_ref(),
+            dir.as_ref(),
+            "t1".as_ref(),
+            "c1".as_ref(),
+        ];
+        arguments.extend(number.map(std::ffi::OsStr::new));
+        let (created, stdout, stderr) = mx_node(&arguments);
+        assert!(created.status.success(), "{stderr}");
+        assert!(
+            stdout
+                .contains("donner `a` et `b` chacun à une machine, garder `admin` hors des deux."),
+            "{stdout}"
+        );
+        assert!(!dir.join("c").exists());
+    }
+}
+
 #[test]
 fn create_refuses_a_number_of_nodes_outside_two_to_five_and_writes_nothing() {
     for number in ["0", "1", "6", "-2", "deux", ""] {
