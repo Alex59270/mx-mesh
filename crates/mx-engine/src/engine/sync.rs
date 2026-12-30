@@ -28,12 +28,30 @@ impl Session {
     }
 }
 
-const MIN_RESEND_DELAY: u64 = 2_000;
+// Sans aller-retour mesuré : rien ne dit que le lien répond en moins de deux secondes.
+const INITIAL_RESEND_DELAY: u64 = 2_000;
+const MIN_RESEND_DELAY: u64 = 200;
 const MAX_RESEND_DELAY: u64 = 120_000;
 const MAX_RESENDS: u8 = 4;
 const DELAY_PER_ROUND_TRIP: u64 = 4;
+// L'attente doublée par les pertes ne dépasse pas ce multiple du délai tiré de l'aller-retour.
+const BACKOFF_PER_DELAY: u64 = 4;
 // Identifiants écartés retenus par lien et par fenêtre ; au-delà, un descendant peut partir seul.
 const MAX_CUT_PER_WINDOW: usize = 4_096;
+
+fn measured_delay(round_trip: u64) -> u64 {
+    round_trip
+        .saturating_mul(DELAY_PER_ROUND_TRIP)
+        .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY)
+}
+
+fn longest_delay(round_trip: Option<u64>) -> u64 {
+    round_trip.map_or(MAX_RESEND_DELAY, |round_trip| {
+        measured_delay(round_trip)
+            .saturating_mul(BACKOFF_PER_DELAY)
+            .min(MAX_RESEND_DELAY)
+    })
+}
 
 #[derive(Debug)]
 struct Awaiting {
@@ -302,11 +320,7 @@ impl SyncSchedule {
                     None => sample,
                 };
                 sync.round_trip = Some(smoothed);
-                sync.delay = Millis(
-                    smoothed
-                        .saturating_mul(DELAY_PER_ROUND_TRIP)
-                        .clamp(MIN_RESEND_DELAY, MAX_RESEND_DELAY),
-                );
+                sync.delay = Millis(measured_delay(smoothed));
             }
         }
     }
@@ -330,7 +344,8 @@ impl SyncSchedule {
             }
             awaiting.resends = awaiting.resends.saturating_add(1);
             awaiting.sent = None;
-            sync.delay = Millis(sync.delay.0.saturating_mul(2).min(MAX_RESEND_DELAY));
+            let longest = longest_delay(sync.round_trip);
+            sync.delay = Millis(sync.delay.0.saturating_mul(2).min(longest));
             due.push((*link, awaiting.request.clone(), awaiting.floor));
         }
         due
@@ -340,7 +355,7 @@ impl SyncSchedule {
         let (delay, round_trip) = self
             .links
             .get(&link)
-            .map_or((Millis(MIN_RESEND_DELAY), None), |previous| {
+            .map_or((Millis(INITIAL_RESEND_DELAY), None), |previous| {
                 (previous.delay, previous.round_trip)
             });
         let period = match self.links.get(&link) {
@@ -874,6 +889,46 @@ mod tests {
     use mx_core::Hlc;
 
     const LINK: LinkId = LinkId(1);
+
+    /// Une requête partie, une session déjà entendue : il ne manque que l'échéance.
+    fn awaiting_reply(round_trip: Option<u64>, delay: u64) -> SyncSchedule {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(30_000), Millis(3_600_000));
+        let request = SyncMessage {
+            bytes: alloc::vec![6, 1],
+        };
+        syncs.await_reply(LINK, &request, 1, None);
+        syncs.on_sync_sent(LINK, &request, UnixMillis(0));
+        if let Some(sync) = syncs.links.get_mut(&LINK) {
+            sync.heard = true;
+            sync.round_trip = round_trip;
+            sync.delay = Millis(delay);
+        }
+        syncs
+    }
+
+    fn delay_after_a_resend(round_trip: Option<u64>, delay: u64) -> Option<u64> {
+        let mut syncs = awaiting_reply(round_trip, delay);
+        assert_eq!(syncs.due_resends(UnixMillis(u64::MAX)).len(), 1);
+        syncs.links.get(&LINK).map(|sync| sync.delay.0)
+    }
+
+    #[test]
+    fn without_a_measured_round_trip_the_delay_starts_at_two_seconds_and_doubles_to_two_minutes() {
+        let mut syncs = SyncSchedule::default();
+        syncs.open(LINK, UnixMillis(0), Millis(30_000), Millis(3_600_000));
+        assert_eq!(syncs.links.get(&LINK).map(|s| s.delay), Some(Millis(2_000)));
+
+        assert_eq!(delay_after_a_resend(None, 2_000), Some(4_000));
+        assert_eq!(delay_after_a_resend(None, 59_999), Some(119_998));
+        assert_eq!(delay_after_a_resend(None, 80_000), Some(120_000));
+    }
+
+    #[test]
+    fn the_longest_round_trip_saturates_at_two_minutes() {
+        assert_eq!(delay_after_a_resend(Some(u64::MAX), 120_000), Some(120_000));
+        assert_eq!(delay_after_a_resend(Some(10_000), 80_000), Some(120_000));
+    }
 
     #[test]
     fn a_resent_request_keeps_the_priority_floor_it_was_first_sent_with() {
