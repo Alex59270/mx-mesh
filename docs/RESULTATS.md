@@ -5581,10 +5581,10 @@ MX_RENODE_BIN=renode MX_FEATURES=profondeur MX_CASES=8x1 bash scripts/mesures-mc
 
 ### Verdict
 
-À 300 et 1 000 `obs` par seconde, la base (une validation par événement) plafonne vers 160 à 200
-publications par seconde : les alertes reçues attendent des secondes et certaines se perdent. Avec
-les écritures groupées, le trafic offert est tenu, aucune alerte n'est perdue, et le retard médian
-va de 1 à 14 ms. Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1 000 `obs` par seconde.
+À 300 et 1 000 `obs` par seconde, avec la base (une validation par événement), les alertes reçues
+attendent des secondes et certaines se perdent. Avec les écritures groupées, le trafic offert est
+tenu, aucune alerte n'est perdue (réserve en « Conditions »), et le retard médian va de 1 à 14 ms.
+Le pire relevé est de 2,1 s, au rattrapage d'une coupure à 1 000 `obs` par seconde.
 Dans les quatre cas à 10 voisins sans coupure, le p99, sur 300 alertes de chaque sorte, est d'au
 plus 21,5 ms.
 
@@ -5602,6 +5602,8 @@ plus 21,5 ms.
 - Retard d'une alerte reçue : de son arrivée au transport à sa publication à l'hôte. D'une alerte
   écrite ici : de sa mise à disposition au premier envoi qui suit sa lecture. Après une coupure : à
   partir de la livraison en bloc, à la fin des 10 s.
+- Pour une alerte écrite ici, le banc compte le premier envoi de n'importe quelle trame.
+  `perdues=0`, ou « aucune alerte perdue », ne prouve donc pas son envoi.
 - L'hôte appelle `step` à chaque arrivée, et au moins toutes les 10 ms.
 - 35 s par essai, les 2 premières exclues ; 3 passes, base et tête alternées (trafic identique d'une
   passe à l'autre, pas de graine). 33 alertes de chaque sorte par essai : le p99 d'un essai serait
@@ -5700,7 +5702,7 @@ Sous charge (`10d6f77` contre `dcb72661`) :
 | `10d6f77`, 2 | 4,0 | 1,4 / 77 | 7,3 / 101 | 1,2 / 19 | 93 | 94 |
 | `dcb72661`, 2 | 8,2 | 1,3 / 396 | 7,7 / 515 | 1,2 / 30 | 336 | 350 |
 
-Aucune alerte perdue, 421 à 425 validations et 27,6 à 27,8 Mo écrits.
+Aucune alerte perdue (réserve en « Conditions »), 421 à 425 validations et 27,6 à 27,8 Mo écrits.
 
 Au calme (mêmes binaires, `10d6f77` contre `dcb72661`) :
 
@@ -5711,7 +5713,7 @@ Au calme (mêmes binaires, `10d6f77` contre `dcb72661`) :
 | `10d6f77`, 2 | 0,65 | 1,6 / 8,0 | 7,5 / 19,2 | 2,1 / 9,2 | 49 | 50 |
 | `dcb72661`, 2 | 0,75 | 1,4 / 8,3 | 8,7 / 16,6 | 1,6 / 9,8 | 61 | 62 |
 
-Aucune alerte perdue, 427 à 428 validations et 27,8 à 27,9 Mo écrits.
+Aucune alerte perdue (réserve en « Conditions »), 427 à 428 validations et 27,8 à 27,9 Mo écrits.
 
 Dans la série, ce cas donnait des p50 de 0,8 à 1,1 / 4,9 à 7,5 / 0,8 à 1,1 et des maximums de
 6 à 8 / 7,5 à 68 / 4,6 à 63. Sous charge, les maximums montent pour **les deux binaires ensemble**

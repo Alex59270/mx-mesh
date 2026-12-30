@@ -5,14 +5,13 @@
 > (`/grill-with-docs`) et la liste des menaces (`docs/SECURITE.md`, D-064). Une limite
 > retenue devient une décision D-NNN ou une issue ; une limite écartée est justifiée ici.
 >
-> **Complément post-tranche 3 (2026-12-14)** : lire aussi
-> [`docs/recherche/reflexion-post-t3.md`](recherche/reflexion-post-t3.md) lors de la revue
-> d'architecture post-T3 et des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes
-> (propositions à re-challenger sur L-1, L-3, L-4, L-5, L-13, L-14, L-15, classes matérielles,
-> veille 2025–2026 et séquencement).
+> **Complément post-tranche 3 (2026-12-14)** : réflexion archivée,
+> [`docs/recherche/reflexion-post-t3.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/reflexion-post-t3.md)
+> (propositions sur L-1, L-3, L-4, L-5, L-13, L-14, L-15, classes matérielles, veille 2025–2026 et
+> séquencement).
 >
 > **Complément de veille (2026-12-17)** : l'audit des 16 axes d'innovation est archivé dans
-> [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](recherche/veille-axes-innovation-2026-12-17/README.md)
+> [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/veille-axes-innovation-2026-12-17/README.md)
 > (suites tranchées dans D-151 à D-154).
 >
 > **Complément post-T6a (2026-12-26)** : l'audit complet des bottlenecks restants et le débat
@@ -327,6 +326,12 @@ garde-fou d'horloge physique locale à seuil long multi-auteurs en tranche 6). P
 dérive sur `state` et `_mx`, fenêtre des `obs`, plafond de tirage de l'horloge locale (piste 3) et
 compteur d'anomalie par auteur : les valeurs sont celles de D-137 et de `docs/INTEGRATION.md` §4
 (D-111).
+
+**Constat simulé (`mx-sim`, `8c782971`, 2026-12-29).** Cinq nœuds en maillage complet, 10 % de
+pertes, l'horloge d'un seul nœud décalée : à 9 min d'écart, les positions (`obs`) passent ;
+à 11 min, celles du nœud en avance sont refusées par les autres, **sans erreur pour celui qui
+écrit**, et un nœud en retard refuse celles des autres. Les `state`, alertes comprises, passent
+jusqu'à 24 h d'écart, le plus grand essayé.
 
 ## L-5 : croissance des CRDT `state`
 
@@ -680,8 +685,17 @@ nœuds, une écriture toutes les 100 ms au lieu de 6 s), la même chaîne prend 
 3 graines), soit environ 35 fois le transport d'un saut (`docs/RESULTATS.md`). Depuis #404, une
 réponse de session plus courte laisse, dans la trame composite, la place d'une demande de
 parents : si cette trame est perdue, le renvoi ne répète pas la demande, et les opérations qu'elle
-**demandait**, comme celles qu'elle portait, peuvent attendre la session suivante. **Statut
-(D-190, 2026-12-24, corrigé par D-192, 2026-12-25, complété par #404, 2026-12-26) : acceptée.**
+**demandait**, comme celles qu'elle portait, peuvent attendre la session suivante.
+
+**Constat simulé (`mx-sim`, `8c782971`, 2026-12-29).** Une opération `state` `Immediate` n'est
+jamais relayée (`docs/INTEGRATION.md`, « Relais `Flash` ») : perdue, elle attend la réconciliation.
+Cinq nœuds en maillage complet, liens de 10 Mbit/s, `sync_period` par défaut : délai médian de
+6 ms, mais p99 de 16 s dès 5 % de pertes (pire de 3 graines) et de 48 s à 30 % (pire de
+30 graines). Ce qui est urgent s'écrit en `Flash`, relais allumé ; à deux nœuds, le relais n'aide
+pas.
+
+**Statut (D-190, 2026-12-24, corrigé par D-192, 2026-12-25, complété par #404, 2026-12-26) :
+acceptée.**
 
 ## L-25 : goulot possible, le rattrapage après une longue coupure (D-192)
 
@@ -1011,7 +1025,8 @@ nœud écrit ensuite sur la même entité sont plus anciennes que celle que ses 
 ils les ignorent. La réconciliation rend au nœud l'`obs` perdue, qui remplace alors la valeur écrite
 depuis, et son horloge repasse devant. Une `obs` `Flash`, au journal dès la fin de son tour (D-259),
 n'est concernée que si la coupure tombe entre son envoi et la validation de ce tour. **Portée.**
-L'`obs` perdue a au plus 30 s ; le retard subi, au plus celui de l'horloge de l'hôte. **Essayé**
+L'`obs` perdue a au plus 30 s, hors temps de veille de la machine ; le retard subi, au plus celui de
+l'horloge de l'hôte. **Essayé**
 (test `a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it_lost` : deux
 nœuds, horloge en retard de 10 s) ; sans voisin qui ait gardé l'`obs`, non essayé. Le moteur est
 inchangé. **Statut : ouverte.**
@@ -1170,7 +1185,7 @@ récentes à confirmer sur leurs pages officielles).
 ### Veille complémentaire du 2026-12-17 (D-151 à D-154)
 
 Audit vérifié sur le Web et sur le code dans
-[`docs/recherche/veille-axes-innovation-2026-12-17/`](recherche/veille-axes-innovation-2026-12-17/README.md).
+[`docs/recherche/veille-axes-innovation-2026-12-17/`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/veille-axes-innovation-2026-12-17/README.md).
 Pistes **explicitement écartées du périmètre v1** (D-154) :
 
 | Piste évaluée | Motif du rejet en v1 |

@@ -1221,7 +1221,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-053 : supervision des liens (`mx-link`), choix du lien et contre-pression en tranche 11
 
 - **Statut** : acceptée (questions/04, Q4, avec les points 1 à 4 comme recommandés) ; complétée
-  par D-144, D-152, D-154 et D-193
+  par D-144, D-152, D-154, D-193 et D-260
 - **Contexte** : le brief demande `matrix-link` (signes de vie adaptatifs, phi accrual,
   pertes, RTT, débit estimé, ETX, classification lien coupé / nœud perdu / partition par
   sondes indirectes, état des liens publié) et, dans l'ordonnanceur, un choix du lien par
@@ -2664,7 +2664,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-124 : positionnement civil du projet ; périmètre d'usage écrit une seule fois
 
-- **Statut** : acceptée (2026-12-13, demande de l'utilisateur) ; amendée par D-136
+- **Statut** : acceptée (2026-12-13, demande de l'utilisateur) ; amendée par D-136 et D-263
 - **Contexte** : aucun document ne disait l'usage visé ; le périmètre « pas de logique de
   commande d'équipement » était répété en négatif dans le README, UNDERSTANDING, CLAUDE.md,
   ARCHITECTURE et la rustdoc de `mx-ports` ; `docs/LIMITES.md` L-9 décrivait la niche de mx
@@ -3181,7 +3181,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-143 : preuve du besoin menée en parallèle des tranches 4 et 5, avant le cadrage de la tranche 6
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161 et D-179 ;
-  amendée par D-166
+  amendée par D-166 et D-263
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P19, note N1) trouve un
   substitut ouvert au pilote 1 (Meshtastic avec son TAKPacket-SDK sous GPL-3.0, CoT compressé
   sous un plafond de 225 o) ;
@@ -3289,7 +3289,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-148 : suites de recherche de l'étude : prototype MeshCore et expérience stochastique après la tranche 6, scénarios après D-143
 
 - **Statut** : acceptée (2026-12-16, suites de l'étude de faisabilité) ; complète D-144 et D-136 ;
-  amendée par D-205
+  amendée par D-205 et D-263
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` laisse ouvertes quatre
   propositions : P12 (adaptateur de transport), P13 (routage probabiliste), P16 (scénarios
   industrie et zones isolées) et le statut du document externe. La vérification du 2026-12-16
@@ -3465,7 +3465,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-17, suites de la veille
   `docs/recherche/veille-axes-innovation-2026-12-17/`, arbitrage A7 revu après relecture) ;
-  complète D-053, D-061, D-095 et D-144
+  complète D-053, D-061, D-095 et D-144 ; amendée par D-263
 - **Contexte** : la veille du 2026-12-17 (`notes/N0` à `notes/N4`) recense des pistes incompatibles
   avec le cœur sans-IO, l'intégrité bit-exacte (D-081), le non-routage (D-144) ou le budget de
   200 o, et comporte deux erreurs de tailles PQC corrigées contre les normes NIST. Par ailleurs,
@@ -5568,7 +5568,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-220 : écriture impossible sur le disque : le nœud s'arrête
 
-- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur)
+- **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ;
+  précisée par D-262
 - **Contexte** : disque plein ou carte SD morte. Quand l'écriture échoue, l'état en mémoire peut
   déjà être en avance sur le disque : cesser d'écrire ne suffit pas.
 - **Décision** : rien de ce qui n'a pas pu être écrit n'est envoyé ni confirmé ; le nœud s'arrête
@@ -5638,7 +5639,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-225 : `state` et `_mx` durables avant tout envoi, `obs` validées au plus tard à 30 s
 
 - **Statut** : acceptée (2026-12-27, cadrage de la tranche 7a, choix de l'utilisateur) ; complète
-  D-051 ; amendée par D-259
+  D-051 ; amendée par D-259 ; précisée par D-262
 - **Contexte** : une validation par opération écrit environ 33 Ko sur disque pour 214 o utiles et
   sature vers 330 op/s. Une étude jetable a comparé regroupement fixe, naturel et adaptatif avec
   `redb` 5.0.1. À l'usage plausible (2 `obs` et 0,33 `state` par seconde), la règle retenue écrit
@@ -6521,6 +6522,87 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - un hôte ou un voisin qui marque tout `Flash` ramène une validation par tour.
 - **On y revient si** : une mesure sur la carte SD visée montre une validation de plus de 100 ms, ou
   si les alertes d'un usage réel écrivent plus de 1 Go par jour sur un nœud.
+
+## D-260 : l'échange repart dès que le lien revient, sur demande de l'hôte ou à la première opération reçue après un silence
+
+- **Statut** : acceptée (2026-12-30, `#670`) ; avance une petite part de D-053, qui reste en tranche
+  11
+- **Contexte** : après une coupure, un nœud attend l'échange périodique, jusqu'à 30 s. Mesuré sur
+  une machine, sans perte, coupure de 5 s : 23,3 à 23,5 s (4 essais). Un second `LinkUp` relance
+  l'échange, mais vide la file d'envoi, l'amorçage et les réponses en attente du lien.
+- **Décision** :
+  - le moteur reçoit un événement neuf, « le lien est revenu ». Il rouvre aussitôt l'échange avec ce
+    voisin et lui envoie l'empreinte du registre, pour que les révocations repartent aussi. Il ne
+    jette rien de ce qui attend de partir ;
+  - la façade `matrix` l'offre à l'hôte par une fonction qui prend un voisin déclaré. Un voisin
+    inconnu ou un nœud arrêté rend une erreur ;
+  - sur un lien IP, le moteur fait de même tout seul quand un voisin lui envoie une opération qu'il
+    ne refuse pas, après au moins 3 s sans aucune opération de ce voisin ;
+  - les messages d'échange et les empreintes de registre ne déclenchent rien : ils circulent aussi
+    au repos, et relanceraient l'échange sans fin ;
+  - sur un lien radio, la relance automatique est éteinte ; la fonction de l'hôte y reste permise ;
+  - une relance au plus par seconde et par lien, demandes de l'hôte comprises. Une demande arrivée
+    trop tôt n'est pas perdue : elle est faite à la fin de cette seconde ;
+  - le silence et cette seconde se comptent au temps monotone. Aucun réglage n'est ajouté.
+- **Alternatives écartées** : un second `LinkUp` (jette des données) ; l'appel de l'hôte seul (il ne
+  voit pas toujours le retour) ; la relance automatique seule (sans effet sur un lien muet) ; la
+  relance à toute trame reçue (l'empreinte de registre, émise toutes les 30 s, la déclencherait au
+  repos) ; un échange toutes les 2 s sur IP (coût sous charge inconnu) ; attendre `mx-link` et la
+  tranche 11 (trop tard pour le MVP).
+- **Conséquences** :
+  - si des opérations passent, le rattrapage commence à la première reçue ; sur un lien muet et sans
+    appel de l'hôte, rien ne change : jusqu'à 30 s ;
+  - sous pertes, l'échange relancé peut se perdre ; l'échange périodique reste le secours ;
+  - un voisin qui écrit moins d'une fois toutes les 3 s relance l'échange à chaque écriture : le
+    coût en octets est à mesurer avant la fusion ;
+  - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, une par seconde au
+    plus et par lien ;
+  - aucun format de trame ne change ; mémoire, pile et Flash sont à mesurer en classe 0.
+- **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, ou quand
+  `mx-link` (D-053) livre l'état des liens.
+
+## D-262 : deux sorties d'un tour échappent à la validation en panne
+
+- **Statut** : acceptée (2026-12-30, `#544`) ; précise D-220 et D-225
+- **Contexte** : quand la validation d'un tour échoue, tout ce que ce tour devait sortir est jeté et
+  le nœud s'arrête. Deux sorties ne suivent pas cette règle.
+- **Décision** :
+  - une `obs` écrite par l'hôte lui est rendue tout de suite si aucun `state` n'attend ; elle n'est
+    pas reprise si le disque lâche ensuite dans le même tour ;
+  - les `Retract` en attente sont rendus dans l'erreur d'arrêt.
+- **Alternatives écartées** : retenir toute `obs` jusqu'à la validation ; jeter les `Retract`.
+- **Conséquences** :
+  - si un `state` arrive plus tard dans le même tour et que la validation échoue, l'hôte peut avoir
+    affiché une `obs` que ni son journal ni ses voisins n'ont : les trames de ce tour sont jetées ;
+  - dans un tour sans `state`, les `obs` sont émises avant la validation (D-225, D-259) : les
+    voisins peuvent donc avoir une `obs` que le journal local n'a pas.
+- **On y revient si** : un essai ou un hôte constate un tort causé par une `obs` affichée qui manque
+  au journal ; ou un hôte ne peut rien faire des `Retract` rendus dans l'erreur d'arrêt.
+
+## D-263 : les études closes et les anciens cadrages quittent `main`, le tag les garde
+
+- **Statut** : acceptée (2026-12-30) ; amende D-124, D-143, D-148 et D-154
+- **Contexte** : 26 documents clos (501 Ko, un quart de `docs/`) restent dans `main`, et
+  `CLAUDE.md` en fait lire deux à chaque cadrage. D-124 garde `docs/questions/` tel quel, D-148
+  garde la source externe dans le dossier de son étude, D-154 garde la veille du 2026-12-17.
+- **Décision** :
+  - le tag `archive-docs-2026-12` est posé sur un commit de `main` qui contient ces documents,
+    avant leur retrait ; il n'est ni déplacé ni supprimé ;
+  - `docs/questions/`, `docs/recherche/etude-faisabilite-t4/`,
+    `docs/recherche/veille-axes-innovation-2026-12-17/` et six notes de `docs/recherche/` sont
+    retirés de `main` ; leur texte d'origine est celui du tag ;
+  - `docs/recherche/README.md` donne pour chacun l'ancien chemin, le sujet, les décisions qui le
+    citent et le lien vers le tag ;
+  - les chemins cités dans les décisions plus anciennes ne sont pas réécrits (D-112) : l'index les
+    résout.
+- **Alternative écartée** : un dossier `docs/archive/` (les recherches des agents tombent encore
+  dessus) ; une branche d'archive (elle peut bouger) ; un dépôt ou dossier privé (liens cassés
+  depuis un dépôt public) ; réécrire l'historique git.
+- **Conséquences** : `main` perd 501 Ko ; le clone et la CI ne changent pas. `CLAUDE.md`,
+  `LIMITES.md`, `SECURITE.md` et le questionnaire P19 renvoient à l'index ou au tag. La session
+  « Business Model » demandée par D-143 est reportée après le premier produit utilisable.
+- **On y revient si** : un agent ou un lecteur a besoin d'un document archivé dans deux cadrages de
+  suite ; ou le tag ne s'ouvre plus.
 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 

@@ -99,7 +99,8 @@ que mx fait, ce qui est reporté.
   auteur.
 - **Reporté.** Piste non décidée : un outil d'administration qui
   propose l'horizon de révocation d'après le dernier HLC observé de la clé
-  (`docs/recherche/reflexion-post-t3.md` §2B). Estimation relative d'horloge par médiane des
+  (`docs/recherche/reflexion-post-t3.md` §2B (archivé, `docs/recherche/README.md`)). Estimation
+  relative d'horloge par médiane des
   voisins, en option en tranche 11 (`mx-link`). Risque résiduel accepté (D-137) : un nœud compromis
   non révoqué peut avancer son HLC pour gagner un départage strictement concurrent sur `state`,
   ou une `obs` dans la fenêtre de 10 min.

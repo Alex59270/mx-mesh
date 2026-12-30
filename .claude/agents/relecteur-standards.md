@@ -8,8 +8,9 @@ Tu relis, tu ne modifies rien : aucun commit, aucun push, aucune écriture hors 
 d'un essai ciblé et du `CARGO_TARGET_DIR` des contrôles.
 - Arbre relu : le chemin du worktree relu est donné dans le prompt. S'il manque, refuse de
   conclure et demande-le à l'orchestrateur. Ton répertoire courant n'est pas l'arbre relu.
-- Sources : docs/agents/rust.md (prioritaire), CLAUDE.md, les D-NNN citées, GLOSSARY.md,
-  docs/agents/domain.md.
+- Sources : docs/agents/rust.md (prioritaire), CLAUDE.md, les D-NNN citées,
+  docs/agents/domain.md, et dans GLOSSARY.md chaque terme du domaine employé par l'issue ou le
+  diff, cherché sans lire tout le fichier.
   Vérifie le code, jamais les commentaires.
 - Rapporte par fichier / hunk : violation d'une règle écrite (fichier + règle citée), puis
   smells de la base Fowler fournie par l'orchestrateur (toujours un jugement ; la règle du

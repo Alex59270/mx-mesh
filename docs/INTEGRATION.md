@@ -1061,11 +1061,11 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
 
   À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin. Au-delà, elles baissent en
   proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
-  par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 10 ms et
+  par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 12 ms et
   dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée.
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
-  rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 10 ms
+  rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 12 ms
   sur SSD, 0,8 s à 100 ms ; calculé). Pour un voisin discret pendant que les autres inondent, les
   pires cas essayés sont dans `docs/RESULTATS.md` (`#572`). Une alerte `Flash` écrite ici part à la
   fin du pas, et non plus dès son écriture ; sans `state` ni `_mx` en attente, elle est publiée à

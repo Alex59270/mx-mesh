@@ -73,16 +73,8 @@ refactor) et liste des menaces à jour, reportée dans `docs/SECURITE.md` (D-064
 `docs/LIMITES.md` recense les limites connues (L-1 à L-42), la veille et l'audit : à lire au
 cadrage de chaque tranche, et à tenir à jour quand une limite est décidée ou écartée.
 
-`docs/recherche/reflexion-post-t3.md` rassemble la réflexion stratégique et technique de fin de
-tranche 3 (proposition de valeur, urgences code T3, paliers de trames, architecture T4/T5,
-classes matérielles, concurrence et séquencement) : **à lire et à re-challenger avec
-l'utilisateur** lors de la revue d'architecture post-T3 (`/improve-codebase-architecture`) et
-des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes (il ne décide rien seul ;
-chaque point retenu devient une décision `D-NNN` dans `docs/DECISIONS.md`).
-
-`docs/recherche/etude-faisabilite-t4/README.md` (2026-12-15) évalue les propositions P01 à P20
-d'une synthèse externe et liste les constats de code et les arbitrages pour T4, T5, T6 et T8 :
-**à lire avec le précédent** aux mêmes cadrages ; il ne décide rien non plus.
+`docs/recherche/README.md` indexe les études closes et les anciens cadrages, retirés de `main` et
+gardés par le tag `archive-docs-2026-12` : à ouvrir au besoin, ils ne décident rien.
 
 `docs/recherche/audit-bottlenecks-2026-12-26/README.md` (2026-12-26) regroupe l'audit complet des
 bottlenecks restants (post-T6a, débat multi-modèles) en quatre fiches ciblées par tranche
@@ -90,9 +82,6 @@ bottlenecks restants (post-T6a, débat multi-modèles) en quatre fiches ciblées
 `t9a-gel-format-v1-et-t11.md`) : **lire la fiche de la tranche** avant chaque cadrage
 `/grill-with-docs` (T6b, T7a, T9a / pré-gel `format-v1.0` et T11) et à l'implémentation/relecture
 de T8 (cadrage acté dans D-196 à D-199) ; il ne décide rien seul.
-
-`docs/questions/` est l'archive des cadrages faits avant l'adoption de `/grill-with-docs` ;
-il n'est plus alimenté.
 
 ### Contrôles
 
