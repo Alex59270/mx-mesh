@@ -209,8 +209,11 @@ impl<
     /// émis aucune empreinte sur ce lien depuis une période, celle de l'ouverture et ses relances
     /// non comprises, et renvoie `_mx` si l'empreinte diffère, en espaçant les envois tant que
     /// l'écart dure. Aucun envoi ne part tant qu'un envoi précédent, celui d'amorçage compris,
-    /// attend encore dans la file du lien ; l'attente se compte à partir de sa sortie. Une réponse
-    /// que le budget du lien ne porte pas est abandonnée sans erreur.
+    /// attend encore dans la file du lien ; l'attente se compte à partir de sa sortie. Un envoi
+    /// accordé fait répondre aussi dans la période, pour que le voisin voie l'écart et envoie le
+    /// sien : une feuille, qui n'envoie rien, répond de même ; une période nulle ne le permet pas,
+    /// les deux nœuds se répondraient sans fin. Une réponse que le budget du lien ne porte pas est
+    /// abandonnée sans erreur.
     pub(super) fn on_registry_fingerprint(
         &mut self,
         from: LinkId,
@@ -227,13 +230,14 @@ impl<
         let Some(state) = self.registry_links.get_mut(&from) else {
             return Ok(());
         };
-        let resend = differs && !self.config.leaf && !syncing && !state.holds_queued();
+        let due = differs && !syncing && !state.holds_queued();
         let reply = state.may_reply(now, period);
         if !differs {
             state.end_spacing();
         }
-        let resend = resend && state.take_resend(now, period, max);
-        if reply {
+        let granted = due && state.take_resend(now, period, max);
+        let resend = granted && !self.config.leaf;
+        if reply || (granted && period.0 > 0) {
             self.speak_fingerprint(from, now, actions);
         }
         if resend {

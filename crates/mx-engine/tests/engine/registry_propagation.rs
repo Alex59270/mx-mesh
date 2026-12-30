@@ -656,30 +656,44 @@ fn a_periodic_fingerprint_releases_a_neighbour_that_never_heard_the_link_up_one(
 }
 
 proptest! {
+    /// Les envois de `_mx` sont séparés d'une période au moins. Une `05` suit la précédente d'une
+    /// période au moins, ou part avec un envoi accordé, une au plus par envoi. Une feuille parle
+    /// aux mêmes instants et n'envoie rien.
     #[test]
-    fn a_link_gets_at_most_one_fingerprint_and_one_registry_send_per_period(
+    fn a_link_gets_one_registry_send_per_period_and_an_extra_fingerprint_only_with_a_send(
         events in proptest::collection::vec((0..2 * PERIOD, 0..3_u8), 1..60),
     ) {
-        let (mut engine, own) = holding_an_operation(|_| {});
+        let mut nodes = [false, true].map(|leaf| holding_an_operation(|config| config.leaf = leaf));
         let mut now = 0;
-        let mut spoken = Vec::new();
-        let mut sent = Vec::new();
+        let mut spoken = [None, None];
+        let mut sent = None;
         for (step, kind) in events {
             now += step;
-            let output = match kind {
-                0 => tick(&mut engine, now),
-                1 => hear(&mut engine, FROM, &own, at(now)),
-                _ => hear(&mut engine, FROM, &foreign_fingerprint(1), at(now)),
-            };
-            if fingerprints_to(&output).contains(&FROM) {
-                spoken.push(now);
+            let [full, leaf] = nodes.each_mut().map(|(engine, own)| {
+                let output = match kind {
+                    0 => tick(engine, now),
+                    1 => hear(engine, FROM, own, at(now)),
+                    _ => hear(engine, FROM, &foreign_fingerprint(1), at(now)),
+                };
+                let fingerprints = fingerprints_to(&output);
+                let fingerprints = fingerprints.iter().filter(|link| **link == FROM).count();
+                let carried = carried_to(engine, &output, &enrolment()).contains(&FROM);
+                (fingerprints, carried)
+            });
+            prop_assert!(full.0 <= 1, "deux `05` dans la même sortie");
+            prop_assert_eq!(full.0, leaf.0, "la feuille parle aux mêmes instants");
+            prop_assert!(!leaf.1, "la feuille n'envoie pas `_mx`");
+            if full.1 {
+                prop_assert!(sent.is_none_or(|last| now - last >= PERIOD), "envois rapprochés");
+                sent = Some(now);
             }
-            if !carried_to(&engine, &output, &enrolment()).is_empty() {
-                sent.push(now);
+            for (side, (fingerprints, _)) in [full, leaf].into_iter().enumerate() {
+                if fingerprints == 1 {
+                    let apart = spoken[side].is_none_or(|last| now - last >= PERIOD);
+                    prop_assert!(apart || full.1, "`05` rapprochée sans envoi accordé");
+                    spoken[side] = Some(now);
+                }
             }
-        }
-        for times in [spoken, sent] {
-            prop_assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= PERIOD));
         }
     }
 
@@ -1074,6 +1088,47 @@ fn with_a_null_sync_period_two_neighbours_stop_answering_each_other() {
         }
     }
     panic!("les empreintes tournent encore : {}", queue.len());
+}
+
+#[test]
+fn with_a_null_sync_period_two_neighbours_with_different_registries_stop_answering() {
+    let mut nodes = [0x09, 0x0a]
+        .map(|seed| engine_signed_by([seed; 32], |config| config.sync_period = Millis(0)));
+    receive(&mut nodes[0], OTHER, &enrolment());
+    let [first, second] = [0, 1].map(|side: usize| link_up(&mut nodes[side], FROM, NOW));
+    let mut queue = VecDeque::from([(1, first.clone()), (0, second), (1, first)]);
+
+    for offset in 1..=20 {
+        let Some((to, frame)) = queue.pop_front() else {
+            return;
+        };
+        for action in hear(&mut nodes[to], FROM, &frame, at(offset)).actions {
+            // `_mx` se perd en route : les registres restent différents.
+            if let Action::Send { frame, .. } = action {
+                if matches!(decode_frame(&frame), Ok(FrameBody::RegistryFingerprint(_))) {
+                    queue.push_back((1 - to, frame));
+                }
+            }
+        }
+    }
+    panic!("les empreintes tournent encore : {}", queue.len());
+}
+
+#[test]
+fn a_fingerprint_granting_a_registry_send_is_answered_even_after_a_periodic_one() {
+    for leaf in [false, true] {
+        let (mut engine, _) = holding_an_operation(|config| config.leaf = leaf);
+        assert_eq!(fingerprints_to(&tick(&mut engine, PERIOD)), [FROM, OTHER]);
+
+        let output = hear(&mut engine, FROM, &foreign_fingerprint(1), at(PERIOD + 1));
+
+        assert_eq!(fingerprints_to(&output), [FROM], "B leaf : {leaf}");
+        let carried = carried_to(&engine, &output, &enrolment());
+        assert_eq!(carried.is_empty(), leaf, "B leaf : {leaf}");
+
+        let again = hear(&mut engine, FROM, &foreign_fingerprint(1), at(PERIOD + 2));
+        assert!(fingerprints_to(&again).is_empty(), "un seul par envoi");
+    }
 }
 
 #[test]

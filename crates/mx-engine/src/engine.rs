@@ -344,12 +344,13 @@ pub struct EngineConfig {
     /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
     /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
     /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
-    /// voisin ; celle de l'ouverture du lien et ses relances ne comptent pas. Un lien dont le
-    /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune
-    /// `05` périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est
-    /// alors réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les
-    /// envois de `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le
-    /// précédent a quitté la file du lien.
+    /// voisin, plus une avec chaque envoi de `_mx` accordé parce que les registres diffèrent (une
+    /// feuille l'émet sans rien envoyer) ; celle de l'ouverture du lien et ses relances ne
+    /// comptent pas. Un lien dont le budget ne porte pas la trame est passé sans erreur. Nulle,
+    /// elle ne fait émettre aucune `05` périodique, et une seule réponse par ouverture de lien :
+    /// une perte de `_mx` n'est alors réparée que si le voisin annonce la sienne. Nulle, elle ne
+    /// borne pas non plus les envois de `_mx` : chaque empreinte différente reçue en fait partir
+    /// un complet, dès que le précédent a quitté la file du lien.
     pub sync_period: Millis,
     /// Plafond de la période d'un lien : quand une réconciliation terminée ne transfère rien
     /// d'utile alors que les ensembles diffèrent, la période du lien double jusque-là ; elle

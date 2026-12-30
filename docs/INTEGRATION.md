@@ -292,7 +292,9 @@ rustflags = [
   part tant que le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez
   par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
   `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
-  lien dont le budget ne porte pas la trame est passé sans erreur.
+  lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond à une
+  empreinte au plus une fois par lien et par période, plus une fois quand un envoi du registre
+  vient d'être accordé parce que les registres diffèrent (D-267).
 - **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
@@ -1162,11 +1164,18 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
   n'en faisant qu'une.
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
-- **Ce que l'appel n'accélère pas** : un voisin avec qui le premier échange n'est pas terminé peut
-  attendre jusqu'à la prochaine annonce du voisin ou la fin des relances (9 s par défaut après le
-  dernier retour pris en compte) ; des registres différents suivent l'espacement habituel des envois
-  de `_mx` (§4), qui peut atteindre une période ; les demandes de parents et les réémissions de
-  garde gardent leurs propres échéances.
+- **Les révocations** partent au retour sur un seul appel, celui du côté qui a écrit. Mesuré sur
+  deux moteurs, sans perte à latence nulle, une clé révoquée pendant une coupure de 5 s commencée à
+  40 ou 100 s arrive chez le voisin à l'instant de l'appel (D-267).
+- **Ce que l'appel n'accélère pas** :
+  - un second écart de registre proche du premier : mx n'envoie `_mx` qu'une fois par lien et par
+    `sync_period` (§4), et l'envoi attend. Mesuré de même, période de 30 s, deux coupures de 5 s
+    commencées à 40 puis 62 s : 8 s après le retour avec un seul appel, 30 s, soit une période
+    entière, si les deux côtés appellent ;
+  - un voisin avec qui le premier échange n'est pas terminé peut attendre jusqu'à la prochaine
+    annonce du voisin ou la fin des relances (9 s par défaut après le dernier retour pris en
+    compte) ;
+  - les demandes de parents et les réémissions de garde gardent leurs propres échéances.
 
 ### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
 

@@ -1,18 +1,19 @@
 //! Retour d'un lien : l'échange reprend sans rien jeter de ce qui attend.
 
 use core::num::NonZeroUsize;
+use std::collections::VecDeque;
 
-use mx_core::{Millis, NodeId, Priority, UnixMillis};
+use mx_core::{Hlc, Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBody,
     FrameBudget, HostTime, LinkId, Output, ReleasedBytes,
 };
-use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
+use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::support::{
-    name, obs_at, registry_enrolling, sealed, signer, verif_budget, REFERENCE_HLC,
+    name, obs_at, registry_enrolling, sealed, signer, verif_budget, ADMIN_SEED, REFERENCE_HLC,
 };
 
 type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
@@ -339,4 +340,141 @@ fn a_restoration_gives_back_no_verification() {
     assert!(output.ingestions.is_empty(), "{output:?}");
     tick(&mut engine, 20);
     assert_eq!(engine.metrics().levels().deferred_frames, 1);
+}
+
+/// Deux nœuds sur un lien sans latence : A, administrateur, et B.
+struct Pair {
+    nodes: [TestEngine; 2],
+    queue: VecDeque<(usize, Frame)>,
+}
+
+impl Pair {
+    fn new(leaf: bool) -> Self {
+        let keys = [
+            signer(PEER_SEED).public_key(),
+            signer([0x31; 32]).public_key(),
+        ];
+        let nodes = [(ADMIN_SEED, false), (PEER_SEED, leaf)].map(|(seed, leaf)| {
+            let mut config = EngineConfig::default();
+            config.link_credit_frames = None;
+            config.leaf = leaf;
+            Engine::with_access(
+                MemStore::new(),
+                signer(seed),
+                registry_enrolling(&keys),
+                config,
+                mx_custody::StaticPolicy::unsecured(),
+                AllowAll,
+            )
+        });
+        Self {
+            nodes,
+            queue: VecDeque::new(),
+        }
+    }
+
+    /// Donne l'événement au nœud `side` et met ses trames en route vers l'autre.
+    fn handle(&mut self, side: usize, event: Event) {
+        let output = send(&mut self.nodes[side], event);
+        let sent = frames(&output).into_iter().map(|frame| (1 - side, frame));
+        self.queue.extend(sent);
+    }
+
+    /// Remet les trames en route à `ms`, ou les perd si le lien est coupé.
+    fn deliver(&mut self, ms: u64, cut: bool) {
+        // Borne : au-delà, les deux nœuds se répondent sans fin.
+        for _ in 0..1_000 {
+            let Some((side, frame)) = self.queue.pop_front() else {
+                return;
+            };
+            if !cut {
+                let peer = NodeId(signer([ADMIN_SEED, PEER_SEED][1 - side]).public_key().0);
+                let now = after(ms);
+                let from = LINK;
+                self.handle(
+                    side,
+                    Event::FrameReceived {
+                        from,
+                        peer,
+                        frame,
+                        now,
+                    },
+                );
+            }
+        }
+        panic!("les trames tournent encore");
+    }
+}
+
+/// A révoque une clé une seconde après le début d'une coupure de 5 s, puis lui seul signale le
+/// retour : vrai si B tient la révocation au même instant.
+fn revocation_crosses_at_the_restoration(cut_at: u64, leaf: bool) -> bool {
+    let mut pair = Pair::new(leaf);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now });
+    }
+    pair.deliver(0, false);
+    // Dix opérations `_mx` déjà partagées, comme sur un théâtre en service.
+    for n in 0..10_u8 {
+        let (entity, payload) =
+            mx_registry::enrolment("t1", &signer([0x50 + n; 32]).public_key()).expect("enrôlement");
+        let write = LocalWrite {
+            entity,
+            priority: Priority::Flash,
+            payload,
+        };
+        let now = after(0);
+        pair.handle(0, Event::LocalWrite { write, now });
+        pair.deliver(0, false);
+    }
+    let target = signer([0x31; 32]).public_key();
+    let (entity, payload) =
+        mx_registry::revocation("t1", &target, Hlc::from_raw(5_000)).expect("révocation");
+    let back = cut_at + 5_000;
+    for ms in (10..back).step_by(10) {
+        let cut = ms >= cut_at && ms < back;
+        for side in [0, 1] {
+            let now = after(ms);
+            pair.handle(side, Event::Tick { now });
+        }
+        if ms == cut_at + 1_000 {
+            let write = LocalWrite {
+                entity: entity.clone(),
+                priority: Priority::Flash,
+                payload: payload.clone(),
+            };
+            let now = after(ms);
+            pair.handle(0, Event::LocalWrite { write, now });
+        }
+        pair.deliver(ms, cut);
+    }
+    let held = |pair: &Pair| {
+        !pair.nodes[1]
+            .store()
+            .heads(&entity)
+            .expect("têtes")
+            .is_empty()
+    };
+    assert!(!held(&pair), "perdue avec la coupure");
+
+    let now = after(back);
+    pair.handle(0, Event::LinkRestored { link: LINK, now });
+    pair.deliver(back, false);
+    held(&pair)
+}
+
+#[test]
+fn a_revocation_written_during_a_cut_crosses_as_soon_as_one_side_reports_the_return() {
+    for (cut_at, leaf) in [
+        (40_000, false),
+        (100_000, false),
+        (40_000, true),
+        (100_000, true),
+    ] {
+        assert!(
+            revocation_crosses_at_the_restoration(cut_at, leaf),
+            "coupure à {cut_at} ms, B leaf : {leaf}"
+        );
+    }
 }

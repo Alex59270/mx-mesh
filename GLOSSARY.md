@@ -449,7 +449,7 @@ _À éviter_ : empreinte d'auteur (usage et contexte différents)
 Les 32 octets de SHA-256(`"mx/v1/registry-fp"` ‖ contenu canonique du registre), échangés au
 `LinkUp`, puis sur chaque lien ouvert à la période de réconciliation, pour décider si les
 opérations `_mx` partent en `Flash` ; au `LinkUp`, avant tout autre trafic. Un écart qui dure
-espace les envois (D-142, D-163, D-171, D-195 ; `docs/FORMAT.md` §11).
+espace les envois (D-142, D-163, D-171, D-195, D-267 ; `docs/FORMAT.md` §11).
 _À éviter_ : hash du registre, empreinte d'auteur
 
 **Résolveur** (`Resolver`) :
