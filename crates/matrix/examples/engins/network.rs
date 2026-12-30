@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::error::Error;
+use std::fmt;
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -50,7 +51,7 @@ pub(crate) struct Identity {
 }
 
 /// Ce que la mise en service distribue : les identités, le registre et une clé par lien.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Fleet {
     pub(crate) vehicles: [Identity; 2],
     pub(crate) station: Identity,
@@ -58,9 +59,24 @@ pub(crate) struct Fleet {
     link_keys: [[u8; 32]; 2],
 }
 
+/// Les clés de lien sont des secrets : un affichage ne les montre pas.
+impl fmt::Debug for Fleet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fleet")
+            .field("vehicles", &self.vehicles)
+            .field("station", &self.station)
+            .field("registry", &self.registry)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Fleet {
-    /// Tire les clés et écrit dans `dir` ce que chaque nœud garde. La clé d'administration
-    /// signe le registre puis est jetée : aucun nœud ne la détient.
+    /// Tire les clés, et écrit dans `dir` la seule clé d'identité de chaque nœud ; son journal y
+    /// est créé à son assemblage. Les clés de lien et le registre restent en mémoire : la
+    /// démonstration et le banc relancent un nœud dans le même processus. Un vrai nœud qui
+    /// redémarre doit les garder aussi : la clé de chacun de ses liens, le théâtre, les clés
+    /// publiques d'administration, et les enrôlements et octrois signés. La clé privée
+    /// d'administration signe le registre puis est jetée : aucun nœud ne la détient.
     pub(crate) fn provision(dir: &Path, now_ms: u64) -> AppResult<Self> {
         let admin = Ed25519Signer::from_seed(random()?);
         let mut registry = Registry::new(THEATRE, [admin.public_key()])?;
@@ -199,5 +215,25 @@ impl<T: Transport> Transport for Cuttable<T> {
             }
         }
         None
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printing_the_fleet_shows_no_link_key() -> AppResult<()> {
+        let dir = std::env::temp_dir().join(format!("mx-engins-{}-debug", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let fleet = Fleet::provision(&dir, 1_800_000_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
+        let fleet = fleet?;
+        let printed = format!("{fleet:?}");
+        for key in fleet.link_keys {
+            assert!(!printed.contains(&format!("{key:?}")), "{printed}");
+        }
+        Ok(())
     }
 }

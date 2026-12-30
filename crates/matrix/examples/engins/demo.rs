@@ -205,11 +205,12 @@ pub(crate) fn run(dir: &Path) -> AppResult<Report> {
     }
 
     let now = unix_ms()?;
-    // Arrêt propre : chaque engin écrit son segment en cours et valide son journal.
+    // Arrêt propre : chaque nœud écrit ce qu'il lui reste et valide son journal.
     let end = HostTime::new(UnixMillis(now), Millis(END_AT));
     for vehicle in vehicles.iter_mut().flatten() {
         vehicle.stop(end)?;
     }
+    station.stop(end)?;
     let view = station.view();
     let received = alerts
         .iter()
