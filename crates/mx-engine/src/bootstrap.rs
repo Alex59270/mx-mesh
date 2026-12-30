@@ -45,6 +45,15 @@ impl LinkBootstrap {
         }
     }
 
+    /// Repart de toutes les relances à `now`, ce qui est retenu gardé.
+    pub(crate) fn rearm(&mut self, limit: RetryLimit, delay: Millis, now: UnixMillis) {
+        let held = core::mem::take(&mut self.held);
+        *self = Self {
+            held,
+            ..Self::new(limit, delay, now)
+        };
+    }
+
     pub(crate) fn hold(&mut self, item: Outgoing, parents: Vec<OpId>) {
         self.held.push(HeldItem { item, parents });
     }

@@ -322,7 +322,9 @@ rustflags = [
   part tant que le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez
   par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
   `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
-  lien dont le budget ne porte pas la trame est passé sans erreur.
+  lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond à une
+  empreinte au plus une fois par lien et par période, plus une fois quand un envoi du registre
+  vient d'être accordé parce que les registres diffèrent (D-267).
 - **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
@@ -360,6 +362,14 @@ rustflags = [
     avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
     révocation.
   - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).
+- **Retour d'un lien (`Event::LinkRestored`)** : à donner au moteur quand le voisin d'un lien ouvert
+  est de nouveau joignable. Ne rejouez pas `LinkUp` pour cela : il jette ce qui attend sur le lien.
+  `LinkRestored` renvoie l'empreinte du registre, rend ses relances à un amorçage en attente, sinon
+  ouvre une réconciliation sans attendre `sync_period`, et vide la file du lien dans la limite du
+  crédit. Au plus une fois par seconde monotone et par lien ; une demande arrivée trop tôt est faite
+  par le premier `Tick` passé la seconde, à l'échéance de `next_deadline`. La session neuve
+  garde l'attente de renvoi acquise et ses quatre renvois au plus (D-266). Avec la façade,
+  `link_restored` (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -1153,11 +1163,75 @@ pas, l'extrait suivant ne compile pas.
 node.run().await?; // jusqu'à node.shutdown()
 ```
 
+### Le lien est revenu : `link_restored`
+
+Après une coupure, les nœuds ne se rattrapent qu'à l'échange périodique, jusqu'à `sync_period`
+(30 s, sans clé TOML) plus tard. **mx ne détecte pas le retour d'un lien : c'est à vous de le
+faire**, par l'état de la radio ou du Wi-Fi, ou par la première trame reçue d'un voisin après un
+silence. Dites-le alors au nœud :
+
+```text
+node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout de suite
+```
+
+- **Un seul côté suffit** pour les `obs` et les `state` quand les deux nœuds s'étaient déjà parlé.
+  **Le délai de rattrapage croît avec ce qui s'est accumulé.** Mesuré avec la façade, sur un lien
+  sans perte à latence nulle, des `obs` `Routine` d'un octet écrites de chaque côté pendant la
+  coupure, un seul appel :
+
+  | `obs` par côté | tout arrivé des deux côtés après |
+  |---|---|
+  | 10 | 0,06 s |
+  | 60 | 0,35 s |
+  | 100 | 1,4 s |
+  | 150 | 2,0 s |
+  | 300 | 4,7 s |
+
+  La latence du lien multiplie ce délai, elle ne s'y ajoute pas. Mesuré en simulation avec la
+  façade, un seul appel, sans perte, selon le temps d'un aller :
+
+  | `obs` par côté | aller nul | aller de 50 ms | aller de 200 ms |
+  |---|---|---|---|
+  | 100 | 1,3 s | 13 s | 47 s |
+  | 300 | 4,5 s | 45 s | 162 à 180 s |
+
+  Le débit du lien s'y ajoute encore. Ces deux tableaux viennent d'essais jetables, non gardés
+  dans le dépôt. Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste
+  le filet.
+- **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
+- **Appelez au retour, et non en boucle.** La borne d'une relance par voisin et par seconde
+  monotone empêche un flot, pas un surcoût : chaque relance rouvre l'échange, y compris pendant que
+  le rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
+  passer les octets émis, les deux sens réunis, de 186 à 333 Ko, et le rattrapage de 4,7 à 7,0 s.
+  Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
+  n'en faisant qu'une. **Quand l'aller du lien dépasse la seconde, des appels répétés empêchent
+  tout** : chacun remplace la requête partie avant que sa réponse arrive. Mesuré en simulation,
+  aller de 5 s, les deux côtés appelant chaque seconde : rien n'aboutit en 400 s, contre 30 s avec
+  un appel de chaque côté.
+- Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
+- **Les révocations**, après une coupure des deux sens, partent au retour sur un seul appel, celui
+  du côté qui a écrit. Mesuré sur deux moteurs, sans perte à latence nulle, une clé révoquée
+  pendant une coupure de 5 s commencée à 40 ou 100 s arrive chez le voisin à l'instant de l'appel
+  (D-267 ; `cargo test -p mx-engine --test engine a_revocation_written`).
+- **Ce que l'appel n'accélère pas** :
+  - un second écart de registre proche du premier : mx n'envoie `_mx` qu'une fois par lien et par
+    `sync_period` (§4), et l'envoi attend. Mesuré de même, période de 30 s, deux coupures de 5 s
+    commencées à 40 puis 62 s : 8 s après le retour avec un seul appel, 30 s, soit une période
+    entière, si les deux côtés appellent (essai jetable) ;
+  - une coupure d'un seul sens, de A vers B : A reçoit encore les `05` de B, envoie `_mx` dans le
+    vide, et l'espacement de ses envois s'allonge (D-200). L'appel ne le raccourcit pas : une
+    révocation écrite chez A peut attendre bien plus d'une période, jusqu'à `sync_period_max`.
+    Mesuré en simulation : 30 s après 45 s de coupure, 390 s après 10 min ;
+  - un voisin avec qui le premier échange n'est pas terminé peut attendre jusqu'à la prochaine
+    annonce du voisin ou la fin des relances (9 s par défaut après le dernier retour pris en
+    compte) ;
+  - les demandes de parents et les réémissions de garde gardent leurs propres échéances.
+
 ### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
 
-Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkReady`, `Tick`) porte un
-`HostTime` : le temps Unix et le temps monotone, lus ensemble au même instant. Le moteur compare
-l'un à l'autre à chaque événement, avant de dater quoi que ce soit.
+Chaque événement daté (`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `LinkReady`,
+`Tick`) porte un `HostTime` : le temps Unix et le temps monotone, lus ensemble au même instant. Le
+moteur compare l'un à l'autre à chaque événement, avant de dater quoi que ce soit.
 
 Le temps monotone doit **continuer pendant la veille** : sous Linux `CLOCK_BOOTTIME`, pas
 `CLOCK_MONOTONIC`. Sinon une veille d'une heure ressemble à un saut d'une heure de l'horloge

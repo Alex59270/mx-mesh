@@ -1636,6 +1636,37 @@ fn after_several_losses_the_wait_stops_at_four_times_the_delay_of_the_round_trip
     assert_eq!(engine.next_deadline(), None);
 }
 
+/// Le retour d'un lien ouvre une session neuve sans toucher aux règles de renvoi : elle garde
+/// l'attente allongée acquise et n'a que ses quatre renvois.
+#[test]
+fn a_restored_link_keeps_the_lengthened_wait_and_the_four_resends() {
+    let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(periodic(Millis(30_000)));
+    // Premier renvoi : l'attente passe de 20 à 40 s.
+    assert_eq!(
+        syncs_of(&tick(&mut engine, at(25_000))),
+        vec![awaited.clone()]
+    );
+
+    let restored = engine
+        .handle(Event::LinkRestored {
+            link: LINK,
+            now: host(at(30_000)),
+        })
+        .expect("retour");
+    let reopened = syncs_of(&restored);
+    let [opening] = reopened.as_slice() else {
+        panic!("une session neuve attendue : {reopened:?}");
+    };
+    assert!(
+        syncs_of(&tick(&mut engine, at(69_999))).is_empty(),
+        "40 s d'attente, et non la période"
+    );
+
+    deliver(&mut engine, &answer_to(opening), at(69_999));
+
+    assert_eq!(resend_instants(&mut engine, &awaited).len(), 4);
+}
+
 fn resending_with(min: u64, max_backoff: u32) -> EngineConfig {
     let mut config = never_periodic();
     config.sync_resend_min = Millis(min);
@@ -1721,16 +1752,20 @@ fn a_peer_that_answers_once_per_session_then_goes_quiet_gets_at_most_four_resend
     // Peu de tours : sans `LinkReady`, le crédit du lien s'épuise.
     for _ in 0..5 {
         let mut frames = syncs_of(&deliver(&mut engine, &answer_to(&opening), at(now + 100))).len();
-        let reopened = loop {
+        let mut reopened = None;
+        // Quatre renvois, l'abandon puis la période : bien moins de 16 échéances.
+        for _ in 0..16 {
             let due = engine
                 .next_deadline()
                 .map_or(at(now + 30_000), |due| due.min(at(now + 30_000)));
             let sent = syncs_of(&tick(&mut engine, due));
             if due == at(now + 30_000) {
-                break sent;
+                reopened = Some(sent);
+                break;
             }
             frames += sent.len();
-        };
+        }
+        let reopened = reopened.expect("une échéance reste due : la période n'est pas atteinte");
         assert_eq!(frames, 5, "la requête suivante et ses quatre renvois");
         let [next] = reopened.as_slice() else {
             panic!("la période rouvre une session : {reopened:?}");

@@ -282,6 +282,11 @@ impl ClockGuard {
         self.floor_ms = hlc_ms(floor);
     }
 
+    /// Temps monotone du dernier événement daté ; il ne recule jamais.
+    pub(crate) fn monotonic(&self) -> Millis {
+        self.last_mono
+    }
+
     pub(crate) fn in_holdover(&self) -> bool {
         self.holdover
     }
