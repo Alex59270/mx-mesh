@@ -1,7 +1,8 @@
 //! Liens vers les voisins : UDP, chiffré par une clé partagée ou protégé ailleurs.
 
+use std::fmt;
 use std::io::{self, Write};
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 
 use matrix::mx_core::{Millis, NodeId};
@@ -28,12 +29,33 @@ pub struct LinkCounters {
     pub udp: mx_transport_udp::LinkStats,
 }
 
+/// Rang d'un lien parmi ceux du nœud, à partir de 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkRank(pub usize);
+
+impl fmt::Display for LinkRank {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// « lien », suivi de son rang quand le nœud en a plusieurs.
+pub(crate) fn link_name(rank: Option<LinkRank>) -> String {
+    rank.map_or_else(|| "lien".to_owned(), |rank| format!("lien {rank}"))
+}
+
 /// Lien non ouvert.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum LinkError {
-    #[error("socket UDP impossible : {0}")]
-    Socket(io::ErrorKind),
+    /// `link` vaut `None` quand le nœud n'a qu'un lien. `listen` est l'adresse configurée :
+    /// [`Config::open_link_on`] reçoit une socket déjà liée, qui peut en avoir une autre.
+    #[error("{} : socket UDP sur {listen} impossible : {cause}", link_name(*link))]
+    Socket {
+        link: Option<LinkRank>,
+        listen: SocketAddr,
+        cause: io::ErrorKind,
+    },
     #[error(transparent)]
     Epoch(#[from] EpochFileError),
     #[error(transparent)]
@@ -132,19 +154,24 @@ impl Link {
     pub fn budget(&self) -> LinkBudget {
         self.links
             .links()
-            .map(Kind::budget)
+            .map(|(_, link)| link.budget())
             .min_by_key(|budget| budget.0)
             .unwrap_or(LinkBudget(0))
     }
 
-    /// Compteurs du lien vers le premier voisin seulement.
+    /// Compteurs du lien vers `neighbor` seul, `None` si ce n'est pas un voisin.
     #[must_use]
-    pub fn counters(&self) -> LinkCounters {
+    pub fn counters(&self, neighbor: NodeId) -> Option<LinkCounters> {
+        self.each_counters()
+            .find(|(id, _)| *id == neighbor)
+            .map(|(_, counters)| counters)
+    }
+
+    /// Les compteurs de chaque lien, avec son voisin.
+    pub(crate) fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_ {
         self.links
             .links()
-            .next()
-            .map(Kind::counters)
-            .unwrap_or_default()
+            .map(|(neighbor, link)| (neighbor, link.counters()))
     }
 }
 
@@ -172,11 +199,16 @@ fn bind(
     neighbors: &[Addresses],
     sockets: impl IntoIterator<Item = io::Result<UdpSocket>>,
 ) -> Result<Vec<Bound>, LinkError> {
-    let unusable = |error: io::Error| LinkError::Socket(error.kind());
     neighbors
         .iter()
         .zip(sockets)
-        .map(|(it, socket)| {
+        .zip(1..)
+        .map(|((it, socket), rank)| {
+            let unusable = |error: io::Error| LinkError::Socket {
+                link: (neighbors.len() > 1).then_some(LinkRank(rank)),
+                listen: it.listen,
+                cause: error.kind(),
+            };
             let socket = socket.map_err(unusable)?;
             let udp =
                 UdpTransport::from_socket(socket, it.remote, it.neighbor).map_err(unusable)?;

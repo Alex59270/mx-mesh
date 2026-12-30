@@ -1,6 +1,7 @@
-//! Les lignes d'état : le voisin et le serveur TAK.
+//! Les lignes d'état : une par voisin, puis le serveur TAK.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Write;
 use std::rc::Rc;
@@ -21,18 +22,19 @@ const SILENT: Millis = Millis(90_000);
 
 /// Transport dont les compteurs de lien se lisent.
 pub trait Counted: Transport {
-    fn counters(&self) -> LinkCounters;
+    /// Les compteurs de chaque lien, avec son voisin ; jamais additionnés.
+    fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_;
 }
 
 impl Counted for Link {
-    fn counters(&self) -> LinkCounters {
-        Link::counters(self)
+    fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_ {
+        Link::each_counters(self)
     }
 }
 
 /// Ce qu'un [`Watched`] a rendu et compté, que l'hôte lit alors que le nœud tient le transport.
 #[derive(Debug, Clone, Default)]
-pub struct Sight(Rc<Cell<Seen>>);
+pub struct Sight(Rc<RefCell<HashMap<NodeId, Seen>>>);
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Seen {
@@ -40,7 +42,14 @@ struct Seen {
     counters: LinkCounters,
 }
 
-/// Transport qui note dans une [`Sight`] les trames qu'il rend et ses compteurs.
+impl Sight {
+    /// Ce qui a été vu de `neighbor`, rien s'il n'a jamais été noté.
+    fn of(&self, neighbor: NodeId) -> Seen {
+        self.0.borrow().get(&neighbor).copied().unwrap_or_default()
+    }
+}
+
+/// Transport qui note dans une [`Sight`], par voisin, les trames qu'il rend et les compteurs.
 #[derive(Debug)]
 pub struct Watched<T> {
     inner: T,
@@ -62,23 +71,27 @@ impl<T: Counted> Watched<T> {
 impl<T: Counted> Transport for Watched<T> {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         let sent = self.inner.send(to, frame);
-        self.note(false);
+        self.note(None);
         sent
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         let received = self.inner.poll_recv();
-        self.note(received.is_some());
+        self.note(received.as_ref().map(|(from, _)| *from));
         received
     }
 }
 
 impl<T: Counted> Watched<T> {
-    fn note(&mut self, received: bool) {
-        let mut seen = self.sight.0.get();
-        seen.frames = seen.frames.saturating_add(u64::from(received));
-        seen.counters = self.inner.counters();
-        self.sight.0.set(seen);
+    fn note(&mut self, from: Option<NodeId>) {
+        let mut seen = self.sight.0.borrow_mut();
+        for (neighbor, counters) in self.inner.each_counters() {
+            seen.entry(neighbor).or_default().counters = counters;
+        }
+        if let Some(from) = from {
+            let noted = seen.entry(from).or_default();
+            noted.frames = noted.frames.saturating_add(1);
+        }
     }
 }
 
@@ -87,17 +100,22 @@ type TakSource<'a> = Box<dyn Fn() -> Option<(ClientStatus, Refusals)> + 'a>;
 
 /// Ce dont la boucle tire les lignes d'état.
 pub struct Status<'a> {
-    neighbor: NodeId,
+    neighbors: Vec<Neighbor>,
     sight: Sight,
     tak: TakSource<'a>,
     /// Au premier appel de [`Status::say`], d'où compte le silence d'un voisin jamais entendu.
     started: Option<Millis>,
-    heard: Option<Heard>,
     /// L'instant des dernières lignes et ce qu'elles disaient de l'état.
     said: Option<(Millis, State)>,
 }
 
-/// La dernière trame du voisin.
+#[derive(Debug, Clone, Copy)]
+struct Neighbor {
+    id: NodeId,
+    heard: Option<Heard>,
+}
+
+/// La dernière trame d'un voisin.
 #[derive(Debug, Clone, Copy)]
 struct Heard {
     at: Millis,
@@ -107,23 +125,28 @@ struct Heard {
 }
 
 /// Ce dont un changement fait dire les lignes sans attendre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
+    links: Vec<LinkState>,
+    tak: Option<ConnectionState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LinkState {
     heard: bool,
     silent: bool,
-    tak: Option<ConnectionState>,
 }
 
 impl fmt::Debug for Status<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Status")
-            .field("neighbor", &self.neighbor)
+            .field("neighbors", &self.neighbors)
             .finish_non_exhaustive()
     }
 }
 
 impl<'a> Status<'a> {
-    /// `neighbor` est le voisin, `sight` ce que son transport a vu, `tak` rend `None` sans
+    /// `neighbor` est un voisin, `sight` ce que le transport a vu, `tak` rend `None` sans
     /// serveur TAK.
     pub fn new(
         neighbor: NodeId,
@@ -131,13 +154,25 @@ impl<'a> Status<'a> {
         tak: impl Fn() -> Option<(ClientStatus, Refusals)> + 'a,
     ) -> Self {
         Self {
-            neighbor,
+            neighbors: vec![Neighbor {
+                id: neighbor,
+                heard: None,
+            }],
             sight,
             tak: Box::new(tak),
             started: None,
-            heard: None,
             said: None,
         }
+    }
+
+    /// Un voisin de plus, avec sa ligne après celles des voisins déjà donnés.
+    #[must_use]
+    pub fn with_neighbor(mut self, neighbor: NodeId) -> Self {
+        self.neighbors.push(Neighbor {
+            id: neighbor,
+            heard: None,
+        });
+        self
     }
 
     /// Écrit les lignes d'état si [`PERIOD`] est passée depuis les dernières, ou [`FLOOR`] et que
@@ -153,30 +188,41 @@ impl<'a> Status<'a> {
 
     fn say_after(&mut self, now: Millis, period: Millis, floor: Millis, report: &mut dyn Write) {
         let started = *self.started.get_or_insert(now);
-        let seen = self.sight.0.get();
-        if seen.frames != self.heard.map_or(0, |heard| heard.frames) {
-            self.heard = Some(Heard {
-                at: now,
-                frames: seen.frames,
-                rejected: rejected(&seen.counters),
-            });
+        let mut links = Vec::with_capacity(self.neighbors.len());
+        let mut lines = Vec::with_capacity(self.neighbors.len());
+        for neighbor in &mut self.neighbors {
+            let seen = self.sight.of(neighbor.id);
+            if seen.frames != neighbor.heard.map_or(0, |heard| heard.frames) {
+                neighbor.heard = Some(Heard {
+                    at: now,
+                    frames: seen.frames,
+                    rejected: rejected(&seen.counters),
+                });
+            }
+            let since = neighbor.heard.map_or(started, |heard| heard.at);
+            let age = Millis(now.0.saturating_sub(since.0));
+            let link = LinkState {
+                heard: neighbor.heard.is_some(),
+                silent: age.0 >= SILENT.0,
+            };
+            links.push(link);
+            lines.push(neighbor_line(neighbor, link, age, &seen.counters));
         }
-        let since = self.heard.map_or(started, |heard| heard.at);
-        let age = Millis(now.0.saturating_sub(since.0));
         let tak = (self.tak)();
         let state = State {
-            heard: self.heard.is_some(),
-            silent: age.0 >= SILENT.0,
+            links,
             tak: tak.map(|(client, _)| client.state),
         };
-        if self.said.is_some_and(|(at, said)| {
-            let wait = if said == state { period } else { floor };
+        if self.said.as_ref().is_some_and(|(at, said)| {
+            let wait = if *said == state { period } else { floor };
             now.0.saturating_sub(at.0) < wait.0
         }) {
             return;
         }
         self.said = Some((now, state));
-        say(report, &self.neighbor_line(state, age, &seen.counters));
+        for line in lines {
+            say(report, &line);
+        }
         if let Some((client, refusals)) = tak {
             say(report, &tak_line(&client, &refusals));
             let full = refusals
@@ -196,44 +242,48 @@ impl<'a> Status<'a> {
             }
         }
     }
+}
 
-    fn neighbor_line(&self, state: State, age: Millis, counters: &LinkCounters) -> String {
-        let key = hex::encode(&self.neighbor.0);
-        let key = key.get(..8).unwrap_or(&key);
-        let seconds = age.0 / 1_000;
-        let mut line = if state.silent {
-            format!("voisin {key} : silencieux depuis {seconds} s")
-        } else if state.heard {
-            format!("voisin {key} : reçu il y a {seconds} s")
-        } else {
-            format!("voisin {key} : rien reçu depuis le démarrage ({seconds} s)")
-        };
-        let link = counters.encrypted.unwrap_or_default();
-        let udp = counters.udp;
-        let counted = named(&[
-            ("mal formées", link.malformed),
-            ("autre pair", link.foreign_peer),
-            ("clé inconnue", link.unknown_key),
-            ("ancienne époque", link.old_epoch),
-            ("rejouées", link.replayed),
-            ("sceau faux", link.unauthenticated),
-            ("autre source", udp.foreign_datagrams),
-            ("envois perdus", udp.lost_sends),
-            ("erreurs de réception", udp.receive_errors),
-        ]);
-        if let Some(counted) = counted {
-            line = format!("{line} ; {counted}");
-        }
-        // Refusées depuis la dernière trame reçue : on émet depuis `link.remote`, sans être
-        // entendu. L'adresse source n'est pas authentifiée : rien ne dit que c'est le voisin.
-        if state.silent && rejected(counters) > self.heard.map_or(0, |heard| heard.rejected) {
-            line.push_str(
-                " (quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor \
-                 des deux nœuds)",
-            );
-        }
-        line
+fn neighbor_line(
+    neighbor: &Neighbor,
+    state: LinkState,
+    age: Millis,
+    counters: &LinkCounters,
+) -> String {
+    let key = hex::short(&neighbor.id.0);
+    let seconds = age.0 / 1_000;
+    let mut line = if state.silent {
+        format!("voisin {key} : silencieux depuis {seconds} s")
+    } else if state.heard {
+        format!("voisin {key} : reçu il y a {seconds} s")
+    } else {
+        format!("voisin {key} : rien reçu depuis le démarrage ({seconds} s)")
+    };
+    let link = counters.encrypted.unwrap_or_default();
+    let udp = counters.udp;
+    let counted = named(&[
+        ("mal formées", link.malformed),
+        ("autre pair", link.foreign_peer),
+        ("clé inconnue", link.unknown_key),
+        ("ancienne époque", link.old_epoch),
+        ("rejouées", link.replayed),
+        ("sceau faux", link.unauthenticated),
+        ("autre source", udp.foreign_datagrams),
+        ("envois perdus", udp.lost_sends),
+        ("erreurs de réception", udp.receive_errors),
+    ]);
+    if let Some(counted) = counted {
+        line = format!("{line} ; {counted}");
     }
+    // Refusées depuis la dernière trame reçue : on émet depuis `link.remote`, sans être
+    // entendu. L'adresse source n'est pas authentifiée : rien ne dit que c'est le voisin.
+    if state.silent && rejected(counters) > neighbor.heard.map_or(0, |heard| heard.rejected) {
+        line.push_str(
+            " (quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor \
+             des deux nœuds)",
+        );
+    }
+    line
 }
 
 fn rejected(counters: &LinkCounters) -> u64 {
@@ -306,6 +356,9 @@ fn tak_line(client: &ClientStatus, refusals: &Refusals) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::collections::VecDeque;
+
     use super::*;
 
     fn status(sight: &Sight) -> Status<'static> {
@@ -324,11 +377,23 @@ mod tests {
             ..LinkCounters::default()
         };
         fill(&mut counters);
-        sight.0.set(Seen { frames, counters });
+        let seen = Seen { frames, counters };
+        sight.0.borrow_mut().insert(NodeId([0xab; 32]), seen);
     }
 
     fn link(counters: &mut LinkCounters) -> &mut mx_crypto_link::LinkStats {
         counters.encrypted.as_mut().expect("chiffré")
+    }
+
+    #[test]
+    fn the_debug_text_names_the_status_and_every_neighbor() {
+        let status = status(&Sight::default()).with_neighbor(NodeId([0xcd; 32]));
+        let text = format!("{status:?}");
+        assert!(text.starts_with("Status {"), "{text}");
+        for key in [0xab, 0xcd] {
+            let neighbor = format!("{:?}", NodeId([key; 32]));
+            assert!(text.contains(&neighbor), "{text}");
+        }
     }
 
     #[test]
@@ -418,5 +483,80 @@ mod tests {
             assert!(line.contains("reçu il y a 0 s"), "{line}");
             assert!(!line.contains(hint), "{line}");
         }
+    }
+
+    /// Deux liens en mémoire : les trames à rendre, et les compteurs de chaque voisin.
+    #[derive(Debug, Clone, Default)]
+    struct Two(Rc<RefCell<TwoLinks>>);
+
+    #[derive(Debug, Default)]
+    struct TwoLinks {
+        inbox: VecDeque<u8>,
+        counters: Vec<(NodeId, LinkCounters)>,
+    }
+
+    impl Transport for Two {
+        fn send(&mut self, _to: &Destination, _frame: Frame) -> Result<(), TransportError> {
+            Ok(())
+        }
+
+        fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+            let from = self.0.borrow_mut().inbox.pop_front()?;
+            Some((NodeId([from; 32]), Frame { bytes: Vec::new() }))
+        }
+    }
+
+    impl Counted for Two {
+        fn each_counters(&self) -> impl Iterator<Item = (NodeId, LinkCounters)> + '_ {
+            self.0.borrow().counters.clone().into_iter()
+        }
+    }
+
+    fn counters(fill: impl FnOnce(&mut mx_crypto_link::LinkStats)) -> LinkCounters {
+        let mut link = mx_crypto_link::LinkStats::default();
+        fill(&mut link);
+        LinkCounters {
+            encrypted: Some(link),
+            ..LinkCounters::default()
+        }
+    }
+
+    #[test]
+    fn each_neighbor_has_its_line_its_silence_and_its_counters() {
+        let two = Two::default();
+        two.0.borrow_mut().counters = vec![
+            (NodeId([0xab; 32]), counters(|link| link.replayed = 2)),
+            (NodeId([0xcd; 32]), counters(|link| link.replayed = 5)),
+        ];
+        let (mut watched, sight) = Watched::new(two.clone());
+        let mut status = status(&sight).with_neighbor(NodeId([0xcd; 32]));
+        assert!(watched.poll_recv().is_none());
+        assert_eq!(
+            said(&mut status, 0),
+            "mx-node : voisin abababab : rien reçu depuis le démarrage (0 s) ; rejouées 2\n\
+             mx-node : voisin cdcdcdcd : rien reçu depuis le démarrage (0 s) ; rejouées 5\n"
+        );
+        two.0.borrow_mut().inbox.push_back(0xab);
+        assert!(watched.poll_recv().is_some());
+        // Le changement d'un seul voisin fait dire les lignes sans attendre la période.
+        assert_eq!(
+            said(&mut status, 1_000),
+            "mx-node : voisin abababab : reçu il y a 0 s ; rejouées 2\n\
+             mx-node : voisin cdcdcdcd : rien reçu depuis le démarrage (1 s) ; rejouées 5\n"
+        );
+        assert_eq!(
+            said(&mut status, 89_000),
+            "mx-node : voisin abababab : reçu il y a 88 s ; rejouées 2\n\
+             mx-node : voisin cdcdcdcd : rien reçu depuis le démarrage (89 s) ; rejouées 5\n"
+        );
+        two.0.borrow_mut().counters[1].1 = counters(|link| link.unauthenticated = 1);
+        assert!(watched.poll_recv().is_none());
+        // La clé à comparer n'est dite que pour le voisin dont les sceaux sont faux.
+        assert_eq!(
+            said(&mut status, 90_000),
+            "mx-node : voisin abababab : reçu il y a 89 s ; rejouées 2\n\
+             mx-node : voisin cdcdcdcd : silencieux depuis 90 s ; sceau faux 1 (quelqu'un émet \
+             depuis link.remote : comparer link.key, key_id et link.neighbor des deux nœuds)\n"
+        );
     }
 }

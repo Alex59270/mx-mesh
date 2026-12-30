@@ -6,11 +6,11 @@ use std::mem::{discriminant, Discriminant};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use matrix::mx_core::{Millis, UnixMillis};
+use matrix::mx_core::{Millis, NodeId, UnixMillis};
 use matrix::ports::{Store, StoreError, Transport, TransportError};
 use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
 
-use crate::hex::encode;
+use crate::hex::{encode, short};
 use crate::status::Status;
 use crate::Assembled;
 
@@ -57,7 +57,7 @@ pub enum RunError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Topic {
-    Send(Discriminant<TransportError>),
+    Send(NodeId, Discriminant<TransportError>),
     Engine(Discriminant<EngineError>),
     Write(Discriminant<EngineError>),
     Clock(Discriminant<ClockFault>),
@@ -68,15 +68,17 @@ enum Topic {
 /// [`REPEAT`] ; sans cause, elle est toujours dite. `None` : rien à dire.
 fn notice_line(notice: &Notice, paths: &Paths<'_>) -> Option<(Option<Topic>, String)> {
     Some(match notice {
-        Notice::SendFailed { error, .. } => (
-            Some(Topic::Send(discriminant(error))),
+        Notice::SendFailed { to, error } => (
+            Some(Topic::Send(*to, discriminant(error))),
             match error {
-                TransportError::Closed => {
-                    format!("lien fermé ({error}) : plus rien ne part vers le voisin ; relancer mx-node")
-                }
+                TransportError::Closed => format!(
+                    "lien fermé ({error}) : plus rien ne part vers le voisin {} ; relancer mx-node",
+                    short(&to.0)
+                ),
                 _ => format!(
-                    "trame non envoyée au voisin : {error} ; vérifier `link.remote` dans {:?} et \
-                     le réseau",
+                    "trame non envoyée au voisin {} : {error} ; vérifier `link.remote` dans {:?} \
+                     et le réseau",
+                    short(&to.0),
                     paths.config
                 ),
             },
@@ -294,7 +296,7 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
 
 #[cfg(test)]
 mod tests {
-    use matrix::mx_core::{NodeId, OpId, PublicKey};
+    use matrix::mx_core::{OpId, PublicKey};
 
     use super::*;
 
@@ -353,7 +355,7 @@ mod tests {
         assert_eq!(
             line(closed),
             Some(format!(
-                "lien fermé ({}) : plus rien ne part vers le voisin ; relancer mx-node",
+                "lien fermé ({}) : plus rien ne part vers le voisin 09090909 ; relancer mx-node",
                 TransportError::Closed
             ))
         );
@@ -406,12 +408,43 @@ mod tests {
         }
     }
 
+    /// Deux voisins en échec sont dits tous les deux ; le même n'est pas répété avant 10 s.
+    #[test]
+    fn a_send_failure_towards_one_neighbor_does_not_hide_another() {
+        let paths = Paths {
+            config: Path::new("c"),
+            journal: Path::new("j"),
+            rights: Path::new("r"),
+        };
+        let mut repeats = Repeats::default();
+        let mut report = Vec::new();
+        for neighbor in [1, 2, 1] {
+            let failed = Notice::SendFailed {
+                to: NodeId([neighbor; 32]),
+                error: TransportError::Unreachable,
+            };
+            let (topic, line) = notice_line(&failed, &paths).expect("ligne");
+            repeats.say(&mut report, topic.expect("cause"), Millis(0), &line);
+        }
+        let line = |key| {
+            format!(
+                "mx-node : trame non envoyée au voisin {key} : {} ; vérifier `link.remote` dans \
+                 \"c\" et le réseau\n",
+                TransportError::Unreachable
+            )
+        };
+        assert_eq!(
+            String::from_utf8(report).expect("UTF-8"),
+            line("01010101") + &line("02020202")
+        );
+    }
+
     #[test]
     fn a_repeated_cause_is_said_once_in_10_s_with_its_count() {
         let mut repeats = Repeats::default();
         let mut report = Vec::new();
-        let send = Topic::Send(discriminant(&TransportError::Closed));
-        let other = Topic::Send(discriminant(&TransportError::Unreachable));
+        let send = Topic::Send(NodeId([1; 32]), discriminant(&TransportError::Closed));
+        let other = Topic::Send(NodeId([1; 32]), discriminant(&TransportError::Unreachable));
         for (topic, at) in [
             (send, 0),
             (send, 1),

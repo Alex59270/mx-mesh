@@ -13,10 +13,11 @@ use mx_store_redb::{RedbOpenError, ResetReport};
 
 use crate::cause::Cause;
 use crate::clock::wall_time;
+use crate::link::link_name;
 use crate::report::Report;
 use crate::run::{run, Host, Paths, RunError};
 use crate::status::{Status, Watched};
-use crate::{AssembleError, Config, ConfigError, LinkError};
+use crate::{AssembleError, Config, ConfigError, LinkError, LinkRank};
 
 /// Nœud non lancé, ou arrêté sur une panne.
 #[derive(Debug, thiserror::Error)]
@@ -26,11 +27,15 @@ pub enum StartError {
     Config(#[from] ConfigError),
     #[error("impossible de capter Ctrl+C et SIGTERM ({0}), mx-node ne démarre pas")]
     Signals(Cause),
+    /// `link` vaut `None` quand le nœud n'a qu'un lien.
     #[error(
-        "lien : écoute sur {listen} impossible : {cause} ; vérifier `link.listen` dans \
-         {config:?} et qu'aucun autre programme ne tient ce port"
+        "{} : écoute sur {listen} impossible : {cause} ; vérifier {} dans {config:?} et \
+         qu'aucun autre programme ne tient ce port",
+        link_name(*link),
+        listen_setting(*link)
     )]
     Listen {
+        link: Option<LinkRank>,
         listen: SocketAddr,
         cause: Cause,
         config: PathBuf,
@@ -82,6 +87,30 @@ pub enum StartError {
     Run(#[from] RunError),
 }
 
+/// Le réglage à corriger.
+fn listen_setting(link: Option<LinkRank>) -> String {
+    link.map_or_else(
+        || "`link.listen`".to_owned(),
+        |rank| format!("`listen` du lien {rank} (`[[link]]`)"),
+    )
+}
+
+fn refused_link(config: &Path, error: LinkError) -> StartError {
+    match error {
+        LinkError::Socket {
+            link,
+            listen,
+            cause,
+        } => StartError::Listen {
+            link,
+            listen,
+            cause: Cause(cause),
+            config: config.to_owned(),
+        },
+        error => StartError::Link(error),
+    }
+}
+
 /// Affiche l'avertissement d'une remise à zéro puis, s'il a été écrit, le confirme.
 fn announce_reset(
     journal: &Path,
@@ -115,7 +144,6 @@ fn announce_reset(
 pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result<(), StartError> {
     let settings = Config::from_file(config)?;
     let journal = settings.journal().to_owned();
-    let listen = settings.addresses.listen;
     let neighbor = settings.neighbor();
     let key = settings.public_key_text();
     let frame = settings.frame_bytes;
@@ -125,14 +153,9 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
     let journal_lost = settings.lacks_its_journal();
 
-    let link = settings.open_link(report).map_err(|error| match error {
-        LinkError::Socket(kind) => StartError::Listen {
-            listen,
-            cause: Cause(kind),
-            config: config.to_owned(),
-        },
-        error => StartError::Link(error),
-    })?;
+    let link = settings
+        .open_link(report)
+        .map_err(|error| refused_link(config, error))?;
     if journal_lost {
         // Une sortie fermée n'arrête pas le nœud.
         let _ = writeln!(
@@ -243,6 +266,33 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_socket_that_cannot_be_opened_names_its_address_and_its_link() {
+        let said = |link| {
+            let error = LinkError::Socket {
+                link,
+                listen: "10.0.0.1:7402".parse().expect("adresse"),
+                cause: io::ErrorKind::AddrInUse,
+            };
+            refused_link(Path::new("c"), error).to_string()
+        };
+        let end = "dans \"c\" et qu'aucun autre programme ne tient ce port";
+        assert_eq!(
+            said(None),
+            format!(
+                "lien : écoute sur 10.0.0.1:7402 impossible : adresse déjà employée ; vérifier \
+                 `link.listen` {end}"
+            )
+        );
+        assert_eq!(
+            said(Some(LinkRank(2))),
+            format!(
+                "lien 2 : écoute sur 10.0.0.1:7402 impossible : adresse déjà employée ; vérifier \
+                 `listen` du lien 2 (`[[link]]`) {end}"
+            )
+        );
     }
 
     #[test]

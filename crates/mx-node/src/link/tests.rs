@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::epoch::{Disk, SystemDisk};
@@ -270,7 +270,12 @@ fn a_taken_socket_takes_no_epoch_and_leaves_the_file_free() {
         let taken = UdpSocket::bind("127.0.0.1:0").expect("socket");
         neighbors.addresses[2].listen = taken.local_addr().expect("adresse");
         let refused = neighbors.open(&node).map(drop);
-        assert_eq!(refused, Err(LinkError::Socket(io::ErrorKind::AddrInUse)));
+        let expected = LinkError::Socket {
+            link: Some(LinkRank(3)),
+            listen: neighbors.addresses[2].listen,
+            cause: io::ErrorKind::AddrInUse,
+        };
+        assert_eq!(refused, Err(expected));
         assert_eq!(fs::read(node.epoch_file()).ok(), before);
         drop(taken);
         // Un port neuf : un test en parallèle peut avoir pris celui qui vient d'être rendu.
@@ -311,4 +316,48 @@ fn several_external_links_warn_once() {
     let warnings = String::from_utf8(warnings).expect("texte");
     assert_eq!(warnings.lines().count(), 1, "{warnings}");
     assert!(!node.epoch_file().exists());
+}
+
+#[test]
+fn each_neighbor_has_its_own_counters() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let listening: Vec<_> = neighbors
+        .listening()
+        .map(|it| it.expect("socket"))
+        .collect();
+    let listen = listening[1].local_addr().expect("adresse");
+    let sockets = listening.into_iter().map(Ok);
+    let mut link = node
+        .config
+        .open_all(&neighbors.addresses, sockets, &mut io::sink())
+        .expect("liens");
+    // Une trame d'un octet du deuxième voisin : mal formée pour son seul lien.
+    neighbors.sockets[1].send_to(&[0], listen).expect("envoi");
+    let second = neighbors.addresses[1].neighbor;
+    let malformed = |link: &Link, neighbor| {
+        let counters = link.counters(neighbor).expect("voisin");
+        counters.encrypted.expect("chiffré").malformed
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while malformed(&link, second) == 0 {
+        assert!(link.poll_recv().is_none());
+        assert!(Instant::now() < deadline, "rien reçu");
+    }
+    for (rank, address) in neighbors.addresses.iter().enumerate() {
+        let expected = u64::from(rank == 1);
+        assert_eq!(malformed(&link, address.neighbor), expected, "{rank}");
+    }
+    assert_eq!(link.counters(NodeId([99; 32])), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_status_reads_the_counters_of_every_link() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let link = neighbors.open(&node).expect("liens");
+    let read: Vec<_> = crate::status::Counted::each_counters(&link)
+        .map(|(neighbor, _)| neighbor)
+        .collect();
+    let declared: Vec<_> = neighbors.addresses.iter().map(|it| it.neighbor).collect();
+    assert_eq!(read, declared);
 }

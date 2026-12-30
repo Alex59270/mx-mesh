@@ -3,6 +3,8 @@
 
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
+#[path = "common/ports.rs"]
+mod ports;
 
 use std::cell::RefCell;
 use std::io;
@@ -11,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use common::{hex, key, pem, seed, trial, write, NODE_B, PSK};
+use common::{hex, key, pem, seed, trial, write, NODE_A, NODE_B, PSK};
 use matrix::mx_core::{Millis, NodeId, UnixMillis};
 use matrix::ports::{Destination, Frame, Transport, TransportError};
 use matrix::{HostTime, Notice};
@@ -19,6 +21,7 @@ use mx_adapter_cot::{ConnectionId, CotObservation, CotStream};
 use mx_crypto_link::{LinkBudget, PacedTransport};
 use mx_node::{Assembled, Config, EpochFileError, Link, LinkError};
 use mx_store_redb::RedbStore;
+use ports::free_port;
 
 /// 2023-11-14T22:13:20Z.
 const START: u64 = 1_700_000_000_000;
@@ -42,12 +45,25 @@ struct Running {
     link: Shared,
 }
 
+fn node_a() -> NodeId {
+    NodeId(key(NODE_A).0)
+}
+
+fn node_b() -> NodeId {
+    NodeId(key(NODE_B).0)
+}
+
 fn clock() -> UnixMillis {
     UnixMillis(START)
 }
 
 fn socket() -> UdpSocket {
     UdpSocket::bind("127.0.0.1:0").expect("socket")
+}
+
+/// Une socket dont le port peut être rendu puis repris.
+fn reserved() -> UdpSocket {
+    UdpSocket::bind(("127.0.0.1", free_port())).expect("socket")
 }
 
 fn address(socket: &UdpSocket) -> SocketAddr {
@@ -73,7 +89,7 @@ fn set(dir: &Path, name: &str, value: &str) {
 /// Un essai dont chaque nœud vise la socket de l'autre.
 fn connected() -> (PathBuf, UdpSocket, UdpSocket) {
     let essai = trial();
-    let (a, b) = (socket(), socket());
+    let (a, b) = (reserved(), socket());
     set(&essai.join("a"), "remote", &format!("\"{}\"", address(&b)));
     set(&essai.join("b"), "remote", &format!("\"{}\"", address(&a)));
     (essai, a, b)
@@ -168,7 +184,7 @@ fn two_nodes_made_by_the_command_exchange_cot_writes_over_udp_and_after_a_restar
     let mut a = start(&dir_a, UdpSocket::bind(listen).expect("même port"));
     assert_eq!(epoch(&dir_a), "1");
     assert!(carries(&mut a, &mut b, "apres"));
-    let counters = b.link.0.borrow().counters();
+    let counters = b.link.0.borrow().counters(node_a()).expect("voisin");
     let encrypted = counters.encrypted.expect("lien chiffré");
     assert_eq!((encrypted.replayed, encrypted.unauthenticated), (0, 0));
 }
@@ -196,7 +212,7 @@ fn with_two_different_keys_nothing_passes_and_the_counter_says_it() {
     let mut a = start(&essai.join("a"), first);
     let mut b = start(&essai.join("b"), second);
     assert!(!carries(&mut a, &mut b, "de-a"));
-    let counters = b.link.0.borrow().counters();
+    let counters = b.link.0.borrow().counters(node_a()).expect("voisin");
     assert!(counters.encrypted.expect("lien chiffré").unauthenticated > 0);
 }
 
@@ -320,10 +336,23 @@ fn two_links_of_one_node_are_never_open_together() {
 #[test]
 fn open_link_binds_the_listen_address() {
     let dir = trial().join("a");
-    let taken = socket();
+    let taken = reserved();
     set(&dir, "listen", &format!("\"{}\"", address(&taken)));
     let refused = config(&dir).open_link(&mut io::sink()).expect_err("refus");
-    assert_eq!(refused, LinkError::Socket(io::ErrorKind::AddrInUse));
+    let expected = LinkError::Socket {
+        link: None,
+        listen: address(&taken),
+        cause: io::ErrorKind::AddrInUse,
+    };
+    assert_eq!(refused, expected);
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "lien : socket UDP sur {} impossible : {}",
+            address(&taken),
+            io::ErrorKind::AddrInUse
+        )
+    );
     drop(taken);
     config(&dir).open_link(&mut io::sink()).expect("lien");
 }
@@ -353,7 +382,8 @@ fn an_external_link_warns_once_at_each_opening_with_its_reason() {
              \"radio\\nWARN faux\"\n"
         );
         assert_eq!(link.budget(), LinkBudget(1_232));
-        assert_eq!(link.counters().encrypted, None);
+        let counters = link.counters(node_b()).expect("voisin");
+        assert_eq!(counters.encrypted, None);
         assert_eq!(config(&dir).encryption(), "external");
     }
     assert!(!dir.join("link.epoch").exists());
@@ -429,14 +459,16 @@ fn both_links_send_receive_and_count() {
         let deadline = Instant::now() + Duration::from_secs(10);
         let received = loop {
             let received = link.poll_recv().map(|(_, frame)| frame.bytes.len());
-            let discarded = link.counters().encrypted.map_or(0, |c| c.unauthenticated);
+            let counters = link.counters(node_b()).expect("voisin");
+            let discarded = counters.encrypted.map_or(0, |c| c.unauthenticated);
             if received.is_some() || discarded > 0 {
                 break received;
             }
             assert!(Instant::now() < deadline, "rien reçu");
         };
         assert_eq!(received, chooses_external.then_some(50));
-        assert_eq!(link.counters().udp.foreign_datagrams, 1);
+        let counters = link.counters(node_b()).expect("voisin");
+        assert_eq!(counters.udp.foreign_datagrams, 1);
     }
 }
 

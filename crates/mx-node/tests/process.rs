@@ -7,6 +7,8 @@ mod common;
 #[path = "../../mx-adapter-cot/tests/common/pki.rs"]
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie du banc TAK")]
 mod pki;
+#[path = "common/ports.rs"]
+mod ports;
 #[path = "common/program.rs"]
 mod program;
 #[path = "../../mx-adapter-cot/tests/common/server.rs"]
@@ -18,7 +20,6 @@ use std::net::UdpSocket;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,19 +30,14 @@ use matrix::ports::Store;
 use mx_node::RESET_LOSSES;
 use mx_store_redb::RedbStore;
 use pki::Authority;
+use ports::free_port;
 use program::Program;
 use rustix::process::{kill_process, Pid, Signal};
 use server::{Server, Session};
 
-/// Deux ports UDP libres, relâchés avant que le programme les prenne. Ils sont pris sous la plage
-/// que le système distribue, à partir du numéro du processus : une socket liée au port 0 par un
-/// autre test ne peut pas passer entre les deux.
+/// Deux ports UDP libres, relâchés avant que le programme les prenne.
 fn free_ports() -> [u16; 2] {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    let first = 20_000 + u16::try_from(std::process::id() % 500).expect("sous 500") * 20;
-    let mut free = std::iter::from_fn(|| Some(first + NEXT.fetch_add(1, Ordering::Relaxed)))
-        .filter(|&port| UdpSocket::bind(("127.0.0.1", port)).is_ok());
-    [(); 2].map(|()| free.next().expect("port"))
+    [(); 2].map(|()| free_port())
 }
 
 fn change(file: &Path, from: &str, to: &str) {
