@@ -144,9 +144,9 @@ impl<
         self.registry.revocations().next().is_some()
     }
 
-    /// Parents d'une écriture locale sur `entity`, un `state` hors de `_mx` : les têtes du journal, ou, si l'une est retirée
-    /// ou bloquée, les écritures qui ne le sont pas et dont aucune autre du même genre ne descend.
-    /// La liste peut alors être vide.
+    /// Parents d'une écriture locale sur `entity`, un `state` hors de `_mx` : les têtes du
+    /// journal, ou, si l'une est retirée ou bloquée, les écritures qui ne le sont pas et dont
+    /// aucune autre du même genre ne descend. La liste peut alors être vide.
     pub(super) fn parents_to_cite(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
         let heads = self.store.heads(entity)?;
         if !self.knows_revocations() {
