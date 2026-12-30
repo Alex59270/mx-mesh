@@ -8,10 +8,10 @@ mod common;
 use std::io::{self, BufRead, BufReader, Lines, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{open, Scratch};
-use mx_core::{Hlc, Operation, Priority, UnixMillis, VerifiedOp};
+use mx_core::{splitmix64, Hlc, Operation, Priority, UnixMillis, VerifiedOp};
 use mx_crypto::{seal, Ed25519Signer};
 use mx_ports::{Inserted, Signer, Store};
 
@@ -77,7 +77,8 @@ impl Writer {
             .env(JOURNAL, path)
             .env(FIRST, first.to_string())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            // Sa panique doit se voir quand le test échoue.
+            .stderr(Stdio::inherit())
             .spawn()
             .expect("fils");
         let lines = BufReader::new(process.stdout.take().expect("sortie")).lines();
@@ -112,9 +113,12 @@ fn announced(lines: &[String]) -> impl Iterator<Item = u64> + '_ {
         .filter_map(|line| line.strip_prefix("op ")?.parse().ok())
 }
 
-/// Ouvre le journal de `path` et vérifie qu'il porte chaque opération annoncée.
-fn check(path: &Path, numbers: &[u64], round: u64) {
+/// Ouvre le journal de `path`, vérifie qu'il porte chaque opération annoncée, et rend la durée de
+/// l'ouverture.
+fn check(path: &Path, numbers: &[u64], round: u64) -> Duration {
+    let started = Instant::now();
     let store = open(path);
+    let opening = started.elapsed();
     for number in numbers {
         let held = store.get(&operation(*number).id()).expect("lecture");
         assert!(
@@ -122,6 +126,7 @@ fn check(path: &Path, numbers: &[u64], round: u64) {
             "tour {round} : l'opération {number}, annoncée, est perdue"
         );
     }
+    opening
 }
 
 /// Lance un fils, le tue après `writes` annonces, et rend les numéros annoncés.
@@ -141,15 +146,17 @@ fn killed_after(path: &Path, first: u64, writes: usize, round: u64) -> Vec<u64> 
     numbers
 }
 
-/// Les tours pairs tuent pendant l'écriture, les impairs pendant l'ouverture qui suit, donc
-/// pendant la reprise du journal que le tour précédent a laissé. Le contrôle après un tour pair se
-/// fait sur une copie : ouvrir le journal lui-même achèverait la reprise avant qu'on la coupe.
+/// Les tours pairs tuent pendant l'écriture ; les impairs visent l'ouverture qui suit, à un instant
+/// tiré au sort dans la durée qu'a prise la même reprise sur une copie. Le contrôle après un tour
+/// pair se fait sur cette copie : ouvrir le journal lui-même achèverait la reprise avant qu'on la
+/// coupe. Une mort « en pleine reprise » laisse un fichier changé et pas d'annonce d'ouverture.
 #[test]
 fn a_killed_process_never_loses_a_committed_operation() {
     let scratch = Scratch::new();
     let path = scratch.path();
     let mut numbers = Vec::new();
-    let mut killed_while_opening = 0;
+    let mut recovery = Duration::ZERO;
+    let mut killed_in_recovery = 0;
     for round in 0..40_u64 {
         let first = round * WRITES;
         if round % 2 == 0 {
@@ -157,8 +164,9 @@ fn a_killed_process_never_loses_a_committed_operation() {
             numbers.extend(killed_after(&path, first, writes, round));
             let copy = scratch.path();
             std::fs::copy(&path, &copy).expect("copie");
-            check(&copy, &numbers, round);
+            recovery = check(&copy, &numbers, round);
         } else {
+            let before = std::fs::read(&path).expect("lecture");
             let mut writer = Writer::spawn(&path, first);
             let mut lines = writer.read_until(|line| line == "opening");
             assert_eq!(
@@ -166,19 +174,21 @@ fn a_killed_process_never_loses_a_committed_operation() {
                 Some("opening"),
                 "tour {round}"
             );
-            // Des instants variés de l'ouverture, le premier tout de suite.
-            std::thread::sleep(Duration::from_micros(round / 2 % 8 * 700));
+            let thousandths = u32::try_from(splitmix64(round) % 1_000).expect("millièmes");
+            std::thread::sleep(recovery * thousandths / 1_000);
             lines.extend(writer.kill());
-            killed_while_opening += u32::from(!lines.iter().any(|line| line == "opened"));
+            let opened = lines.iter().any(|line| line == "opened");
+            let changed = std::fs::read(&path).expect("lecture") != before;
+            killed_in_recovery += u32::from(!opened && changed);
             numbers.extend(announced(&lines));
             check(&path, &numbers, round);
         }
     }
-    // Sans cela, la machine aurait fini chaque ouverture avant la mort, et la reprise ne serait
-    // pas éprouvée.
+    // Sans cela, la machine aurait tué chaque fils avant la première écriture de la reprise, ou
+    // après la fin de l'ouverture, et la reprise ne serait pas éprouvée.
     assert!(
-        killed_while_opening >= 3,
-        "{killed_while_opening} morts pendant l'ouverture"
+        killed_in_recovery >= 3,
+        "{killed_in_recovery} morts pendant l'écriture de la reprise"
     );
 }
 

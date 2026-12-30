@@ -1,6 +1,6 @@
 //! Coupures d'un nœud au journal sur disque, par la façade : il est détruit sans `shutdown`,
-//! entre deux tours ou au milieu des envois d'un tour, puis son journal est rouvert. Ce qu'un
-//! voisin a reçu de lui s'y trouve, et les `obs` de plus de 30 s aussi.
+//! entre deux tours ou au milieu des envois d'un tour, puis son journal est rouvert. Tout `state`
+//! ou `_mx` qu'un voisin a reçu de lui s'y trouve, et les `obs` publiées depuis plus de 30 s aussi.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,17 +9,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use matrix::mx_core::{DataClass, EntityName, Hlc, NodeId, Priority};
+use matrix::mx_core::{splitmix64, DataClass, EntityName, Hlc, NodeId, Priority};
 use matrix::mx_crypto::Ed25519Signer;
 use matrix::mx_registry;
 use matrix::ports::{Destination, Frame, LocalWrite, Signer, Store, Transport, TransportError};
-use matrix::{Node, NodeBuilder};
+use matrix::{Node, NodeBuilder, NodeConfig};
 use mx_store_mem::MemStore;
 use mx_store_redb::RedbStore;
 
 use crate::common::*;
-use crate::node::{builder, TestNode};
-use crate::pas::{Failing, Faults};
+use crate::node::TestNode;
+use crate::pas::{set, Failing, Faults};
 
 const NODE: u8 = 1;
 const WITNESS: u8 = 2;
@@ -29,16 +29,14 @@ const ROUNDS: u64 = 60;
 /// dizaines.
 const WAIT_TURNS: u32 = 200;
 
-/// Tirages reproductibles (SplitMix64).
+/// Tirages reproductibles.
 struct Draw(u64);
 
 impl Draw {
     fn below(&mut self, bound: u64) -> u64 {
+        let drawn = splitmix64(self.0);
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut x = self.0;
-        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        (x ^ (x >> 31)) % bound
+        drawn % bound
     }
 }
 
@@ -53,6 +51,14 @@ impl Scratch {
             .join(format!("cut-{}-{number}", std::process::id()));
         std::fs::create_dir_all(&path).expect("dossier");
         Self(path)
+    }
+
+    /// Configuration du nœud de graine `seed`, ses fichiers écrits dans ce dossier.
+    fn config(&self, seed: u8) -> NodeConfig {
+        let identity = self.0.join(format!("{seed}.key"));
+        std::fs::write(&identity, [seed; 32]).expect("identité");
+        let toml = format!("[node]\nidentity = {identity:?}\n");
+        NodeConfig::from_toml(&toml).expect("configuration")
     }
 
     fn journal(&self) -> RedbStore {
@@ -73,7 +79,7 @@ struct Cut;
 struct HubWire {
     witness: Wire,
     admin: Wire,
-    /// Envois encore permis avant la coupure, qui suit la remise du dernier.
+    /// Envois sans coupure qui restent : la coupure suit la remise de l'envoi d'après.
     sends_left: Rc<Cell<Option<u64>>>,
 }
 
@@ -111,6 +117,8 @@ struct World {
     round: u64,
     draw: Draw,
     scratch: Scratch,
+    /// Celle de toutes les vies du nœud coupé.
+    config: NodeConfig,
     now: u64,
     hub_inbox: Queue,
     witness: Peer<Failing>,
@@ -135,6 +143,7 @@ fn peer_wire(seed: u8, hub_inbox: &Queue) -> Wire {
 
 impl World {
     fn new(seed: u64) -> Self {
+        let scratch = Scratch::new();
         let hub_inbox = Queue::default();
         let received = Rc::new(RefCell::new(MemStore::new()));
         let witness = {
@@ -144,7 +153,10 @@ impl World {
                 inner: Rc::clone(&received),
                 faults: Faults::default(),
             };
-            let node = builder(WITNESS, &host, &wire)
+            let node = NodeBuilder::new(scratch.config(WITNESS))
+                .adapter(host.clone())
+                .transport(wire.clone())
+                .registry(registry(&[NODE, WITNESS]))
                 .neighbor(neighbor(NODE))
                 .store(store)
                 .build()
@@ -157,7 +169,10 @@ impl World {
         };
         let admin = {
             let (host, wire) = (Host::default(), peer_wire(ADMIN, &hub_inbox));
-            let node: TestNode = builder(ADMIN, &host, &wire)
+            let node: TestNode = NodeBuilder::new(scratch.config(ADMIN))
+                .adapter(host.clone())
+                .transport(wire.clone())
+                .registry(registry(&[NODE, WITNESS]))
                 .neighbor(neighbor(NODE))
                 .build()
                 .expect("administrateur");
@@ -171,7 +186,8 @@ impl World {
             seed,
             round: 0,
             draw: Draw(seed),
-            scratch: Scratch::new(),
+            config: scratch.config(NODE),
+            scratch,
             now: 0,
             hub_inbox,
             witness,
@@ -199,7 +215,7 @@ impl World {
             outbox: Rc::clone(&self.admin.inbox),
             ..Wire::alone(NODE)
         };
-        NodeBuilder::new(config_for(NODE, ""))
+        NodeBuilder::new(self.config.clone())
             .adapter(host.clone())
             .transport(HubWire {
                 witness,
@@ -219,11 +235,11 @@ impl World {
         self.written += 1;
         let index = usize::try_from(self.draw.below(priorities.len() as u64)).expect("indice");
         let value = u8::try_from(self.written % 256).expect("octet");
-        // Contenu d'un `state` « poser » d'un octet, `[0, h'xx']` en CBOR ; libre pour une `obs`.
+        // Contenu d'un `state` « poser » ; libre pour une `obs`.
         write(
             &format!("/t1/c42/{class}/track/{}", self.written),
             priorities[index],
-            &[0x82, 0x00, 0x41, value],
+            &set(value),
         )
     }
 
@@ -421,6 +437,28 @@ impl World {
     }
 }
 
+/// Essai dirigé : la coupure suit la remise de la première trame que le nœud
+/// émet dans le tour où il la reçoit.
+#[test]
+fn a_relayed_revocation_the_witness_received_is_on_disk_after_a_cut() {
+    let mut world = World::new(0);
+    let host = Host::default();
+    let sends_left = Rc::new(Cell::new(None));
+    let hub = world.hub(&host, &sends_left);
+    // Les liens ouverts et l'échange initial fini, la réconciliation périodique pas encore due.
+    let hub = world.wait(hub, &host, 5_000).expect("sans coupure");
+    let revocation = world.revocation();
+    let revoked = revocation.entity.clone();
+    world.admin.host.push(revocation);
+    sends_left.set(Some(0));
+    assert!(world.turn(hub, &host).is_none(), "le nœud n'a rien émis");
+    world.check(world.now);
+    assert!(
+        world.states_checked.contains(&revoked),
+        "le témoin n'a pas reçu la révocation"
+    );
+}
+
 fn neighbour_never_ahead(seed: u64) {
     let mut world = World::new(seed);
     for round in 0..ROUNDS {
@@ -470,7 +508,7 @@ macro_rules! seeds {
 }
 
 seeds!(
-    nothing_a_neighbour_received_is_missing_after_a_cut,
+    no_state_or_mx_a_neighbour_received_is_missing_after_a_cut,
     neighbour_never_ahead
 );
 seeds!(
