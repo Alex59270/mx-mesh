@@ -12,6 +12,8 @@ use mx_ports::{
 };
 use mx_store_mem::MemStore;
 
+mod metrics;
+
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
 const WRITES_PER_STEP: usize = 64;

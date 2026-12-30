@@ -13,6 +13,7 @@ mx-crypto.workspace = true
 mx-registry.workspace = true
 mx-custody.workspace = true
 mx-engine.workspace = true
+mx-metrics.workspace = true
 mx-store-mem.workspace = true
 serde.workspace = true
 toml.workspace = true

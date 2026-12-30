@@ -1274,6 +1274,50 @@ qu'elle ne suit plus le temps dérivé. Lisez le temps Unix et le temps monotone
 confirmation vaut dans les deux sens, y compris une heure antérieure à l'HLC local : l'HLC reste
 monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de pairs retenues.
 
+### Compteurs : pourquoi une donnée manque (`Node::metrics`)
+
+`node.metrics()` rend un `matrix::mx_metrics::Snapshot` : des nombres, sans clé, contenu ni nom
+d'entité. La lecture ne change rien au nœud, et reste possible après `shutdown` ou une panne du
+stockage. Les compteurs sont en mémoire : ils repartent de zéro avec un nœud neuf. Il n'y a pas
+encore d'export JSON.
+
+**Ils disent combien, jamais laquelle** : ni l'opération, ni l'entité, ni l'auteur, et hors de
+`links`, ni le voisin. Comparez deux instantanés pris autour du problème : un compteur qui monte
+indique une cause possible, pas que la donnée cherchée est concernée.
+
+| Lecture | Ce qu'elle dit | Ce qu'elle ne dit pas |
+|---|---|---|
+| `rejected(Frame)` | trames ou opérations reçues illisibles, non canoniques ou trop grandes | l'émetteur |
+| `rejected(Signature)` | signature ou clé refusée | laquelle |
+| `rejected(Resolution)` | forme compressée non résolue, ou plafond de résolution dépassé | la référence manquante |
+| `rejected(Authorization)` | auteur non autorisé, ou sans droit d'écriture sur l'entité (§9) | ni l'auteur ni l'entité |
+| `rejected(Clock)` | heure de l'opération refusée par le garde-fou d'horloge (§7) | quelle horloge a tort |
+| `rejected(Registry)` | opération de registre refusée | laquelle |
+| `rejected(Class)`, `(Parents)`, `(Heads)`, `(Mutation)` | classe non traitée ; parent d'une autre entité ; trop de versions concurrentes d'un auteur (§4) ; modification refusée | l'entité |
+| `custody_retransmits` | opérations remises en file faute d'accusé de garde. **Toujours 0 par la façade**, qui assemble le moteur sans garde (`k = 0`) | |
+| `parent_retries` | demandes de parents ou de références renvoyées faute de réponse | qu'une réponse viendra |
+| `levels().awaiting_parents`, `awaiting_references`, `deferred_frames` | **en attente à cet instant** : opérations sans leurs parents, trames dont une référence ou l'auteur est inconnu, trames différées faute de part de vérifications | depuis quand ; une attente n'est pas une perte |
+| `levels().abandoned` | attentes abandonnées après toutes les relances | ce qui manquait |
+| `levels().evicted` | entrées chassées d'un tampon d'attente plein | lesquelles |
+| `levels().answers_dropped` | réponses à des demandes de parents d'un voisin écartées : c'est **lui** qui peut manquer une donnée | quel voisin |
+| `levels().cached_states`, `awaiting_recalc`, `deactivated` | états en mémoire, états à recalculer, noms d'entité devenus inactifs : pas des pertes | |
+| `energy()` | octets et trames émis, vérifications et signatures faites | rien sur la réception |
+| `node()`, `links()`, `link(LinkKey(n))` | les mêmes trames par catégorie, en tout et par lien ; `n` est le rang de déclaration du voisin, à partir de 0 | qu'elles soient arrivées |
+
+`abandoned`, `evicted`, `answers_dropped`, `deactivated`, les rejets et les relances se cumulent ;
+les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
+deux fois compte deux fois.
+
+**Ce qui ne bouge aucun compteur**, et qu'il faut chercher ailleurs :
+
+- une écriture de l'hôte refusée : `Notice::WriteRejected` la nomme, elle n'est pas un rejet
+  (`ed25519_signs` peut tout de même monter) ;
+- une trame d'un émetteur non déclaré (`Notice::UnknownPeer`) ;
+- une trame reçue jetée par la file de la façade, pleine : rien ne la signale (voir `step`) ;
+- une trame refusée par le transport : `Notice::SendFailed`, et elle est **comptée comme émise** ;
+- une trame perdue sur le lien. Un instantané ne montre que ce nœud : lisez aussi celui de
+  l'émetteur.
+
 ## 8. Noms et contenus
 
 - Un nom d'entité a exactement 5 segments : `/theatre/cell/class/type/id`, chacun en
