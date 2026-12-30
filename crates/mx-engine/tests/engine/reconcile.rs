@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::rc::Rc;
 
 use mx_core::{Millis, NodeId, OpId, Operation, ParentPrefix, Priority, PublicKey, UnixMillis};
@@ -1414,7 +1414,7 @@ fn a_first_request_left_unanswered_is_not_resent_the_period_reopens_it() {
 }
 
 #[test]
-fn the_resends_to_a_mute_peer_double_their_delay_up_to_two_minutes_and_stop_after_four() {
+fn the_resends_to_a_mute_peer_double_their_delay_up_to_the_cap_and_stop_after_four() {
     let (mut engine, _handles, awaited, _reply) = peer_gone_after_a_reply(never_periodic());
     let mut resent = Vec::new();
     for _ in 0..8 {
@@ -1427,7 +1427,7 @@ fn the_resends_to_a_mute_peer_double_their_delay_up_to_two_minutes_and_stop_afte
             resent.push(due.0 - NOW.0);
         }
     }
-    assert_eq!(resent, vec![25_000, 65_000, 145_000, 265_000]);
+    assert_eq!(resent, vec![25_000, 65_000, 145_000, 225_000]);
     assert_eq!(engine.next_deadline(), None, "le renvoi est abandonné");
     assert!(syncs_of(&tick(&mut engine, at(3_600_000))).is_empty());
 }
@@ -1449,7 +1449,7 @@ fn a_reply_ends_the_wait_and_a_finished_session_leaves_nothing_to_resend() {
 }
 
 #[test]
-fn the_delay_follows_the_measured_round_trip_between_two_seconds_and_the_backoff() {
+fn the_delay_is_four_times_the_smoothed_round_trip() {
     let (mut engine, handles, first) = silent_peer();
     endless_session(&handles);
     let reply = answer_to(&first);
@@ -1466,13 +1466,13 @@ fn the_delay_follows_the_measured_round_trip_between_two_seconds_and_the_backoff
 }
 
 #[test]
-fn a_very_short_round_trip_does_not_shorten_the_delay_below_two_seconds() {
+fn a_very_short_round_trip_does_not_shorten_the_delay_below_half_a_second() {
     let (mut engine, handles, first) = silent_peer();
     endless_session(&handles);
 
     deliver(&mut engine, &answer_to(&first), at(100));
 
-    assert_eq!(engine.next_deadline(), Some(at(100 + 2_000)));
+    assert_eq!(engine.next_deadline(), Some(at(100 + 500)));
 }
 
 #[test]
@@ -1607,6 +1607,175 @@ fn a_node_waking_after_a_long_sleep_resends_once_and_not_once_per_missed_delay()
 
     assert_eq!(woken, vec![awaited]);
     assert_eq!(engine.next_deadline(), Some(at(3_600_000 + 40_000)));
+}
+
+/// Instants des renvois de `awaited` jusqu'à l'abandon, mesurés depuis `NOW`.
+fn resend_instants(engine: &mut Node<Spy>, awaited: &SyncMessage) -> Vec<u64> {
+    let mut resent = Vec::new();
+    for _ in 0..8 {
+        let Some(due) = engine.next_deadline() else {
+            break;
+        };
+        if syncs_of(&tick(engine, due)).contains(awaited) {
+            resent.push(due.0 - NOW.0);
+        }
+    }
+    resent
+}
+
+#[test]
+fn after_several_losses_the_wait_stops_at_four_times_the_delay_of_the_round_trip() {
+    let (mut engine, handles, first) = silent_peer();
+    let awaited = endless_session(&handles);
+    deliver(&mut engine, &answer_to(&first), at(1_000));
+
+    let resent = resend_instants(&mut engine, &awaited);
+
+    // Aller-retour 1 s, délai de base 4 s, plafond 16 s : 4, 8, 16, 16.
+    assert_eq!(resent, vec![5_000, 13_000, 29_000, 45_000]);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+fn resending_with(min: u64, max_backoff: u32) -> EngineConfig {
+    let mut config = never_periodic();
+    config.sync_resend_min = Millis(min);
+    config.sync_resend_max_backoff = NonZeroU32::new(max_backoff).expect("non nul");
+    config
+}
+
+/// Échéance armée par une première réponse arrivée `round_trip` ms après l'ouverture.
+fn delay_after(config: EngineConfig, round_trip: u64) -> Option<u64> {
+    let (mut engine, handles, first) = silent_peer_with(config);
+    endless_session(&handles);
+    deliver(&mut engine, &answer_to(&first), at(round_trip));
+    engine.next_deadline().map(|due| due.0 - NOW.0 - round_trip)
+}
+
+#[test]
+fn by_default_the_resend_delay_goes_down_to_half_a_second_and_class_0_keeps_two_seconds() {
+    let default = EngineConfig::default();
+    assert_eq!(default.sync_resend_min, Millis(500));
+    assert_eq!(default.sync_resend_max_backoff.get(), 4);
+    let class_0 = EngineConfig::class_0();
+    assert_eq!(class_0.sync_resend_min, Millis(2_000));
+    assert_eq!(class_0.sync_resend_max_backoff.get(), 4);
+
+    for (round_trip, delay) in [(0, 500), (124, 500), (125, 500), (126, 504)] {
+        assert_eq!(delay_after(never_periodic(), round_trip), Some(delay));
+    }
+    let mut small = EngineConfig::class_0();
+    small.sync_period = Millis(u64::MAX);
+    assert_eq!(delay_after(small, 100), Some(2_000));
+}
+
+#[test]
+fn the_configured_minimum_bounds_the_delay_of_a_measured_link() {
+    for (min, round_trip, delay) in [
+        (200, 10, 200),
+        (200, 51, 204),
+        (3_000, 100, 3_000),
+        (120_000, 100, 120_000),
+        (120_001, 100, 120_000),
+        (u64::MAX, 100, 120_000),
+        (1, 0, 1),
+    ] {
+        assert_eq!(
+            delay_after(resending_with(min, 4), round_trip),
+            Some(delay),
+            "minimum {min}"
+        );
+    }
+}
+
+#[test]
+fn a_null_minimum_counts_as_one_millisecond_and_the_resends_stay_four() {
+    let (mut engine, handles, first) = silent_peer_with(resending_with(0, 4));
+    let awaited = endless_session(&handles);
+    deliver(&mut engine, &answer_to(&first), at(0));
+
+    assert_eq!(resend_instants(&mut engine, &awaited), vec![1, 3, 7, 11]);
+    assert_eq!(engine.next_deadline(), None);
+}
+
+#[test]
+fn the_configured_factor_caps_the_doubled_wait() {
+    for (factor, instants) in [
+        (1, [5_000, 9_000, 13_000, 17_000]),
+        (2, [5_000, 13_000, 21_000, 29_000]),
+        (u32::MAX, [5_000, 13_000, 29_000, 61_000]),
+    ] {
+        let (mut engine, handles, first) = silent_peer_with(resending_with(500, factor));
+        let awaited = endless_session(&handles);
+        deliver(&mut engine, &answer_to(&first), at(1_000));
+
+        assert_eq!(resend_instants(&mut engine, &awaited), instants, "{factor}");
+    }
+}
+
+#[test]
+fn a_peer_that_answers_once_per_session_then_goes_quiet_gets_at_most_four_resends_each_time() {
+    let (mut engine, handles, first) = silent_peer_with(periodic(Millis(30_000)));
+    endless_session(&handles);
+    let mut opening = first;
+    let mut now = 0;
+    // Peu de tours : sans `LinkReady`, le crédit du lien s'épuise.
+    for _ in 0..5 {
+        let mut frames = syncs_of(&deliver(&mut engine, &answer_to(&opening), at(now + 100))).len();
+        let reopened = loop {
+            let due = engine
+                .next_deadline()
+                .map_or(at(now + 30_000), |due| due.min(at(now + 30_000)));
+            let sent = syncs_of(&tick(&mut engine, due));
+            if due == at(now + 30_000) {
+                break sent;
+            }
+            frames += sent.len();
+        };
+        assert_eq!(frames, 5, "la requête suivante et ses quatre renvois");
+        let [next] = reopened.as_slice() else {
+            panic!("la période rouvre une session : {reopened:?}");
+        };
+        opening = next.clone();
+        now += 30_000;
+    }
+}
+
+#[test]
+fn a_slow_peer_that_answers_after_the_last_resend_costs_at_most_four_resends_a_reply() {
+    let (mut engine, handles, first) = silent_peer();
+    let awaited = endless_session(&handles);
+    deliver(&mut engine, &answer_to(&first), at(1_000));
+    let mut sent = 0;
+    for _ in 0..10 {
+        for _ in 0..4 {
+            let due = engine.next_deadline().expect("un renvoi armé");
+            sent += syncs_of(&tick(&mut engine, due)).len();
+        }
+        // La réponse arrive juste avant l'abandon.
+        let now = UnixMillis(engine.next_deadline().expect("l'abandon").0 - 1);
+        assert_eq!(
+            syncs_of(&deliver(&mut engine, &answer_to(&awaited), now)),
+            vec![awaited.clone()]
+        );
+        // Les doubles de la réponse sont écartés.
+        for _ in 0..4 {
+            assert!(sends(&deliver(&mut engine, &answer_to(&awaited), now)).is_empty());
+        }
+    }
+    assert_eq!(sent, 40);
+    // La requête suivante reste cette fois sans réponse : quatre renvois, puis l'abandon.
+    for _ in 0..4 {
+        let due = engine.next_deadline().expect("un renvoi armé");
+        assert_eq!(syncs_of(&tick(&mut engine, due)), vec![awaited.clone()]);
+    }
+    let before = initiated(&handles);
+    let due = engine.next_deadline().expect("l'abandon");
+    let after = syncs_of(&tick(&mut engine, due));
+    assert_eq!(
+        after.len(),
+        initiated(&handles) - before,
+        "aucun cinquième renvoi, seule une session neuve peut partir : {after:?}"
+    );
 }
 
 struct Lossy {
