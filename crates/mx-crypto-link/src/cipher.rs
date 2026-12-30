@@ -6,7 +6,7 @@ use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
 use snow::types::Cipher;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-const TAG_LEN: usize = 16;
+pub(crate) const TAG_LEN: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct LinkCipher {

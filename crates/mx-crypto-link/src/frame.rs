@@ -8,12 +8,12 @@ use alloc::vec::Vec;
 
 use snow::StatelessTransportState;
 
+use crate::cipher::TAG_LEN;
 use crate::window::Window;
 
 const DATA: u8 = 4;
 const TYPE_LEN: usize = 1;
 const COUNTER_LEN: usize = 8;
-const TAG_LEN: usize = 16;
 /// Octets ajoutés à un clair.
 pub(crate) const OVERHEAD: usize = HEADER_LEN + TAG_LEN;
 /// Le clair le plus long : un message Noise tient en 65 535 o, sceau compris.

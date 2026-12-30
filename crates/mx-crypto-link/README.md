@@ -85,20 +85,9 @@ Pour la poignée de main, l'aléa fourni par `Entropy` ne doit jamais se répét
 compris. La clé X25519 du lien est attestée par la clé du nœud, sans expiration : si elle est
 volée, l'identité est à révoquer.
 
-Le lien donne à `snow` son propre chiffre AES-GCM, qui efface sa clé à sa destruction : après la
-durée de garde de la session remplacée (au plus tard au `poll` qui la suit), à la fermeture, à
-l'abandon d'une poignée de main non confirmée et à la destruction du lien. Exception : un lien au
-compteur d'envoi épuisé (2^64 trames, théorique) ne mène plus la poignée de main, et ses clés
-restent jusqu'à sa destruction.
-
-`snow` 0.10.3 n'efface rien de ce qu'il garde lui-même : clé X25519 de longue durée, clé éphémère,
-clé de chaînage, dernière clé de poignée de main, ni les secrets X25519 partagés et les clés de
-transport passés par la pile. Une trame lue peut y laisser la clé de réception, même après la
-destruction du lien.
-**La clé de chaînage restée en mémoire suffit à recalculer les clés de transport d'une session,
-effacées ou non.** `NoiseIdentity::new` et chaque état de poignée de main construit (demande,
-réponse, troisième message essayé) laissent en mémoire une copie de la clé X25519 de longue durée.
-Le détail est dans [`docs/SECURITE.md`](../../docs/SECURITE.md).
+Le lien efface les clés de transport que détient son chiffre, mais `snow` laisse en mémoire des
+copies qui suffisent à les recalculer : cet effacement ne protège pas de qui lit la mémoire. Ce qui
+est effacé, quand, et ce qui reste : [`docs/SECURITE.md`](../../docs/SECURITE.md).
 
 Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py` et
 `python crates/mx-crypto-link/vecteurs/noise_xx.py`.

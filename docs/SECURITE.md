@@ -36,7 +36,10 @@ que mx fait, ce qui est reporté.
   garde ces clés. De même, un lien au compteur d'envoi épuisé (2^64 trames, théorique) ne mène
   plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction.
   **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible par qui lit la
-  mémoire.** Ce que `snow` 0.10.3 et ses primitives laissent, lu dans les sources et non essayé :
+  mémoire.** Constaté par essai sur x86-64 en `--release` : la clé de chaînage d'une poignée de
+  main a été retrouvée en mémoire, et une clé de transport recalculée à partir d'elle. Ce que
+  `snow` 0.10.3 et ses primitives laissent, d'après la lecture des sources ; hors ce qui vient
+  d'être dit, rien de cette liste n'a été essayé :
   - la clé de chaînage de chaque poignée de main, dont les deux clés de transport se recalculent,
     ainsi que la clé du dernier chiffrement de poignée de main et le condensé ;
   - la clé X25519 de longue durée (une copie par identité et par poignée de main construite) et la
@@ -44,10 +47,10 @@ que mx fait, ce qui est reporté.
   - sur la pile, les clés de transport au moment de leur dérivation, les secrets X25519 partagés
     (`HandshakeState::dh`) et les valeurs intermédiaires de HMAC.
 
-  Constaté par essai sur x86-64 en `--release`, et non seulement à la dérivation : chaque trame lue
-  laisse aussi sur la pile la clé de réception, en morceaux, y compris après la destruction du
-  lien, jusqu'à la réécriture de cette zone. La cause exacte n'est pas établie. Ni ARM ni petite
-  carte n'ont été essayés.
+  Constaté aussi par essai sur x86-64 en `--release`, et non seulement à la dérivation : chaque
+  trame lue laisse aussi sur la pile la clé de réception, en morceaux, y compris après la
+  destruction du lien, jusqu'à la réécriture de cette zone. La cause exacte n'est pas établie. Ni
+  ARM ni petite carte n'ont été essayés.
 
   Ces copies sont dans de la mémoire libérée ou sur la pile : elles restent jusqu'à leur
   réécriture, sans durée connue.
@@ -302,9 +305,11 @@ que mx fait, ce qui est reporté.
   les nœuds sont encore séparés après 48 h (108 essais sur 108). Un troisième message capturé et
   jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
 - **Renouvellement (D-268).** La session de lien est renouvelée toutes les 24 h (réglable). Sans
-  réponse du voisin, la clé en place sert sans limite de durée. La session remplacée reste lisible
-  10 s après la première trame de données de la nouvelle, 5 min au plus, et rien n'est émis sous
-  elle.
+  réponse du voisin, la clé en place sert sans limite de durée. Quelqu'un qui supprime sur le
+  réseau les seuls messages de poignée de main empêche donc le renouvellement aussi longtemps qu'il
+  agit : les données passent toujours, la session en place continue de servir et l'hôte n'en est pas
+  averti. La session remplacée reste lisible 10 s après la première trame de données de la
+  nouvelle, 5 min au plus, et rien n'est émis sous elle.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.
