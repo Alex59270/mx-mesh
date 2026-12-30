@@ -5,7 +5,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
 
 use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
 use crate::credit::Credit;
@@ -451,6 +451,38 @@ impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
         }
         self.more = true;
         None
+    }
+}
+
+impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
+    type Error = HandshakeError;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        if *peer != self.neighbor || self.exhausted {
+            return false;
+        }
+        match self.events.front() {
+            Some(LinkEvent::Opened(_)) => false,
+            Some(LinkEvent::Replaced { .. } | LinkEvent::Closed(_)) => true,
+            None => self.session().is_some(),
+        }
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<(), HandshakeError> {
+        NoiseLink::poll(self, now)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        let change = match NoiseLink::poll_event(self)? {
+            LinkEvent::Opened(_) => LinkChange::Opened,
+            LinkEvent::Replaced { .. } => LinkChange::Replaced,
+            LinkEvent::Closed(_) => LinkChange::Closed,
+        };
+        Some((self.neighbor, change))
+    }
+
+    fn more_to_read(&self) -> bool {
+        NoiseLink::more_to_read(self)
     }
 }
 

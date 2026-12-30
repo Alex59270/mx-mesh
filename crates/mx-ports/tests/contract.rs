@@ -8,9 +8,9 @@ use mx_core::{
     ParentPrefix, Priority, PublicKey, Signature, UnixMillis, VerifiedOp,
 };
 use mx_ports::{
-    AccessPolicy, AllowAll, CustodyPolicy, Inserted, Outgoing, ReconcileError, ReconcileStep,
-    Reconciler, Signer, StaticAccessPolicy, Store, StoreError, SyncDigest, SyncKey, SyncMessage,
-    SyncRange, TransportError,
+    AccessPolicy, AllowAll, CustodyPolicy, Destination, Frame, Inserted, LinkChange, Outgoing,
+    ReconcileError, ReconcileStep, Reconciler, SessionTransport, Signer, StaticAccessPolicy, Store,
+    StoreError, SyncDigest, SyncKey, SyncMessage, SyncRange, Transport, TransportError,
 };
 
 /// Implémentation de test : sa compilation prouve que `Signer` demande ces deux méthodes et
@@ -795,4 +795,58 @@ fn access_policy_implementations_work_behind_a_dyn_reference() {
     let static_policy = StaticAccessPolicy::from_rules([(alice, "c42".parse().expect("préfixe"))]);
     let dynamic: &dyn AccessPolicy = &static_policy;
     assert!(dynamic.can_write(&alice, &entity, Hlc::default()));
+}
+
+/// Implémentation de test : sa compilation prouve que `SessionTransport` demande ces quatre
+/// méthodes et un type d'erreur, en plus de `Transport`.
+struct OpenedOnce {
+    peer: NodeId,
+    pending: bool,
+}
+
+impl Transport for OpenedOnce {
+    fn send(&mut self, _to: &Destination, _frame: Frame) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        None
+    }
+}
+
+impl SessionTransport for OpenedOnce {
+    type Error = TransportError;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        *peer == self.peer && !self.pending
+    }
+
+    fn poll(&mut self, _now: Millis) -> Result<(), TransportError> {
+        Err(TransportError::Closed)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        core::mem::take(&mut self.pending).then_some((self.peer, LinkChange::Opened))
+    }
+
+    fn more_to_read(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_session_transport_is_driven_through_a_trait_object() {
+    let peer = NodeId([7; 32]);
+    let mut link = OpenedOnce {
+        peer,
+        pending: true,
+    };
+    let port: &mut dyn SessionTransport<Error = TransportError> = &mut link;
+    assert_eq!(port.poll(Millis(0)), Err(TransportError::Closed));
+    assert!(!port.is_up(&peer));
+    assert_eq!(port.poll_event(), Some((peer, LinkChange::Opened)));
+    assert!(port.is_up(&peer));
+    assert_eq!(port.poll_event(), None);
+    assert!(!port.more_to_read());
+    assert_eq!(port.poll_recv(), None);
 }
