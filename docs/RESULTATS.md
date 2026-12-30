@@ -5841,7 +5841,9 @@ reste de la configuration par défaut, pas avec le profil entier.
 
 **Facteur.** À 30 % de pertes, les facteurs 2 et 3 rattrapent plus vite que 4 : de 6 à 18 % avec un
 minimum de 2 s, de 7 à 19 % avec 200 ms. Mais un facteur 2 à 200 ms fait passer la revue 2 de 0 à
-139 s, et un facteur 3 refuse 57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4.
+139 s, et un facteur 3 refuse 57 trames (2 s) ou 393 (200 ms) sur la revue 5, contre 7 pour 4. Un
+facteur 3 à 200 ms ralentit aussi la revue 2, à 95 s, et un facteur 2 à 2 s refuse 13 trames sur la
+revue 5.
 
 Temps de convergence, médiane en secondes (trames refusées sur 30 graines pour la revue 5) :
 

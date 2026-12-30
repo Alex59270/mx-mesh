@@ -6713,7 +6713,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** : avec un aller-retour mesuré, le premier délai est 4 fois l'aller-retour, au moins
   `sync_resend_min` (500 ms ; 2 s en classe 0), et l'attente doublée ne dépasse pas
   `sync_resend_max_backoff` (4) fois ce délai. Les deux sont réglables. Sans mesure, départ à 2 s.
-  Restent fixes : 120 s au plus, quatre renvois au plus. Le format des trames ne change pas.
+  Restent fixes : 120 s au plus, quatre renvois au plus. Le format des trames ne change pas. Après
+  une requête renvoyée puis répondue, l'attente allongée reste en vigueur jusqu'à la mesure
+  suivante.
 - **Alternative écartée** : minimum à 200 ms (76 s au lieu de 115 s en IP à 10 %, mais +61 %
   d'octets au lieu de +23 % sur 10 entités) ; minimum à 2 s (331 s) ; facteurs 2 et 3 (6 à 18 %
   plus rapides à 30 % de pertes avec un minimum de 2 s, mais revue 2 plus lente ou plus de trames
