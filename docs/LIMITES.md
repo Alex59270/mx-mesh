@@ -5,11 +5,10 @@
 > (`/grill-with-docs`) et la liste des menaces (`docs/SECURITE.md`, D-064). Une limite
 > retenue devient une décision D-NNN ou une issue ; une limite écartée est justifiée ici.
 >
-> **Complément post-tranche 3 (2026-12-14)** : archivée, voir
-> [`docs/recherche/reflexion-post-t3.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/reflexion-post-t3.md) lors de la revue
-> d'architecture post-T3 et des cadrages `/grill-with-docs` des tranches 4, 5, 6 et suivantes
-> (propositions à re-challenger sur L-1, L-3, L-4, L-5, L-13, L-14, L-15, classes matérielles,
-> veille 2025–2026 et séquencement).
+> **Complément post-tranche 3 (2026-12-14)** : réflexion archivée,
+> [`docs/recherche/reflexion-post-t3.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/reflexion-post-t3.md)
+> (propositions sur L-1, L-3, L-4, L-5, L-13, L-14, L-15, classes matérielles, veille 2025–2026 et
+> séquencement).
 >
 > **Complément de veille (2026-12-17)** : l'audit des 16 axes d'innovation est archivé dans
 > [`docs/recherche/veille-axes-innovation-2026-12-17/README.md`](https://github.com/Alex59270/mx-mesh/blob/archive-docs-2026-12/docs/recherche/veille-axes-innovation-2026-12-17/README.md)

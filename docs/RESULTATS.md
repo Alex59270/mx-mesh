@@ -5603,8 +5603,7 @@ plus 21,5 ms.
   écrite ici : de sa mise à disposition au premier envoi qui suit sa lecture. Après une coupure : à
   partir de la livraison en bloc, à la fin des 10 s.
 - Pour une alerte écrite ici, le banc compte le premier envoi de n'importe quelle trame.
-  `perdues=0`, ou « aucune alerte perdue », ne prouve donc pas son envoi. Un essai à part, sur
-  33 alertes nommées, a confirmé leur envoi.
+  `perdues=0`, ou « aucune alerte perdue », ne prouve donc pas son envoi.
 - L'hôte appelle `step` à chaque arrivée, et au moins toutes les 10 ms.
 - 35 s par essai, les 2 premières exclues ; 3 passes, base et tête alternées (trafic identique d'une
   passe à l'autre, pas de graine). 33 alertes de chaque sorte par essai : le p99 d'un essai serait
