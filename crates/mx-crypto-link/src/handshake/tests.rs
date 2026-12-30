@@ -1173,10 +1173,11 @@ fn a_given_up_renewal_is_asked_again_1_h_later() {
 fn a_clock_that_goes_back_after_giving_up_adds_no_longer_wait() {
     let (mut node, _) = renewable();
     give_up_renewal(&mut node, 2 * DAY);
-    // L'échéance est passée pour la session, ramenée elle aussi à l'heure reculée.
-    assert_eq!(node.poll(Millis(10)).unwrap(), Vec::new());
-    assert_eq!(node.poll(Millis(10 + DAY - 1)).unwrap(), Vec::new());
-    assert_eq!(node.poll(Millis(10 + DAY)).unwrap().len(), 1);
+    // L'heure recule d'un jour : l'attente d'une heure se compte de l'heure reculée.
+    let back = DAY + HOUR;
+    assert_eq!(node.poll(Millis(back)).unwrap(), Vec::new());
+    assert_eq!(node.poll(Millis(back + HOUR - 1)).unwrap(), Vec::new());
+    assert_eq!(node.poll(Millis(back + HOUR)).unwrap().len(), 1);
 }
 
 #[test]
