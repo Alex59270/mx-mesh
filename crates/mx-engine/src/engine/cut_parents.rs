@@ -70,22 +70,29 @@ impl Lineage {
         if self.0.values().filter(|node| node.cut).count() <= MAX_CUT_PARENTS {
             return blocked;
         }
-        let mut children: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
-        for (id, node) in &self.0 {
-            for parent in &node.parents {
-                children.entry(*parent).or_default().push(*id);
+        // Chaque écriture est jugée après ses parents. Elle ne remet des parents sur la pile
+        // qu'une fois : le parcours reste proportionnel à la taille de l'historique.
+        let mut judged = BTreeSet::new();
+        let mut stack: Vec<OpId> = self.0.keys().copied().collect();
+        while let Some(&id) = stack.last() {
+            let Some(node) = self.0.get(&id).filter(|_| !judged.contains(&id)) else {
+                stack.pop();
+                continue;
+            };
+            let height = stack.len();
+            let unjudged =
+                |parent: &&OpId| !judged.contains(*parent) && self.0.contains_key(*parent);
+            stack.extend(node.parents.iter().filter(unjudged));
+            if stack.len() > height {
+                continue;
             }
-        }
-        let mut stack: Vec<OpId> = self
-            .0
-            .iter()
-            .filter(|(_, node)| !node.cut && self.too_far(node))
-            .map(|(id, _)| *id)
-            .collect();
-        while let Some(id) = stack.pop() {
-            if blocked.insert(id) {
-                stack.extend(children.get(&id).into_iter().flatten().copied());
+            if node.parents.iter().any(|parent| blocked.contains(parent))
+                || (!node.cut && self.too_far(node))
+            {
+                blocked.insert(id);
             }
+            judged.insert(id);
+            stack.pop();
         }
         blocked
     }
