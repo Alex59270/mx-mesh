@@ -6715,12 +6715,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `sync_resend_max_backoff` (4) fois ce délai. Les deux sont réglables. Sans mesure, départ à 2 s.
   Restent fixes : 120 s au plus, quatre renvois au plus. Le format des trames ne change pas.
 - **Alternative écartée** : minimum à 200 ms (76 s au lieu de 115 s en IP à 10 %, mais +61 %
-  d'octets au lieu de +23 % sur 10 entités) ; minimum à 2 s (330 s) ; facteurs 2 et 3 (6 à 18 % plus
-  rapides à 30 % de pertes, mais revue 2 plus lente ou plus de trames refusées) ; plafond fixe de
-  10 s (ralentit S1).
+  d'octets au lieu de +23 % sur 10 entités) ; minimum à 2 s (331 s) ; facteurs 2 et 3 (6 à 18 %
+  plus rapides à 30 % de pertes avec un minimum de 2 s, mais revue 2 plus lente ou plus de trames
+  refusées) ; plafond fixe de 10 s (ralentit S1).
 - **Conséquences** : rattrapages plus courts ; revue 5 (1 kbit/s) plus lente, 155 → 210 s, avec des
   trames refusées ; plus d'octets sur certains liens. Patience totale avant abandon d'une requête :
-  15 fois le premier délai au lieu de 31. Un lien dont l'aller-retour saute subit des renvois
-  inutiles.
+  15 fois le premier délai au lieu de 31, 20 au plus quand l'attente était déjà allongée par la
+  requête précédente. Un lien dont l'aller-retour saute subit des renvois inutiles. La limite de
+  quatre renvois vaut par requête, pas par session, comme avant : un voisin qui répond juste avant
+  l'abandon garde une session ouverte et obtient 1 803 trames par heure au lieu de 37 ; un voisin
+  qui répond à tout en 100 ms en obtient déjà 36 000.
 - **On y revient si** : sur un lien réel, les octets d'un rattrapage dépassent de plus d'un quart
   ceux obtenus à 2 s ; ou des sessions sont abandonnées alors que le pair répond.
