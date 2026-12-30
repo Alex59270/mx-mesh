@@ -57,6 +57,49 @@ fn create_then_check_accepts_both_nodes_and_shows_no_secret() {
 
 #[cfg(unix)]
 #[test]
+fn create_takes_a_number_of_nodes_and_check_accepts_each() {
+    let dir = empty_dir().join("essai");
+    let (created, stdout, stderr) = mx_node(&[
+        "create".as_ref(),
+        dir.as_ref(),
+        "t1".as_ref(),
+        "c1".as_ref(),
+        "5".as_ref(),
+    ]);
+    assert!(created.status.success(), "{stderr}");
+    assert!(stdout.contains("en chaîne"), "{stdout}");
+    for node in ["a", "b", "c", "d", "e"] {
+        let file = dir.join(node).join("node.toml");
+        let (checked, said, stderr) = mx_node(&["check".as_ref(), file.as_ref()]);
+        assert!(checked.status.success(), "{stderr}");
+        let public = said
+            .split("Clé publique : ")
+            .nth(1)
+            .and_then(|rest| rest.get(..64))
+            .expect("clé");
+        assert!(stdout.contains(&format!("\n{node} : {public}")), "{stdout}");
+    }
+}
+
+#[test]
+fn create_refuses_a_number_of_nodes_outside_two_to_five_and_writes_nothing() {
+    for number in ["0", "1", "6", "-2", "deux", ""] {
+        let dir = empty_dir().join("essai");
+        let (created, _, stderr) = mx_node(&[
+            "create".as_ref(),
+            dir.as_ref(),
+            "t1".as_ref(),
+            "c1".as_ref(),
+            number.as_ref(),
+        ]);
+        assert_eq!(created.status.code(), Some(1), "{number} : {stderr}");
+        assert!(stderr.contains("de 2 à 5"), "{number} : {stderr}");
+        assert!(!dir.exists(), "{number}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn create_escapes_the_path_of_the_trial() {
     let dir = empty_dir().join("es\u{1b}[31m\nsai");
     let (created, stdout, stderr) = mx_node(&[

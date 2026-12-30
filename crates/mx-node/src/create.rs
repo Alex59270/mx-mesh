@@ -1,4 +1,4 @@
-//! Création des fichiers d'un essai à deux nœuds.
+//! Création des fichiers d'un essai de deux à cinq nœuds en chaîne.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,38 @@ pub enum CreateError {
     Serialize(#[from] toml::ser::Error),
 }
 
+/// Dossiers des nœuds d'un essai, dans l'ordre de la chaîne.
+const NAMES: [&str; 5] = ["a", "b", "c", "d", "e"];
+/// Premier port d'exemple : le lien de rang `k` prend `BASE_PORT + 2k` du côté de `a` et le
+/// suivant de l'autre.
+const BASE_PORT: u16 = 7400;
+
+/// Nombre de nœuds d'un essai, de 2 à 5 ; 2 par défaut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainLength(usize);
+
+impl Default for ChainLength {
+    fn default() -> Self {
+        Self(2)
+    }
+}
+
+/// Nombre de nœuds refusé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("un essai compte de 2 à 5 nœuds, pas {0}")]
+pub struct ChainLengthError(pub usize);
+
+impl TryFrom<usize> for ChainLength {
+    type Error = ChainLengthError;
+
+    fn try_from(nodes: usize) -> Result<Self, ChainLengthError> {
+        match nodes {
+            2..=5 => Ok(Self(nodes)),
+            _ => Err(ChainLengthError(nodes)),
+        }
+    }
+}
+
 /// 32 octets de `/dev/urandom`.
 ///
 /// # Errors
@@ -60,13 +92,29 @@ pub fn system_entropy() -> io::Result<[u8; SEED_BYTES]> {
     }
 }
 
-/// Crée sous `directory` les fichiers d'un essai à deux nœuds : `admin/anchor.key`, puis pour
-/// `a` et `b` la configuration, l'identité, la même clé partagée et le même fichier des droits.
-/// Chaque nœud y est enrôlé, peut écrire sous `<cell>/obs` et a l'autre pour voisin. La clé
-/// d'administration n'est écrite que dans `admin`. Ni journal ni fichier d'époque n'est créé.
+/// [`create_chain`] à deux nœuds.
 ///
-/// `entropy` rend quatre graines : administration, nœud `a`, nœud `b`, clé partagée. En donner une autre que
-/// [`system_entropy`] ne convient qu'à un test.
+/// # Errors
+///
+/// Une variante de [`CreateError`].
+pub fn create(
+    directory: &Path,
+    theatre: &str,
+    cell: &str,
+    entropy: impl FnMut() -> io::Result<[u8; SEED_BYTES]>,
+) -> Result<(), CreateError> {
+    create_chain(directory, theatre, cell, ChainLength::default(), entropy).map(|_| ())
+}
+
+/// Crée sous `directory` les fichiers d'un essai en chaîne : `admin/anchor.key`, puis pour chaque
+/// nœud, `a`, `b` et la suite, la configuration, l'identité, la même clé partagée et le même
+/// fichier des droits. Chaque nœud y est enrôlé, peut écrire sous `<cell>/obs` et a pour voisins
+/// ceux qui le précèdent et le suivent. La clé d'administration n'est écrite que dans `admin`. Ni
+/// journal ni fichier d'époque n'est créé. Rend les noms des dossiers des nœuds, dans l'ordre de la
+/// chaîne.
+///
+/// `entropy` rend les graines dans cet ordre : administration, chaque nœud, clé partagée. En
+/// donner une autre que [`system_entropy`] ne convient qu'à un test.
 ///
 /// Sous Unix, les dossiers sont en mode 0700 et les clés en 0600 ; ailleurs, aucun droit d'accès
 /// n'est posé. `Ok` ne dit pas que les fichiers survivent à une coupure de courant.
@@ -75,12 +123,13 @@ pub fn system_entropy() -> io::Result<[u8; SEED_BYTES]> {
 ///
 /// Une variante de [`CreateError`]. Les noms, l'aléa et un dossier non vide sont jugés avant
 /// toute écriture ; après [`CreateError::Write`], `directory` peut rester incomplet.
-pub fn create(
+pub fn create_chain(
     directory: &Path,
     theatre: &str,
     cell: &str,
+    length: ChainLength,
     mut entropy: impl FnMut() -> io::Result<[u8; SEED_BYTES]>,
-) -> Result<(), CreateError> {
+) -> Result<&'static [&'static str], CreateError> {
     refuse_occupied(directory)?;
     EntityArea::new(theatre, cell)?;
     let mut seed = || {
@@ -90,14 +139,37 @@ pub fn create(
         })
     };
     let admin_seed = seed()?;
-    let [a, b] = [seed()?, seed()?];
+    let names = NAMES.get(..length.0).unwrap_or(&NAMES);
+    let seeds = names
+        .iter()
+        .map(|_| seed())
+        .collect::<Result<Vec<_>, _>>()?;
     let psk = seed()?;
-    let rights = rights(theatre, cell, admin_seed, [a, b])?;
+    let rights = rights(theatre, cell, admin_seed, &seeds)?;
     let public_key = |seed| hex::encode(&Ed25519Signer::from_seed(seed).public_key().0);
-    let nodes = [
-        ("a", a, configuration(cell, &public_key(b), 7400, 7401)),
-        ("b", b, configuration(cell, &public_key(a), 7401, 7400)),
-    ];
+    let mut links: Vec<Vec<Link>> = names.iter().map(|_| Vec::new()).collect();
+    // Un lien entre deux nœuds qui se suivent : un port de chaque côté.
+    let ports = (BASE_PORT..).step_by(2);
+    for (pair, (ends, port)) in seeds.windows(2).zip(ports).enumerate() {
+        let &[first, second] = ends else {
+            continue;
+        };
+        let (near, far) = (port, port.saturating_add(1));
+        if let Some(links) = links.get_mut(pair) {
+            links.push(Link {
+                neighbor: public_key(second),
+                listen: near,
+                remote: far,
+            });
+        }
+        if let Some(links) = links.get_mut(pair.saturating_add(1)) {
+            links.push(Link {
+                neighbor: public_key(first),
+                listen: far,
+                remote: near,
+            });
+        }
+    }
 
     let directory_of = |name: &str| {
         let path = directory.join(name);
@@ -112,14 +184,14 @@ pub fn create(
         files::write_new(&path, content.as_bytes()).map_err(|error| unwritten(&path, &error))
     };
     secret(directory_of("admin")?.join("anchor.key"), &admin_seed)?;
-    for (name, seed, config) in &nodes {
+    for ((name, seed), links) in names.iter().zip(&seeds).zip(&links) {
         let node = directory_of(name)?;
         secret(node.join("identity.key"), seed)?;
         secret(node.join("link.key"), &psk)?;
         public(node.join("rights.toml"), &rights)?;
-        public(node.join("node.toml"), config)?;
+        public(node.join("node.toml"), &configuration(cell, length, links))?;
     }
-    Ok(())
+    Ok(names)
 }
 
 fn unwritten(path: &Path, error: &io::Error) -> CreateError {
@@ -147,12 +219,12 @@ fn rights(
     theatre: &str,
     cell: &str,
     admin_seed: [u8; SEED_BYTES],
-    nodes: [[u8; SEED_BYTES]; 2],
+    nodes: &[[u8; SEED_BYTES]],
 ) -> Result<String, CreateError> {
     let admin = Ed25519Signer::from_seed(admin_seed);
     let prefix: EntityPrefix = format!("{cell}/obs").parse()?;
     let mut operations = Vec::new();
-    for node in nodes {
+    for &node in nodes {
         let key = Ed25519Signer::from_seed(node).public_key();
         operations.push(signed(mx_registry::enrolment(theatre, &key)?, &admin)?);
         operations.push(signed(
@@ -184,9 +256,36 @@ fn signed(
     Ok(hex::encode(&seal(&op, admin)?.encode()))
 }
 
-/// Configuration d'un nœud de l'essai. `cell` est déjà validée et `neighbor` est en hexadécimal :
-/// aucun caractère à échapper.
-fn configuration(cell: &str, neighbor: &str, listen: u16, remote: u16) -> String {
+/// Un lien d'un nœud de l'essai, en boucle locale.
+struct Link {
+    /// Clé publique du voisin, en hexadécimal.
+    neighbor: String,
+    listen: u16,
+    remote: u16,
+}
+
+/// Configuration d'un nœud de l'essai, `[link]` pour un voisin et `[[link]]` pour plusieurs.
+/// `cell` est déjà validée et les clés sont en hexadécimal : aucun caractère à échapper.
+fn configuration(cell: &str, length: ChainLength, links: &[Link]) -> String {
+    let (nodes, machines) = match length.0 {
+        2 => ("les deux nœuds", "deux machines"),
+        _ => ("tous les nœuds", "plusieurs machines"),
+    };
+    let header = match links.len() {
+        1 => "[link]",
+        _ => "[[link]]",
+    };
+    let links = links
+        .iter()
+        .map(|link| {
+            format!(
+                "{header}\nneighbor = \"{}\"\nlisten = \"127.0.0.1:{}\"\nremote = \
+                 \"127.0.0.1:{}\"\n",
+                link.neighbor, link.listen, link.remote
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         r#"# Les chemins relatifs partent du dossier de ce fichier.
 journal = "journal.redb"
@@ -201,19 +300,15 @@ frame_bytes = 1200
 [cot]
 cell = "{cell}"
 
-# Même clé partagée et même `key_id` sur les deux nœuds. L'époque ne se copie ni ne se restaure.
+# Même clé partagée et même `key_id` sur {nodes}. L'époque ne se copie ni ne se restaure.
 [transport.encryption]
 mode = "aead_psk"
 key_file = "link.key"
 key_id = 0
 epoch_file = "link.epoch"
 
-# Adresses d'exemple en boucle locale, à remplacer pour deux machines.
-[link]
-neighbor = "{neighbor}"
-listen = "127.0.0.1:{listen}"
-remote = "127.0.0.1:{remote}"
-
+# Adresses d'exemple en boucle locale, à remplacer pour {machines}.
+{links}
 # Serveur TAK : remplir puis décommenter (voir le mode d'emploi de mx-node).
 # [tak]
 # connection = "tak-a"

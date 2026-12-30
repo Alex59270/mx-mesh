@@ -1,4 +1,4 @@
-//! `mx-node` : crée un essai à deux nœuds, affiche un fichier des droits, juge une
+//! `mx-node` : crée un essai de deux à cinq nœuds, affiche un fichier des droits, juge une
 //! configuration, reprend une époque perdue, remet à zéro un journal abîmé, lance un nœud.
 #![forbid(unsafe_code)]
 
@@ -8,12 +8,13 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use mx_node::{create, system_entropy, Config, Rights, RESET_LOSSES};
+use mx_node::{create_chain, system_entropy, ChainLength, Config, Rights, RESET_LOSSES};
 #[cfg(target_os = "linux")]
 use mx_node::{start, Report, SystemHost};
 
 const USAGE: &str = "usage :
-  mx-node create <dossier> <théâtre> <cellule>   crée un essai à deux nœuds
+  mx-node create <dossier> <théâtre> <cellule> [nombre]
+                                                 crée un essai de 2 à 5 nœuds en chaîne, 2 sans nombre
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
@@ -24,33 +25,69 @@ const USAGE: &str = "usage :
 const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
      sous une clé déjà employée, la confidentialité est perdue. mx-node ne peut pas le vérifier.";
 
+/// Crée l'essai et dit à qui donner chaque dossier, avec la clé publique de chaque nœud.
+fn created(
+    directory: &Path,
+    theatre: &OsString,
+    cell: &OsString,
+    length: ChainLength,
+) -> Result<String, Box<dyn Error>> {
+    let name = |argument: &OsString| {
+        argument
+            .to_str()
+            .map(str::to_owned)
+            .ok_or("théâtre ou cellule qui n'est pas en UTF-8")
+    };
+    let names = create_chain(
+        directory,
+        &name(theatre)?,
+        &name(cell)?,
+        length,
+        system_entropy,
+    )?;
+    let keys = names
+        .iter()
+        .map(|node| {
+            let file = directory.join(node).join("node.toml");
+            Config::from_file(file).map(|config| format!("{node} : {}", config.public_key_text()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let given = match names {
+        ["a", "b"] => {
+            "donner `a` et `b` chacun à une machine, garder `admin` hors des deux.".to_owned()
+        }
+        _ => format!(
+            "donner chacun de {} à une machine, garder `admin` hors de toutes. Les nœuds sont en \
+             chaîne : chacun n'est relié qu'à ses voisins dans cet ordre.",
+            names
+                .iter()
+                .map(|node| format!("`{node}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    Ok(format!(
+        "Essai créé sous {directory:?} : {given}\nClés publiques :\n{}",
+        keys.join("\n")
+    ))
+}
+
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
 fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
     Ok(match arguments {
-        [command, directory, theatre, cell] if command == "create" => {
-            let name = |argument: &OsString| {
-                argument
-                    .to_str()
-                    .map(str::to_owned)
-                    .ok_or("théâtre ou cellule qui n'est pas en UTF-8")
-            };
-            create(
-                Path::new(directory),
-                &name(theatre)?,
-                &name(cell)?,
-                system_entropy,
-            )?;
-            let key = |node| {
-                let file = Path::new(directory).join(node).join("node.toml");
-                Config::from_file(file).map(|config| config.public_key_text())
-            };
-            Some(format!(
-                "Essai créé sous {:?} : donner `a` et `b` chacun à une machine, garder `admin` \
-                 hors des deux.\nClés publiques :\na : {}\nb : {}",
-                Path::new(directory),
-                key("a")?,
-                key("b")?
-            ))
+        [command, directory, theatre, cell] if command == "create" => Some(created(
+            Path::new(directory),
+            theatre,
+            cell,
+            ChainLength::default(),
+        )?),
+        [command, directory, theatre, cell, number] if command == "create" => {
+            let length = number
+                .to_str()
+                .and_then(|number| number.parse::<usize>().ok())
+                .and_then(|number| ChainLength::try_from(number).ok())
+                .ok_or("nombre de nœuds : un entier de 2 à 5 est attendu")?;
+            Some(created(Path::new(directory), theatre, cell, length)?)
         }
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
         [command, file] if command == "check" => {
