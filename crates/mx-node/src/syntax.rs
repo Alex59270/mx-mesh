@@ -5,7 +5,7 @@ use toml::de::{DeTable, DeValue};
 use crate::LinkRank;
 
 /// Ce que TOML refuse : la ligne et les clés, sans recopier la ligne ni la valeur fautive. Un nom
-/// de clé inconnu, lui, est cité.
+/// de clé inconnu, lui, est cité. Les textes repris du fichier sont échappés.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TomlFault {
     line: usize,
@@ -33,7 +33,7 @@ impl TomlFault {
             line,
             at,
             link: None,
-            message,
+            message: escaped(&message),
         }
     }
 
@@ -74,6 +74,24 @@ fn link_at(text: &str, at: usize) -> Option<LinkRank> {
         written || link.span().contains(&at)
     })?;
     Some(LinkRank(index.saturating_add(1)))
+}
+
+/// Écrit sous la forme `\n` ou `\u{…}` les caractères de contrôle, ceux du sens d'écriture et les
+/// séparateurs de ligne et de paragraphe. Les autres restent tels quels.
+fn escaped(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for character in text.chars() {
+        let hidden = matches!(
+            character,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        );
+        if hidden || character.is_control() {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
 }
 
 /// `serde` cite la valeur d'un type ou d'un domaine faux : seul ce qui était attendu est gardé.
