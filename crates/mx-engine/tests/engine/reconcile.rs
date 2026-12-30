@@ -1682,14 +1682,13 @@ fn a_slow_peer_that_answers_after_the_last_resend_costs_at_most_four_resends_a_r
     let awaited = endless_session(&handles);
     deliver(&mut engine, &answer_to(&first), at(1_000));
     let mut sent = 0;
-    let mut now = at(1_000);
     for _ in 0..10 {
         for _ in 0..4 {
-            now = engine.next_deadline().expect("un renvoi armé");
-            sent += syncs_of(&tick(&mut engine, now)).len();
+            let due = engine.next_deadline().expect("un renvoi armé");
+            sent += syncs_of(&tick(&mut engine, due)).len();
         }
         // La réponse arrive juste avant l'abandon.
-        now = UnixMillis(engine.next_deadline().expect("l'abandon").0 - 1);
+        let now = UnixMillis(engine.next_deadline().expect("l'abandon").0 - 1);
         assert_eq!(
             syncs_of(&deliver(&mut engine, &answer_to(&awaited), now)),
             vec![awaited.clone()]
