@@ -667,6 +667,16 @@ fn an_empty_list_of_links_is_refused() {
     );
 }
 
+#[test]
+fn a_link_that_is_neither_a_table_nor_a_list_says_what_is_expected() {
+    let (dir, text) = node_a();
+    let without = &text[..text.find("[link]").expect("section")];
+    let shown = refusal(&dir, &format!("link = 424242\n{without}")).to_string();
+    let expected = "invalid type, expected une table [link] ou des tables [[link]]";
+    assert!(shown.contains(expected), "{shown}");
+    assert!(!shown.contains("424242"), "{shown}");
+}
+
 /// Trois liens ; `line` est ajoutée au lien `rank`, à la place de son `remote` si `replaces`.
 /// Le refus de TOML doit dire la ligne, le rang et `fault`, sans la valeur.
 fn refused_by_toml(rank: usize, line: &str, replaces: bool, fault: &str) {
