@@ -19,7 +19,14 @@ toml.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+mx-crypto-link.workspace = true
 mx-store-redb.workspace = true
+mx-transport-udp.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "engins"
+path = "examples/engins/main.rs"
+test = true
