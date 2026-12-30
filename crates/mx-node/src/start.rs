@@ -135,7 +135,7 @@ fn announce_reset(
 /// « nœud lancé » exclu ; à partir de cette ligne, `report` est détaché
 /// ([`Report::detach`]) et des lignes peuvent être perdues.
 ///
-/// `Ok` ne dit pas que le serveur TAK a été joint, ni que le voisin a reçu quoi que ce soit.
+/// `Ok` ne dit pas que le serveur TAK a été joint, ni qu'un voisin a reçu quoi que ce soit.
 ///
 /// # Errors
 ///
@@ -144,7 +144,7 @@ fn announce_reset(
 pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result<(), StartError> {
     let settings = Config::from_file(config)?;
     let journal = settings.journal().to_owned();
-    let neighbor = settings.neighbor();
+    let neighbors = settings.neighbors();
     let key = settings.public_key_text();
     let frame = settings.frame_bytes;
     let has_tak = settings.has_tak();
@@ -172,8 +172,12 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
         announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
     }
     let (link, sight) = Watched::new(link);
-    let mut assembled =
-        settings.assemble(link, store, neighbor, wall_time as fn() -> UnixMillis)?;
+    let mut assembled = settings.assemble(
+        link,
+        store,
+        neighbors.clone(),
+        wall_time as fn() -> UnixMillis,
+    )?;
     let client = assembled
         .tak
         .take()
@@ -183,12 +187,15 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     // Lu par les lignes d'état pendant la boucle, puis retiré par l'arrêt.
     let client = RefCell::new(client);
     let input = assembled.input.clone();
-    let mut status = Status::new(neighbor, sight, || {
+    // Au moins un voisin : un fichier sans lien est refusé à la lecture.
+    let status = Status::new(neighbors[0], sight, || {
         client
             .borrow()
             .as_ref()
             .map(|client| (client.status(), input.refusals()))
     });
+    let others = neighbors.iter().skip(1).copied();
+    let mut status = others.fold(status, Status::with_neighbor);
 
     // Une sortie fermée n'arrête pas le nœud.
     if !has_tak {
@@ -268,30 +275,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_socket_that_cannot_be_opened_names_its_address_and_its_link() {
-        let said = |link| {
-            let error = LinkError::Socket {
-                link,
-                listen: "10.0.0.1:7402".parse().expect("adresse"),
-                cause: io::ErrorKind::AddrInUse,
-            };
-            refused_link(Path::new("c"), error).to_string()
+    /// Le refus de démarrage d'une socket au lien `link`, avec `lien` et `setting`.
+    fn a_taken_port_is_said(link: Option<LinkRank>, lien: &str, setting: &str) {
+        let error = LinkError::Socket {
+            link,
+            listen: "10.0.0.1:7402".parse().expect("adresse"),
+            cause: io::ErrorKind::AddrInUse,
         };
-        let end = "dans \"c\" et qu'aucun autre programme ne tient ce port";
         assert_eq!(
-            said(None),
+            refused_link(Path::new("c"), error).to_string(),
             format!(
-                "lien : écoute sur 10.0.0.1:7402 impossible : adresse déjà employée ; vérifier \
-                 `link.listen` {end}"
+                "{lien} : écoute sur 10.0.0.1:7402 impossible : adresse déjà employée ; vérifier \
+                 {setting} dans \"c\" et qu'aucun autre programme ne tient ce port"
             )
         );
-        assert_eq!(
-            said(Some(LinkRank(2))),
-            format!(
-                "lien 2 : écoute sur 10.0.0.1:7402 impossible : adresse déjà employée ; vérifier \
-                 `listen` du lien 2 (`[[link]]`) {end}"
-            )
+    }
+
+    #[test]
+    fn a_taken_port_of_the_only_link_names_its_setting() {
+        a_taken_port_is_said(None, "lien", "`link.listen`");
+    }
+
+    #[test]
+    fn a_taken_port_of_one_link_of_several_names_the_link() {
+        a_taken_port_is_said(
+            Some(LinkRank(2)),
+            "lien 2",
+            "`listen` du lien 2 (`[[link]]`)",
         );
     }
 

@@ -361,3 +361,66 @@ fn the_status_reads_the_counters_of_every_link() {
     let declared: Vec<_> = neighbors.addresses.iter().map(|it| it.neighbor).collect();
     assert_eq!(read, declared);
 }
+
+/// Ouvre les quatre liens sur `count` sockets : refus attendu, sans époque prise.
+fn refused_with_sockets(count: usize) {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let sockets = (0..count).map(|_| UdpSocket::bind("127.0.0.1:0"));
+    let opened = node
+        .config
+        .open_all(&neighbors.addresses, sockets, &mut io::sink())
+        .map(drop);
+    assert_eq!(opened, Err(LinkError::SocketPerNeighbor), "{count}");
+    assert!(!node.epoch_file().exists(), "{count}");
+}
+
+#[test]
+fn a_neighbor_without_a_socket_is_refused() {
+    refused_with_sockets(3);
+}
+
+#[test]
+fn a_socket_without_a_neighbor_is_refused() {
+    refused_with_sockets(5);
+}
+
+#[test]
+fn the_budget_of_the_links_is_the_smallest_one() {
+    let neighbors = Neighbors::new();
+    let bound = bind(&neighbors.addresses[..3], neighbors.listening().take(3)).expect("sockets");
+    let reason = mx_crypto_link::Reason::parse("VPN").expect("raison");
+    let links = bound
+        .into_iter()
+        .zip([900, 700, 800])
+        .map(|((neighbor, udp, _), budget)| {
+            let link = ExternalLink::new(udp, reason.clone(), LinkBudget(budget)).expect("lien");
+            (neighbor, Kind::External(Box::new(link)))
+        })
+        .collect();
+    let link = Link {
+        links: Group::new(links),
+        _epochs: None,
+    };
+    assert_eq!(link.budget(), LinkBudget(700));
+}
+
+/// Chaque voisin reçoit une trame du budget entier, et aucune plus grande ne part.
+#[test]
+fn every_neighbor_gets_frames_as_large_as_the_budget() {
+    let (node, neighbors) = (Node::new(false), Neighbors::new());
+    let mut link = neighbors.open(&node).expect("liens");
+    assert_eq!(link.budget(), LinkBudget(1_207));
+    for (address, socket) in neighbors.addresses.iter().zip(&neighbors.sockets) {
+        let to = Destination::Peer(address.neighbor);
+        let full = Frame {
+            bytes: vec![7; 1_207],
+        };
+        link.send(&to, full).expect("envoi");
+        assert_eq!(socket.recv(&mut [0; 2_048]).expect("trame"), 1_232);
+        let over = Frame {
+            bytes: vec![7; 1_208],
+        };
+        assert!(link.send(&to, over).is_err());
+    }
+    assert!(neighbors.received_nothing());
+}

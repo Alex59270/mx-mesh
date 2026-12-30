@@ -1,5 +1,5 @@
-//! Programme d'un nœud mx relié à un serveur TAK : sa configuration, ses clés, ses droits et son
-//! lien vers le voisin (mode d'emploi dans le `README.md` du crate).
+//! Programme d'un nœud mx relié à un serveur TAK : sa configuration, ses clés, ses droits et ses
+//! liens vers les voisins (mode d'emploi dans le `README.md` du crate).
 #![forbid(unsafe_code)]
 
 mod cause;

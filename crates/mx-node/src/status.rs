@@ -165,7 +165,8 @@ impl<'a> Status<'a> {
         }
     }
 
-    /// Un voisin de plus, avec sa ligne après celles des voisins déjà donnés.
+    /// Un voisin de plus, avec sa ligne après celles des voisins déjà donnés. Les donner dans
+    /// l'ordre des liens du fichier : leur rang départage deux clés qui commencent pareil.
     #[must_use]
     pub fn with_neighbor(mut self, neighbor: NodeId) -> Self {
         self.neighbors.push(Neighbor {
@@ -173,6 +174,12 @@ impl<'a> Status<'a> {
             heard: None,
         });
         self
+    }
+
+    /// Le nom d'un voisin dans les messages : le début de sa clé, suivi du rang de son lien
+    /// quand un autre voisin a le même.
+    pub(crate) fn name(&self, neighbor: NodeId) -> String {
+        name(&self.neighbors, neighbor)
     }
 
     /// Écrit les lignes d'état si [`PERIOD`] est passée depuis les dernières, ou [`FLOOR`] et que
@@ -190,7 +197,8 @@ impl<'a> Status<'a> {
         let started = *self.started.get_or_insert(now);
         let mut links = Vec::with_capacity(self.neighbors.len());
         let mut lines = Vec::with_capacity(self.neighbors.len());
-        for neighbor in &mut self.neighbors {
+        let names: Vec<_> = self.neighbors.iter().map(|it| self.name(it.id)).collect();
+        for (neighbor, key) in self.neighbors.iter_mut().zip(names) {
             let seen = self.sight.of(neighbor.id);
             if seen.frames != neighbor.heard.map_or(0, |heard| heard.frames) {
                 neighbor.heard = Some(Heard {
@@ -206,7 +214,7 @@ impl<'a> Status<'a> {
                 silent: age.0 >= SILENT.0,
             };
             links.push(link);
-            lines.push(neighbor_line(neighbor, link, age, &seen.counters));
+            lines.push(neighbor_line(&key, neighbor, link, age, &seen.counters));
         }
         let tak = (self.tak)();
         let state = State {
@@ -244,13 +252,24 @@ impl<'a> Status<'a> {
     }
 }
 
+fn name(neighbors: &[Neighbor], neighbor: NodeId) -> String {
+    let key = hex::short(&neighbor.0);
+    let shared = neighbors
+        .iter()
+        .any(|it| it.id != neighbor && hex::short(&it.id.0) == key);
+    match neighbors.iter().position(|it| it.id == neighbor) {
+        Some(index) if shared => format!("{key} (lien {})", index.saturating_add(1)),
+        _ => key,
+    }
+}
+
 fn neighbor_line(
+    key: &str,
     neighbor: &Neighbor,
     state: LinkState,
     age: Millis,
     counters: &LinkCounters,
 ) -> String {
-    let key = hex::short(&neighbor.id.0);
     let seconds = age.0 / 1_000;
     let mut line = if state.silent {
         format!("voisin {key} : silencieux depuis {seconds} s")
@@ -557,6 +576,39 @@ mod tests {
             "mx-node : voisin abababab : reçu il y a 89 s ; rejouées 2\n\
              mx-node : voisin cdcdcdcd : silencieux depuis 90 s ; sceau faux 1 (quelqu'un émet \
              depuis link.remote : comparer link.key, key_id et link.neighbor des deux nœuds)\n"
+        );
+    }
+
+    /// Les lignes dites à un nœud dont les voisins sont `neighbors`, rien entendu.
+    fn first_lines(neighbors: [[u8; 32]; 2]) -> String {
+        let [one, other] = neighbors.map(NodeId);
+        let mut status = Status::new(one, Sight::default(), || None).with_neighbor(other);
+        said(&mut status, 0)
+    }
+
+    #[test]
+    fn two_neighbors_whose_keys_start_alike_are_told_apart_by_their_rank() {
+        let mut twin = [0xab; 32];
+        twin[31] = 0;
+        let end = "rien reçu depuis le démarrage (0 s)";
+        assert_eq!(
+            first_lines([[0xab; 32], twin]),
+            format!(
+                "mx-node : voisin abababab (lien 1) : {end}\n\
+                 mx-node : voisin abababab (lien 2) : {end}\n"
+            )
+        );
+    }
+
+    /// La différence au quatrième octet, le dernier que le nom montre.
+    #[test]
+    fn two_neighbors_whose_names_differ_have_no_rank() {
+        let mut near = [0xab; 32];
+        near[3] = 0xac;
+        let end = "rien reçu depuis le démarrage (0 s)";
+        assert_eq!(
+            first_lines([[0xab; 32], near]),
+            format!("mx-node : voisin abababab : {end}\nmx-node : voisin abababac : {end}\n")
         );
     }
 }

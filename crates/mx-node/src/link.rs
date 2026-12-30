@@ -56,6 +56,9 @@ pub enum LinkError {
         listen: SocketAddr,
         cause: io::ErrorKind,
     },
+    /// Aucune époque n'a été prise.
+    #[error("une socket par voisin est attendue : avec plusieurs voisins, employer open_link")]
+    SocketPerNeighbor,
     #[error(transparent)]
     Epoch(#[from] EpochFileError),
     #[error(transparent)]
@@ -136,7 +139,7 @@ impl PacedTransport for Kind {
     }
 }
 
-/// Lien vers le voisin, à donner à [`Config::assemble`], tel quel ou enveloppé.
+/// Les liens vers les voisins, à donner à [`Config::assemble`], tels quels ou enveloppés.
 ///
 /// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
 /// qui le porte, avant d'en ouvrir un autre.
@@ -194,16 +197,18 @@ impl PacedTransport for Link {
 /// Socket liée et son voisin, sans lien encore.
 type Bound = (NodeId, Udp, LinkBudget);
 
-/// Lie les sockets, prises dans `sockets` dans l'ordre de `neighbors`.
+/// Lie les sockets, prises dans `sockets` dans l'ordre de `neighbors`, une par voisin : une de
+/// moins ou de trop refuse tout.
 fn bind(
     neighbors: &[Addresses],
     sockets: impl IntoIterator<Item = io::Result<UdpSocket>>,
 ) -> Result<Vec<Bound>, LinkError> {
-    neighbors
+    let mut sockets = sockets.into_iter();
+    let bound = neighbors
         .iter()
-        .zip(sockets)
         .zip(1..)
-        .map(|((it, socket), rank)| {
+        .map(|(it, rank)| {
+            let socket = sockets.next().ok_or(LinkError::SocketPerNeighbor)?;
             let unusable = |error: io::Error| LinkError::Socket {
                 link: (neighbors.len() > 1).then_some(LinkRank(rank)),
                 listen: it.listen,
@@ -215,7 +220,11 @@ fn bind(
             let budget = LinkBudget(udp.budget().0);
             Ok((it.neighbor, Udp(udp), budget))
         })
-        .collect()
+        .collect::<Result<_, LinkError>>()?;
+    match sockets.next() {
+        None => Ok(bound),
+        Some(_) => Err(LinkError::SocketPerNeighbor),
+    }
 }
 
 /// Chiffre chaque lien, avec une époque à lui prise dans `epochs`.
@@ -255,37 +264,45 @@ impl Config {
             if exists(epoch_file) && !exists(self.journal()))
     }
 
-    /// Comme [`Config::open_link_on`], sur une socket liée à `link.listen`.
+    /// Comme [`Config::open_link_on`], avec un lien par voisin, chacun sur une socket liée à son
+    /// `listen`. Une seule socket refusée et aucun lien n'est rendu.
     ///
     /// # Errors
     ///
     /// Une variante de [`LinkError`].
     pub fn open_link(&self, warnings: &mut dyn Write) -> Result<Link, LinkError> {
-        let sockets = std::iter::once_with(|| UdpSocket::bind(self.addresses.listen));
-        self.open_all(&[self.addresses], sockets, warnings)
+        let sockets = self
+            .addresses
+            .iter()
+            .map(|link| UdpSocket::bind(link.listen));
+        self.open_all(&self.addresses, sockets, warnings)
     }
 
-    /// Ouvre le lien sur `socket`, déjà liée ; `link.listen` est alors sans effet. En
-    /// `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le fichier
-    /// d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec la
-    /// raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
+    /// Ouvre le lien d'un nœud à un voisin sur `socket`, déjà liée ; `link.listen` est alors sans
+    /// effet. En `aead_psk`, une époque neuve est écrite sur disque avant que le lien existe, et le
+    /// fichier d'époque reste verrouillé tant que le lien vit. En `external`, un avertissement avec
+    /// la raison est écrit dans `warnings`, la sortie d'erreur d'un programme ; son échec est
     /// ignoré. Hors d'Unix, la durabilité du renommage de l'époque n'est pas assurée.
     ///
     /// À appeler avant [`Config::open_journal`] : un journal sans fichier d'époque fait refuser
     /// le lien.
     ///
-    /// `Ok` ne dit ni que le voisin répond, ni qu'il a la même clé partagée : une clé différente
+    /// `Ok` ne dit ni qu'un voisin répond, ni qu'il a la même clé partagée : une clé différente
     /// ne se voit qu'aux [compteurs](Link::counters).
     ///
     /// # Errors
     ///
-    /// Une variante de [`LinkError`]. Aucune trame n'a alors été émise.
+    /// Une variante de [`LinkError`]. Aucune trame n'a alors été émise. À plusieurs voisins,
+    /// [`LinkError::SocketPerNeighbor`], sans toucher au fichier d'époque.
     pub fn open_link_on(
         &self,
         socket: UdpSocket,
         warnings: &mut dyn Write,
     ) -> Result<Link, LinkError> {
-        self.open_all(&[self.addresses], [Ok(socket)], warnings)
+        match self.addresses.as_slice() {
+            [link] => self.open_all(&[*link], [Ok(socket)], warnings),
+            _ => Err(LinkError::SocketPerNeighbor),
+        }
     }
 
     /// Un lien par voisin. `sockets` en rend une par voisin, dans le même ordre. En `aead_psk`,
@@ -352,9 +369,9 @@ impl Config {
     /// aux limites dites par [`Config::from_toml`]. En particulier, `from_toml` ne connaît pas son
     /// fichier : un fichier d'époque qui le désigne est écrasé ici.
     ///
-    /// **La clé partagée doit être neuve**, sur les deux nœuds : recréer l'époque sous une clé
-    /// déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne peut le vérifier :
-    /// l'hôte ne l'appelle que sur une confirmation de l'opérateur.
+    /// **La clé partagée doit être neuve**, sur tous les nœuds qui la partagent : recréer
+    /// l'époque sous une clé déjà utilisée en répète et fait perdre la confidentialité. Rien ici ne
+    /// peut le vérifier : l'hôte ne l'appelle que sur une confirmation de l'opérateur.
     ///
     /// # Errors
     ///

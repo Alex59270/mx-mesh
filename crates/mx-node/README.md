@@ -2,7 +2,7 @@
 
 Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
 les clés et les droits qu'il désigne, crée les fichiers d'un essai à deux nœuds et, sous Linux,
-lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt demandé.
+lance le nœud : un lien par voisin, journal, serveur TAK, jusqu'à un arrêt demandé.
 
 ## Limites, à lire avant de s'en servir
 
@@ -14,11 +14,13 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
   peut ne donner aucune alerte : comparer `date -u` sur les deux machines. Redémarrer ne suffit que
   pour une heure qui était en retard. Après une avance de plus de 10 minutes, attendre que l'heure
   rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
-  d'époque : les objets que l'autre nœud n'a pas sont alors perdus, et les révocations oubliées
-  (L-33 de `docs/LIMITES.md`).
-- **Deux nœuds seulement**, un seul voisin, le même fichier des droits sur les deux.
+  d'époque : les objets que les autres nœuds n'ont pas sont alors perdus, et les révocations
+  oubliées (L-33 de `docs/LIMITES.md`).
+- **En pratique, deux nœuds encore.** La configuration accepte plusieurs voisins (`[[link]]`), mais
+  `create` n'en prépare que deux et aucune commande n'ajoute un nœud au fichier des droits (#606).
+  La transmission au-delà d'un voisin direct n'a pas été essayée.
 - **1 024 objets TAK** suivis au plus. Une fois ce nombre atteint, tout objet neuf est refusé, sur
-  les deux nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
+  tous les nœuds ; ceux dont la validité est longue gardent leur place, même après un redémarrage.
 - Rien n'est supprimé sur un serveur TAK avant le `stale` de l'objet, retrait compris.
 - Le journal est validé sur disque au plus une fois par tour (#544). Un `state` l'est avant d'être
   envoyé ; une `obs` peut être envoyée avant, puis manquer au journal après un arrêt brutal (D-225,
@@ -28,8 +30,8 @@ lance le nœud : lien vers le voisin, journal, serveur TAK, jusqu'à un arrêt d
   envoyée la rend à la reconnexion et le nœud retire alors l'objet ; le serveur TAK le garde
   jusqu'à son `stale`.
 - Clé partagée posée à la main : `mx-node` ne propose pas la rotation, et révoquer un nœud ne
-  ferme pas son lien (#473). Effacer ou restaurer un nœud impose de changer la clé sur les deux
-  (ci-dessous).
+  ferme pas son lien (#473). Effacer ou restaurer un nœud impose de changer la clé sur tous les
+  nœuds qui la partagent (ci-dessous).
 - La boucle se réveille toutes les 20 ms : consommation au repos à revoir avant les appareils sur
   batterie.
 - Après l'arrêt d'un nœud, reposer les repères : un serveur ne renvoie pas forcément à `mx-node`
@@ -46,7 +48,7 @@ target/release/mx-node run a/node.toml    # reste au premier plan
 
 Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
 sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec son seul voisin ; puis les lignes d'état et les avis du nœud (« Lire
+le nœud le dit et tourne avec ses seuls voisins ; puis les lignes d'état et les avis du nœud (« Lire
 l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
@@ -57,7 +59,7 @@ nœud, et `SIGTERM` reste alors sans effet : lire la sortie, ou `kill -9`. Une l
 refuse (tube fermé) est perdue sans être comptée.
 
 **Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
-Ce qui n'a pas encore été envoyé au voisin ne part pas avant le prochain lancement. Une sortie
+Ce qui n'a pas encore été envoyé à un voisin ne part pas avant le prochain lancement. Une sortie
 d'erreur bloquée ajoute jusqu'à 1 s à l'arrêt, le temps d'attendre les dernières lignes. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 
@@ -65,11 +67,11 @@ Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
 cours de route (le nœud s'arrête et dit quoi faire).
 
 **Au redémarrage**, le nœud retrouve son journal. Après une remise à zéro (`reset-journal`, ou un
-autre programme), une ligne `ATTENTION` le dit une fois : joindre le voisin avant d'écrire. Elle est
-tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
+autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avant d'écrire. Elle
+est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur les deux), le
+**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur chaque nœud), le
 théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
 invisible (#607).
 
@@ -80,7 +82,8 @@ est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le
 « Remettre à zéro un journal abîmé ».
 
 **Changer la clé partagée** : sur une machine, `head -c 32 /dev/urandom > link.key`, copier ce
-fichier sur l'autre, puis `chmod 600 link.key` sur les deux, nœuds arrêtés.
+fichier sur toutes les autres qui la partagent, puis `chmod 600 link.key` sur chacune, tous ces
+nœuds arrêtés.
 
 Le journal porte les objets en clair. Sous Unix, lui et son `.lock` sont créés sans droit pour le
 groupe ni pour les autres (0600, ou moins selon l'`umask`). Un journal déjà là garde ses droits :
@@ -147,12 +150,16 @@ mx-node : voisin 4f1f2233 : reçu il y a 3 s
 mx-node : serveur TAK : connecté ; reçus 12, publiés 4
 ```
 
-Le voisin est désigné par les 8 premiers chiffres de sa clé publique. Les compteurs partent de
-zéro à chaque lancement, et ne disent rien de ce que le voisin ou le serveur ont reçu.
+Une ligne par voisin, dans l'ordre du fichier de configuration, puis celle du serveur. Le voisin est
+désigné par les 8 premiers chiffres de sa clé publique, le début de son `link.neighbor` ; quand deux
+voisins ont les mêmes, le rang de son lien suit, « (lien 2) ». Les compteurs sont ceux de ce voisin,
+jamais additionnés. Ils partent de zéro à chaque lancement, et ne disent rien de ce que le voisin ou
+le serveur ont reçu.
 
-Cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans. Un état qui change sans
-cesse, ou la borne d'objets atteinte, en donne davantage, 260 000 au plus (trois par seconde). Si
-la sortie d'erreur va dans un fichier, prévoir sa rotation.
+À un voisin, cela fait environ 17 000 lignes par jour avec un serveur TAK, 8 600 sans ; chaque
+voisin de plus en ajoute 8 600. Un état qui change sans cesse, ou la borne d'objets atteinte, en
+donne davantage : à un voisin, 260 000 au plus (trois par seconde), et 86 400 de plus par voisin
+supplémentaire. Si la sortie d'erreur va dans un fichier, prévoir sa rotation.
 
 **Voisin.** « reçu il y a N s » ; « rien reçu depuis le démarrage » ; à partir de 90 s sans rien,
 « silencieux depuis N s ». Un lien sain au calme reçoit une trame toutes les 30 s environ. En
@@ -171,8 +178,8 @@ réception.
   et le voisin n'est peut-être pas absent : vérifier `link.remote` ici et `link.listen` chez lui.
 - **« ancienne époque » en hausse** : il arrive des trames d'une époque antérieure à la dernière
   reçue. Ce sont des trames rejouées, ou le fichier d'époque du voisin a été restauré : dans ce cas,
-  changer la clé partagée sur les deux nœuds, arrêtés, puis les relancer (« Changer la clé
-  partagée »).
+  changer la clé partagée sur tous les nœuds qui la partagent, arrêtés, puis les relancer
+  (« Changer la clé partagée »).
 - **Mauvaise clé** : « silencieux » et « sceau faux » (ou « clé inconnue ») en hausse, puis
   « quelqu'un émet depuis link.remote : comparer link.key, key_id et link.neighbor des deux
   nœuds ».
@@ -188,8 +195,8 @@ exemple) laisse la connexion ouverte ; « service TAK » (messages `t-x-…`), �
 « venus de ce serveur » sont ordinaires. La ligne « refus d'objets neufs » dit que la borne de
 1 024 objets est atteinte (Limites).
 
-**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s et par
-cause, avec le nombre de fois.
+**Avis du nœud.** Ceux qui peuvent revenir à chaque pas sont dits au plus une fois par 10 s, par
+cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
@@ -200,7 +207,7 @@ cause, avec le nombre de fois.
 | « révocation sans effet » | la clé n'est PAS révoquée par cette opération : la faire signer par assez de clés d'administration déclarées dans le fichier des droits, ou le quota de révocations est dépassé |
 | « opération de registre ignorée » | la clé visée est devenue clé d'administration |
 | « trame d'un émetteur non déclaré » | ne sort pas avec `mx-node` : un datagramme d'une autre source est compté « autre source » (« Voisin ») |
-| « trame non envoyée » | vérifier `link.remote` et le réseau |
+| « trame non envoyée au voisin … » | vérifier le `link.remote` du lien de ce voisin, et le réseau |
 | « lien fermé » | relancer `mx-node` |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
 
@@ -256,7 +263,7 @@ d'accès ne sont pas contrôlés. Le contenu d'un fichier de clé n'est jamais a
 l'est, donc une clé collée à la place du chemin d'un fichier ressort dans le message.
 
 Sont aussi refusés : une clé partagée de 32 octets identiques ; une clé partagée au même contenu que
-l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur les deux) ; un
+l'identité du nœud (en refaire une avec `head -c 32 /dev/urandom > link.key`, sur tous) ; un
 `link.neighbor` tout à zéro ; un `link.remote` où rien ne peut être envoyé au voisin (égal à
 `link.listen`, adresse nulle, de diffusion ou de groupe, port 0). La boucle locale reste permise,
 pour un essai sur une seule machine. La diffusion d'un sous-réseau n'est pas reconnue. N'est pas
@@ -274,7 +281,7 @@ sont pas contrôlés.
 |---|---|
 | `identity.key` | 32 octets bruts : la graine Ed25519 du nœud |
 | `anchor.key` | 32 octets bruts : la graine Ed25519 d'administration |
-| `link.key` | 32 octets bruts : la clé partagée du lien |
+| `link.key` | 32 octets bruts : la clé partagée des liens |
 | `link.epoch` | une ligne, `mx-epoch 1 <n> <contrôle>` et une fin de ligne (ci-dessous) |
 | `rights.toml` | ancre et opérations signées, ci-dessous |
 
@@ -299,10 +306,10 @@ inconnue, une `version` autre que 1, un théâtre ou une clé d'ancre inutilisab
 en double, aucune opération, une opération illisible, mal signée ou refusée par le registre, plus
 de 1 Mio.
 
-`check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit de
-l'autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
+`check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit d'un
+autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
 
-Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Les deux nœuds
+Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
 reçoivent le même fichier.
 
 ## Configuration
@@ -326,7 +333,7 @@ key_file = "link.key"
 key_id = 0
 epoch_file = "link.epoch"
 
-[link]                                 # obligatoire, un seul voisin
+[link]                                 # obligatoire ; à plusieurs voisins, [[link]]
 neighbor = "<64 chiffres hexadécimaux : clé publique du voisin>"
 listen = "127.0.0.1:7400"
 remote = "127.0.0.1:7401"
@@ -354,8 +361,8 @@ refusée.
 | `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
 | `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
 | `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé : pas encore proposé par `mx-node` |
-| `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur les deux nœuds |
-| `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur les deux nœuds |
+| `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur tous les nœuds reliés |
+| `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur tous |
 | `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant ; son nom ne sert à rien d'autre (ci-dessous) |
 | `transport.encryption.reason` | `external` : ce qui protège le lien, non vide |
 | `link.neighbor` | clé publique du voisin ; celle de ce nœud est refusée |
@@ -372,6 +379,32 @@ refusée.
 `[transport.encryption]` est une table de `mx-node`, distincte de `[matrix.transport]` : elle ne
 s'écrit pas sous `[matrix]`.
 
+### Plusieurs voisins
+
+`[link]` se répète en `[[link]]`, un par voisin, à la place de la table `[link]`. La clé partagée et
+`epoch_file` restent uniques, dans `[transport.encryption]`.
+
+```toml
+[[link]]
+neighbor = "<clé publique de b>"
+listen = "0.0.0.0:7400"
+remote = "10.0.0.2:7400"
+
+[[link]]
+neighbor = "<clé publique de c>"
+listen = "0.0.0.0:7401"
+remote = "10.0.0.3:7400"
+```
+
+**Un port d'écoute par voisin.** Avant toute connexion, une liste vide est refusée, puis, avec le
+rang du lien : un voisin en double ; un `remote` en double ; un `remote` égal au `listen` d'un des
+liens ; deux `listen` du même port sur la même adresse ou dont l'une est nulle (`0.0.0.0`, `[::]`),
+le port 0 restant permis. Une IPv4 écrite en IPv6 (`::ffff:10.0.0.1`) compte comme son IPv4.
+
+Un port d'écoute que le système refuse au démarrage arrête tout : le nœud ne part pas avec les
+autres liens, et le message nomme le port. Un voisin absent, muet ou à la mauvaise clé n'empêche
+pas les autres.
+
 ## Chiffrement du lien
 
 **`aead_psk`** chiffre chaque trame avec la clé partagée (`mx-crypto-link`). **`external`** laisse
@@ -381,13 +414,20 @@ d'erreur à chaque ouverture du lien. Ni métrique ni console ne le signalent en
 **Époque.** À chaque ouverture du lien, `aead_psk` augmente un numéro gardé dans `epoch_file`,
 l'écrit durablement, puis seulement émet. **Une époque répétée sous la même clé fait perdre la
 confidentialité.** Le premier démarrage crée le fichier. Ensuite, le démarrage est refusé si le
-fichier est abîmé, ou absent alors que le journal existe ; et si un autre lien le tient. Un journal
-qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme existant.
+fichier est abîmé, ou absent alors que le journal existe ; et si un autre programme le tient. Un
+journal qui est un lien symbolique sans cible est refusé à la lecture ; posé après, il compte comme
+existant.
 
 **Un seul `epoch_file` par identité et par clé partagée.** La clé de chiffrement d'un émetteur ne
 dépend que de la clé partagée et de son identité : un second fichier d'époque sous la même identité
-et la même clé (autre configuration, autre lien, même vers un autre voisin) répète les nonces, et la
-confidentialité est perdue. Pour plusieurs liens, une clé partagée par lien.
+et la même clé (autre configuration, autre programme, même vers un autre voisin) répète les nonces,
+et la confidentialité est perdue.
+
+**Une seule clé pour tous les liens.** Les liens d'un nœud emploient la même clé partagée et le même
+`epoch_file`, chacun avec ses propres époques : aucun réglage ne donne une clé par lien. Tout nœud
+qui détient la clé peut lire les trames des autres liens, et en fabriquer au nom d'un autre nœud. Il
+peut donc aussi couper le lien d'un autre nœud : ne donner la clé qu'à des nœuds de confiance. Les
+opérations, elles, restent signées.
 
 Le nœud écrit ou efface le journal et, en `aead_psk`, `epoch_file`, chacun avec ses compagnons
 `.new` et `.lock` ; ceux d'un journal qui est un lien symbolique sont aussi à côté de sa cible.
@@ -405,22 +445,22 @@ pas encore créé, deux noms qui ne diffèrent que par la casse sur un système 
 l'ignore, et un même dossier monté à deux endroits ; ni un lien créé après la lecture. Les autres
 fichiers de la machine ne sont pas contrôlés : ne pas désigner un fichier d'un autre nœud.
 
-Ne pas supprimer `<epoch_file>.lock` : un second lien prendrait un verrou sur un fichier neuf pendant
-que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans le
-dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
+Ne pas supprimer `<epoch_file>.lock` : un second programme prendrait un verrou sur un fichier neuf
+pendant que le premier tient l'ancien. Ne laisser ni au groupe ni aux autres le droit d'écrire dans
+le dossier du fichier d'époque (`chmod go-w`) : qui l'écrit peut remplacer l'époque par une plus
 ancienne. `mx-node` ne le contrôle pas. Hors d'Unix, la durabilité du renommage du fichier n'est pas
 assurée : après une coupure de courant, une époque déjà employée peut revenir.
 
 **Passer d'`external` à `aead_psk`** alors que le journal existe, sans fichier d'époque : le
-démarrage est refusé. Avec une clé partagée neuve sur les deux nœuds, faire `reset-epoch`
+démarrage est refusé. Avec une clé partagée neuve sur tous les nœuds, faire `reset-epoch`
 (ci-dessous).
 
 **Dernière époque** (4 294 967 295) : le démarrage est refusé (« époques épuisées »). Changer de clé
-partagée sur les deux nœuds, **puis** supprimer le fichier d'époque (et lui seul), que `reset-epoch`
-tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire `reset-epoch` ; sinon le
-démarrage crée le fichier.
+partagée sur tous les nœuds qui la partagent, **puis** supprimer le fichier d'époque (et lui seul),
+que `reset-epoch` tient pour sain et ne réécrit pas. Ensuite, si le journal existe, faire
+`reset-epoch` ; sinon le démarrage crée le fichier.
 
-**Reprise.** Changer de clé partagée sur les deux nœuds, puis :
+**Reprise.** Changer de clé partagée sur tous les nœuds qui la partagent, puis :
 
 ```sh
 mx-node reset-epoch a/node.toml --new-key
@@ -428,6 +468,11 @@ mx-node reset-epoch a/node.toml --new-key
 
 `--new-key` confirme que la clé est neuve ; **mx-node ne peut pas le vérifier**. Rien n'est recréé
 sans cette commande, et un fichier sain n'est pas réécrit. Le journal n'est pas touché.
+
+**Journal, fichier d'époque et clé : garder les trois sur le même volume.** Un conteneur recréé sans
+volume perd le journal et l'époque ; s'il garde `link.key`, l'époque repart à 0 sous la même clé et
+la confidentialité est perdue : dans ce cas, faire une clé neuve sur tous les nœuds qui la partagent
+AVANT de relancer.
 
 Ce que `mx-node` **ne détecte pas** :
 
@@ -437,7 +482,7 @@ Ce que `mx-node` **ne détecte pas** :
 - un second `epoch_file` sous la même identité et la même clé ;
 - un nœud copié sur une seconde machine (même identité, même clé) ;
 - un lien dur vers le fichier d'époque : il garde l'ancienne version dès l'écriture suivante, et un
-  second lien réglé sur lui prend son propre verrou et répète des époques.
+  second programme réglé sur lui prend son propre verrou et répète des époques.
 
 Dans tous ces cas, changer de clé partagée.
 

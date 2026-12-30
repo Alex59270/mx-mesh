@@ -96,7 +96,7 @@ fn bench() -> Bench {
         .assemble(
             link,
             journal,
-            NodeId(key(ADMIN).0),
+            [NodeId(key(ADMIN).0)],
             wall_time as fn() -> UnixMillis,
         )
         .expect("assemblage");

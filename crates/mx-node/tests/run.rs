@@ -48,7 +48,7 @@ fn clock() -> UnixMillis {
 fn node_a(wire: Wire) -> Running {
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     config
-        .assemble(wire, MemStore::new(), NodeId(key(NODE_B).0), clock as _)
+        .assemble(wire, MemStore::new(), [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage")
 }
 
@@ -217,7 +217,7 @@ fn failing_node_a() -> (Failed, Failing) {
     };
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     let running = config
-        .assemble(wire(), store, NodeId(key(NODE_B).0), clock as _)
+        .assemble(wire(), store, [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage");
     (running, handle)
 }
@@ -354,7 +354,7 @@ impl Transport for Deaf {
 fn deaf_a() -> Assembled<Deaf, MemStore, fn() -> UnixMillis> {
     let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
     config
-        .assemble(Deaf, MemStore::new(), NodeId(key(NODE_B).0), clock as _)
+        .assemble(Deaf, MemStore::new(), [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage")
 }
 
@@ -384,6 +384,44 @@ fn a_failed_send_is_shown() {
             b_short()
         )
     );
+}
+
+/// Deux voisins dont les clés commencent pareil : chaque envoi refusé dit le rang de son lien.
+#[test]
+fn a_failed_send_names_the_link_of_a_neighbor_whose_key_starts_like_another() {
+    let b = NodeId(key(NODE_B).0);
+    let mut twin = b;
+    twin.0[31] ^= 1;
+    let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
+    let mut running = config
+        .assemble(
+            Deaf,
+            MemStore::new(),
+            [b, twin],
+            clock as fn() -> UnixMillis,
+        )
+        .expect("assemblage");
+    let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 100);
+    let mut report = Vec::new();
+    let mut status = Status::new(b, Sight::default(), || None).with_neighbor(twin);
+    run(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut status,
+        &mut report,
+    )
+    .expect("boucle");
+    let report = String::from_utf8(report).expect("UTF-8");
+    let failed = lines(&report, "trame non envoyée au voisin ");
+    let start = |rank| format!("trame non envoyée au voisin {} (lien {rank}) : ", b_short());
+    for rank in [1, 2] {
+        assert!(
+            failed.iter().any(|line| line.starts_with(&start(rank))),
+            "{report}"
+        );
+    }
 }
 
 const STATE: &str = "/t1/c1/state/unit/a";
@@ -561,7 +599,7 @@ fn an_engine_error_is_shown_and_the_loop_goes_on() {
     );
     let mut running = Config::from_file(dir.join("a/node.toml"))
         .expect("configuration")
-        .assemble(link, store, NodeId(key(NODE_B).0), clock as _)
+        .assemble(link, store, [NodeId(key(NODE_B).0)], clock as _)
         .expect("assemblage");
     let mut host = Virtual::new(|waits: &[Duration]| {
         let elapsed = waits.iter().map(Duration::as_millis).sum::<u128>();
@@ -649,7 +687,7 @@ fn watched<T: Counted>(link: T, seconds: u64, mut each: impl FnMut(u64)) -> Stri
         .assemble(
             link,
             MemStore::new(),
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");
@@ -762,7 +800,7 @@ fn over_udp(other_key: bool) -> String {
             .assemble(
                 link,
                 MemStore::new(),
-                NodeId(key(NODE_A).0),
+                [NodeId(key(NODE_A).0)],
                 clock as fn() -> UnixMillis,
             )
             .expect("assemblage")
@@ -772,7 +810,7 @@ fn over_udp(other_key: bool) -> String {
         .assemble(
             link,
             MemStore::new(),
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");
@@ -1006,7 +1044,7 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
         .assemble(
             Deaf,
             store,
-            NodeId(key(NODE_B).0),
+            [NodeId(key(NODE_B).0)],
             clock as fn() -> UnixMillis,
         )
         .expect("assemblage");
@@ -1030,7 +1068,7 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
     assert_eq!(rejected.len(), 1, "{report}");
     assert!(
         rejected[0].ends_with(
-            " ; comparer le fichier des droits des deux nœuds (`sha256sum`), le théâtre et l'heure"
+            " ; comparer le fichier des droits des nœuds (`sha256sum`), le théâtre et l'heure"
         ),
         "{report}"
     );

@@ -33,7 +33,7 @@ fn assemble(dir: &Path, inbox: &Queue, outbox: &Queue, me: u8, neighbor: u8) -> 
         outbox: outbox.clone(),
     };
     config
-        .assemble(wire, MemStore::new(), NodeId(key(neighbor).0), clock as _)
+        .assemble(wire, MemStore::new(), [NodeId(key(neighbor).0)], clock as _)
         .expect("assemblage")
 }
 

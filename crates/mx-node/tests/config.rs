@@ -84,7 +84,7 @@ fn a_link_setting_is_read_and_never_ignored() {
     let (dir, text) = node_a();
     let listen = changed(&text, "127.0.0.1:7400", "0.0.0.0:7400");
     let config = Config::from_toml(&listen, &dir).expect("accepté");
-    assert_eq!(config.neighbor().0, key(NODE_B).0);
+    assert_eq!(config.neighbors()[0].0, key(NODE_B).0);
     for (from, to) in [
         ("[link]", "[link]\nsurplus = 1"),
         (
