@@ -347,7 +347,8 @@ fn await_reply_does_not_trigger_premature_resend_while_sync_request_is_queued() 
             from: LINK,
             peer,
             frame: encode_sync_frame(&reply, 200).expect("tient"),
-            now: host(UnixMillis(NOW.0 + 20)),
+            // Aller-retour de 500 ms : le délai de renvoi est de 2 s.
+            now: host(UnixMillis(NOW.0 + 500)),
         })
         .expect("réception");
     assert_eq!(
@@ -356,7 +357,7 @@ fn await_reply_does_not_trigger_premature_resend_while_sync_request_is_queued() 
         "crédit épuisé : la requête suivante reste en file"
     );
 
-    // 10 secondes plus tard (> MIN_RESEND_DELAY = 2 s), aucun renvoi prématuré ne doit être armé.
+    // 10 secondes plus tard (plus que le délai de renvoi de 2 s), aucun renvoi prématuré ne doit être armé.
     assert_eq!(
         engine.next_deadline(),
         None,
