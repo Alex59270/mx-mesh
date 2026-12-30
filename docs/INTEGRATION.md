@@ -1026,7 +1026,8 @@ sur le client). À la publication, le `how` d'origine n'est pas repris : l'évé
 La rustdoc du crate détaille le client, la réception et la publication ; les limites connues de la
 publication sont dans `docs/LIMITES.md` (« Publication vers TAK : doublons et position plus
 ancienne »). Le programme `mx-node` (`crates/mx-node/README.md`) fait ce montage sous Linux avec un
-lien UDP chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code à écrire.
+lien UDP par voisin, chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code
+à écrire.
 
 ## 7. Piloter le nœud
 

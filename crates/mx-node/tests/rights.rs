@@ -1,5 +1,7 @@
 //! Création d'un essai, lecture et affichage du fichier des droits.
 
+#[path = "common/chain.rs"]
+mod chain;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
 
@@ -10,7 +12,9 @@ use common::{ADMIN, NODE_A, NODE_B};
 use matrix::mx_core::{CodecError, EntityPrefix, Hlc, Operation, Priority};
 use matrix::mx_crypto::{seal_batch, OpenError};
 use matrix::mx_registry::{self, RegistryError};
-use mx_node::{CreateError, OperationFault, OperationRank, Right, Rights, RightsError};
+use mx_node::{
+    ChainLength, Config, CreateError, OperationFault, OperationRank, Right, Rights, RightsError,
+};
 
 fn prefix(text: &str) -> EntityPrefix {
     text.parse().expect("préfixe")
@@ -414,4 +418,203 @@ fn the_display_says_each_kind_of_right_in_clear() {
         hex(&key(ADMIN).0)
     );
     assert_eq!(rights.to_string(), expected);
+}
+
+/// Le `node.toml` d'un nœud d'un essai à deux, au caractère près.
+fn two_node_configuration(neighbor: u8, listen: u16, remote: u16) -> String {
+    format!(
+        r#"# Les chemins relatifs partent du dossier de ce fichier.
+journal = "journal.redb"
+rights = "rights.toml"
+
+[matrix.node]
+identity = "identity.key"
+
+[matrix.transport]
+frame_bytes = 1200
+
+[cot]
+cell = "c1"
+
+# Même clé partagée et même `key_id` sur les deux nœuds. L'époque ne se copie ni ne se restaure.
+[transport.encryption]
+mode = "aead_psk"
+key_file = "link.key"
+key_id = 0
+epoch_file = "link.epoch"
+
+# Adresses d'exemple en boucle locale, à remplacer pour deux machines.
+[link]
+neighbor = "{}"
+listen = "127.0.0.1:{listen}"
+remote = "127.0.0.1:{remote}"
+
+# Serveur TAK : remplir puis décommenter (voir le mode d'emploi de mx-node).
+# [tak]
+# connection = "tak-a"
+# address = "tak.example:8089"
+# server_name = "tak.example"
+# authorities = "tak/ca.pem"
+# certificate = "tak/client.pem"
+# key = "tak/client.key"
+# presentation = "mx-a"
+# publish = true
+"#,
+        hex(&key(neighbor).0)
+    )
+}
+
+#[test]
+fn a_trial_of_two_keeps_the_same_configuration_files() {
+    let dir = trial();
+    for (node, neighbor, listen, remote) in [("a", NODE_B, 7400, 7401), ("b", NODE_A, 7401, 7400)] {
+        let written = std::fs::read_to_string(dir.join(node).join("node.toml")).expect("fichier");
+        assert_eq!(
+            written,
+            two_node_configuration(neighbor, listen, remote),
+            "{node}"
+        );
+    }
+}
+
+#[test]
+fn a_trial_takes_two_to_five_nodes_and_two_by_default() {
+    assert_eq!(ChainLength::default(), chain::length(2));
+    for refused in [0, 1, 6, usize::MAX] {
+        let error = ChainLength::try_from(refused).expect_err("refus");
+        assert_eq!(
+            error.to_string(),
+            format!("un essai compte de 2 à 5 nœuds, pas {refused}")
+        );
+    }
+    for accepted in 2..=5 {
+        let dir = chain::trial(accepted);
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .expect("essai")
+            .map(|entry| {
+                entry
+                    .expect("entrée")
+                    .file_name()
+                    .into_string()
+                    .expect("nom")
+            })
+            .collect();
+        names.sort();
+        let mut expected: Vec<_> = chain::NAMES[..accepted].to_vec();
+        expected.push("admin");
+        expected.sort_unstable();
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
+fn a_trial_of_five_shares_one_rights_file_that_covers_every_key() {
+    let dir = chain::trial(5);
+    let file = std::fs::read(dir.join("a/rights.toml")).expect("droits");
+    for node in chain::NAMES {
+        let other = std::fs::read(dir.join(node).join("rights.toml")).expect("droits");
+        assert_eq!(file, other, "{node}");
+    }
+    let rights = Rights::from_file(dir.join("a/rights.toml")).expect("droits");
+    let expected: Vec<Right> = chain::NODES
+        .into_iter()
+        .flat_map(|node| {
+            [
+                Right::Enrolment {
+                    key: key(node),
+                    expires_at: None,
+                },
+                Right::Grant {
+                    key: key(node),
+                    prefix: prefix("c1/obs"),
+                },
+            ]
+        })
+        .collect();
+    assert_eq!(rights.rights(), expected);
+}
+
+#[test]
+fn a_trial_of_five_writes_the_administration_key_in_no_file_of_a_node() {
+    let dir = chain::trial(5);
+    let secret = seed(ADMIN);
+    let written = hex(&secret);
+    let files: Vec<_> = chain::NAMES
+        .into_iter()
+        .flat_map(|node| files_under(&dir.join(node)))
+        .collect();
+    assert_eq!(files.len(), 20);
+    for file in files {
+        let bytes = std::fs::read(&file).expect("lecture");
+        assert!(!bytes.windows(32).any(|w| w == secret), "{file:?}");
+        let text = String::from_utf8_lossy(&bytes).to_lowercase();
+        assert!(!text.contains(&written), "{file:?}");
+    }
+}
+
+/// Les liens écrits dans un `node.toml` : voisin, port d'écoute, port visé.
+fn links(configuration: &Path) -> Vec<(String, u16, u16)> {
+    let text = std::fs::read_to_string(configuration).expect("configuration");
+    let value = |line: &str, name: &str| {
+        let rest = line.strip_prefix(name)?.strip_prefix(" = \"")?;
+        rest.strip_suffix('"').map(str::to_owned)
+    };
+    let port = |address: &str| {
+        let port = address.strip_prefix("127.0.0.1:").expect("boucle locale");
+        port.parse::<u16>().expect("port")
+    };
+    let all =
+        |name: &str| -> Vec<String> { text.lines().filter_map(|line| value(line, name)).collect() };
+    let (listens, remotes) = (all("listen"), all("remote"));
+    all("neighbor")
+        .into_iter()
+        .zip(listens)
+        .zip(remotes)
+        .map(|((neighbor, listen), remote)| (neighbor, port(&listen), port(&remote)))
+        .collect()
+}
+
+#[test]
+fn a_trial_of_five_is_a_chain_with_one_port_for_each_end_of_a_link() {
+    let dir = chain::trial(5);
+    let public: Vec<String> = chain::NODES.iter().map(|&n| hex(&key(n).0)).collect();
+    let mut listening = Vec::new();
+    for (index, node) in chain::NAMES.into_iter().enumerate() {
+        let file = dir.join(node).join("node.toml");
+        Config::from_file(&file).expect("configuration acceptée");
+        let written = links(&file);
+        let neighbors: Vec<usize> = [index.checked_sub(1), Some(index + 1).filter(|&i| i < 5)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let named: Vec<&String> = written.iter().map(|link| &link.0).collect();
+        assert_eq!(
+            named,
+            neighbors.iter().map(|&i| &public[i]).collect::<Vec<_>>(),
+            "{node}"
+        );
+        let text = std::fs::read_to_string(&file).expect("configuration");
+        let header = if neighbors.len() == 1 {
+            "[link]"
+        } else {
+            "[[link]]"
+        };
+        assert_eq!(
+            text.lines().filter(|line| *line == header).count(),
+            neighbors.len(),
+            "{node}"
+        );
+        for (&other, &(_, listen, remote)) in neighbors.iter().zip(&written) {
+            listening.push(listen);
+            let back = links(&dir.join(chain::NAMES[other]).join("node.toml"));
+            let back = back
+                .iter()
+                .find(|link| link.0 == public[index])
+                .expect("retour");
+            assert_eq!((back.1, back.2), (remote, listen), "{node}");
+        }
+    }
+    listening.sort_unstable();
+    listening.dedup();
+    assert_eq!(listening.len(), 8);
 }
