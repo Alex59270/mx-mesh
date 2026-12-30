@@ -345,7 +345,9 @@ fn a_postponed_automatic_restoration_resends_unless_the_host_asked_too() {
         let asked = requests(&restore(&mut engine, 2_600));
         assert_eq!(requests(&receive(&mut engine, op(0), 3_000)), vec![]);
         if host_asks {
+            // Une seconde demande de l'hôte n'efface pas la première.
             assert_eq!(restore(&mut engine, 3_100), Output::default());
+            assert_eq!(restore(&mut engine, 3_200), Output::default());
         }
         let later = requests(&tick(&mut engine, 3_600));
         assert_eq!(later.len(), 1);

@@ -403,9 +403,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`next_deadline`](Self::next_deadline) demande alors tout de suite, relance l'échange avec
     /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne le fait seul que pour un
     /// voisin déclaré en [`LinkKind::Ip`](crate::LinkKind), à la réception d'une opération
-    /// ([`NodeBuilder::neighbor_over`](crate::NodeBuilder::neighbor_over)). Avant le premier `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins
-    /// d'une seconde monotone après la dernière relance de ce voisin, la nouvelle est faite à la
-    /// fin de cette seconde, par le `step` que `next_deadline` demande alors.
+    /// ([`NodeBuilder::neighbor_over`](crate::NodeBuilder::neighbor_over)). Avant le premier
+    /// `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins d'une seconde monotone après
+    /// la dernière relance de ce voisin, la nouvelle est faite à la fin de cette seconde, par le
+    /// `step` que `next_deadline` demande alors.
     ///
     /// `Ok` ne dit pas que le voisin a été joint ni que l'échange aboutira.
     /// [`shutdown`](Self::shutdown) appelé avant le `step` suivant ne relance rien.

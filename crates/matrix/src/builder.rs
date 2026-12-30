@@ -177,9 +177,9 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     }
 
     /// Déclare un voisin joint par le transport, sans dire la nature de son lien : le relais des
-    /// alertes `Flash` et la relance de l'échange y restent éteints. Un appel par voisin, ici ou par
-    /// [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte toute
-    /// trame reçue.
+    /// alertes `Flash` et la relance de l'échange y restent éteints. Un appel par voisin, ici ou
+    /// par [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte
+    /// toute trame reçue.
     #[must_use]
     pub fn neighbor(mut self, neighbor: NodeId) -> Self {
         self.neighbors.push((neighbor, None));
