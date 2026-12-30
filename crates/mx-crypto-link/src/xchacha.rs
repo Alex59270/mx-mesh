@@ -6,9 +6,9 @@
 
 use chacha20poly1305::{AeadInOut, KeyInit, XChaCha20Poly1305};
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 
-use crate::budget::{mx_budget, LinkBudget, Overhead, ReleasedBytes};
+use crate::budget::{mx_budget, LinkBudget, Overhead};
 use crate::keys::KeyError;
 use crate::link::{LinkPeers, LinkStats, OpenError};
 use crate::noise::Entropy;
@@ -158,6 +158,12 @@ impl<T: PacedTransport> XChaChaPskLink<T> {
 }
 
 impl<T: Transport> Transport for XChaChaPskLink<T> {
+    /// Octets de trames mx, comme [`release`](Self::release), à partir de ce que le lien interne
+    /// annonce. Un seul des deux se sert, pas les deux.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.core.poll_released(now)
+    }
+
     /// `Closed` une fois le compteur de 8 o épuisé, et plus rien n'est alors reçu : l'hôte rouvre
     /// un lien, qui tire un autre préfixe. Si le lien interne échoue, le compteur est consommé
     /// quand même.

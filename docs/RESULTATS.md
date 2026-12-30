@@ -5981,3 +5981,74 @@ convergence n'est pas vérifiée : ne pas s'en prévaloir.
 
 La marge de Flash tombe à 2 736 o. Le firmware de mesure n'appelle pas
 `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
+
+## Crédit et budget par voisin dans la façade (`#637`, D-254)
+
+Base `6f26020f`, temps simulé, `cargo test --release`. Les deux bancs sont des essais jetables, non
+versionnés. « Avec crédit » : `link_credit` à 4 trames sur chaque voisin ; « sans » : le défaut.
+
+### Radio saturée
+
+Deux nœuds `matrix`, un `SimLink` par sens : 9,6 kbit/s, file de 4 096 o (au-delà, la trame est
+jetée), 20 ms, sans perte, trames de 200 o, un pas toutes les 10 ms. A écrit d'un coup 400 `state`
+`Routine` de 30 à 49 o, puis pendant 30 s une `obs` à 10 Hz et 15 alertes `Flash` à des instants
+tirés. 12 graines (instants et tailles), observées 10 min. Délai : écriture chez A → publication
+chez B.
+
+| crédit | alertes livrées | médiane | p99 | max |
+|---|---:|---:|---:|---:|
+| sans | 180/180 | 8 040 ms | 54 900 ms | 56 210 ms |
+| 4 trames | 180/180 | 610 ms | 760 ms | 810 ms |
+
+Le gain porte sur le délai, pas sur la livraison : aucune alerte n'est perdue ici, même sans crédit.
+La simulation `mx-sim` qui perdait 84 alertes sur 90 (D-193) coupait la réconciliation, active dans
+la façade ; les deux chiffres ne se comparent pas.
+
+### Engins qui rendent leur trace après une coupure
+
+L'exemple `engins` (PR #702) : deux engins et un poste, liens `XChaCha` sur un fil simulé à débit
+fixé, 50 ms, **file sans borne**, trames de 1 100 o, un pas toutes les 20 ms. Coupure de 10 min,
+position à 10 Hz et trace ; au retour, chaque engin lève une alerte par seconde pendant 140 s. 10
+graines (durées avant et pendant la coupure), 2 800 alertes par ligne. Âge : celui de la position
+courante la plus vieille des deux engins au poste, relevé toutes les 100 ms pendant ces 140 s.
+Toutes les alertes et toute la trace arrivent dans les seize cas.
+
+| kbit/s | position | crédit | alerte méd. | alerte p99 | âge méd. | âge p99 | trace rattrapée (méd.) |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 64 | `Routine` | sans | 34 360 ms | 60 740 ms | 34 300 ms | 60 820 ms | 61,3 s |
+| 64 | `Routine` | 4 | 100 ms | 720 ms | 140 ms | 7 940 ms | 22,4 s |
+| 64 | `Immediate` | sans | 34 460 ms | 60 920 ms | 34 480 ms | 60 900 ms | 61,4 s |
+| 64 | `Immediate` | 4 | 100 ms | 660 ms | 140 ms | 780 ms | 24,6 s |
+| 128 | `Routine` | sans | 100 ms | 21 960 ms | 140 ms | 22 020 ms | 25,7 s |
+| 128 | `Routine` | 4 | 100 ms | 400 ms | 120 ms | 3 940 ms | 12,7 s |
+| 128 | `Immediate` | sans | 100 ms | 22 020 ms | 140 ms | 22 060 ms | 25,8 s |
+| 128 | `Immediate` | 4 | 100 ms | 400 ms | 120 ms | 440 ms | 13,4 s |
+| 256 | `Routine` | sans | 80 ms | 9 740 ms | 100 ms | 9 620 ms | 12,9 s |
+| 256 | `Routine` | 4 | 80 ms | 220 ms | 100 ms | 1 680 ms | 6,2 s |
+| 256 | `Immediate` | sans | 80 ms | 9 760 ms | 100 ms | 9 600 ms | 12,9 s |
+| 256 | `Immediate` | 4 | 80 ms | 240 ms | 100 ms | 280 ms | 6,4 s |
+| 384 | `Routine` | sans | 80 ms | 4 720 ms | 100 ms | 4 920 ms | 7,3 s |
+| 384 | `Routine` | 4 | 80 ms | 180 ms | 100 ms | 820 ms | 3,8 s |
+| 384 | `Immediate` | sans | 80 ms | 4 740 ms | 100 ms | 4 920 ms | 7,3 s |
+| 384 | `Immediate` | 4 | 80 ms | 160 ms | 100 ms | 200 ms | 3,9 s |
+
+- Le crédit aide la position, en `Routine` comme en `Immediate`. Avec lui, `Immediate` abaisse
+  encore le p99 de l'âge (7 940 → 780 ms à 64 kbit/s) ; sans lui, la priorité ne change rien, tout
+  faisant la queue sur le fil.
+- La première position de moins de 5 s arrive en 0,3 s au plus dans les seize cas, crédit ou non.
+  Jusque-là l'âge vaut la durée de la coupure : le maximum n'est pas publié.
+- La trace est rattrapée deux à trois fois plus tôt avec crédit. La cause n'a pas été cherchée.
+- Le fil simulé ne jette rien : une radio à file bornée n'est pas couverte par ce banc.
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine, même arbre.
+
+| classe 0 | `6f26020f` | avec `#637` | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 446 928 | 446 928 | 0 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
+Le moteur ne change pas, et le firmware de mesure n'embarque pas la façade.

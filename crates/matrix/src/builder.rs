@@ -9,9 +9,10 @@ use mx_ports::{Adapter, Destination, Frame, LocalWrite, Store, StoreError, Trans
 use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 use mx_store_mem::MemStore;
 
+use crate::config::FRAME_BYTES;
 use crate::identity;
-use crate::node::{Node, Notice};
-use crate::NodeConfig;
+use crate::node::{NeighborSetup, Node, Notice};
+use crate::{FrameBudget, NodeConfig};
 
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
 /// type n'existe.
@@ -59,8 +60,18 @@ pub enum BuildError {
     IdentityLength { path: PathBuf },
     #[error("voisin déclaré deux fois : {0:?}")]
     DuplicateNeighbor(NodeId),
-    #[error("relais réglé pour un voisin non déclaré : {0:?}")]
+    #[error("réglage d'un voisin non déclaré : {0:?}")]
     UnknownNeighbor(NodeId),
+    #[error(
+        "budget de trame {} du voisin {neighbor:?} hors de {}..={}",
+        .budget.0,
+        FRAME_BYTES.start(),
+        FRAME_BYTES.end()
+    )]
+    FrameBudgetOutOfBounds {
+        neighbor: NodeId,
+        budget: FrameBudget,
+    },
     #[error("journal illisible : {0}")]
     Store(#[from] StoreError),
     #[error("opération de registre {op:?} du journal refusée : {cause}")]
@@ -98,6 +109,10 @@ pub struct NodeBuilder<A = Missing, T = Missing, S = MemStore> {
     neighbors: Vec<(NodeId, Option<LinkKind>)>,
     /// Relais réglés par [`NodeBuilder::flash_relay`], prioritaires sur `neighbors`.
     forced_relays: BTreeMap<NodeId, bool>,
+    /// Budgets réglés par [`NodeBuilder::frame_budget`].
+    frame_budgets: BTreeMap<NodeId, FrameBudget>,
+    /// Crédits réglés par [`NodeBuilder::link_credit`].
+    link_credits: BTreeMap<NodeId, NonZeroUsize>,
 }
 
 impl<A, T, S> core::fmt::Debug for NodeBuilder<A, T, S> {
@@ -119,6 +134,8 @@ impl NodeBuilder {
             registry: None,
             neighbors: Vec::new(),
             forced_relays: BTreeMap::new(),
+            frame_budgets: BTreeMap::new(),
+            link_credits: BTreeMap::new(),
         }
     }
 }
@@ -135,6 +152,8 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            frame_budgets: self.frame_budgets,
+            link_credits: self.link_credits,
         }
     }
 
@@ -149,6 +168,8 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            frame_budgets: self.frame_budgets,
+            link_credits: self.link_credits,
         }
     }
 
@@ -166,6 +187,8 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            frame_budgets: self.frame_budgets,
+            link_credits: self.link_credits,
         }
     }
 
@@ -208,6 +231,28 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     #[must_use]
     pub fn flash_relay(mut self, neighbor: NodeId, relay: bool) -> Self {
         self.forced_relays.insert(neighbor, relay);
+        self
+    }
+
+    /// Budget de trame vers `neighbor`, en octets de mx, à la place de `transport.frame_bytes` :
+    /// la taille que son lien porte. Le voisin peut être déclaré avant ou après cet appel ; le
+    /// dernier appel pour un voisin l'emporte. [`build`](Self::build) refuse un voisin jamais
+    /// déclaré et un budget hors de 200..=65 535. Une écriture trop grande pour un lien n'y part
+    /// pas.
+    #[must_use]
+    pub fn frame_budget(mut self, neighbor: NodeId, budget: FrameBudget) -> Self {
+        self.frame_budgets.insert(neighbor, budget);
+        self
+    }
+
+    /// Borne les octets émis vers `neighbor` et pas encore écoulés à `frames` trames de son
+    /// budget. Sans cet appel, aucune borne. **À n'activer que sur un lien qui annonce ses octets**
+    /// ([`Transport::poll_released`]) : sur un autre, le lien se bloque sans erreur une fois le
+    /// crédit dépensé. Le voisin peut être déclaré avant ou après cet appel ; le dernier appel
+    /// pour un voisin l'emporte. [`build`](Self::build) refuse un voisin jamais déclaré.
+    #[must_use]
+    pub fn link_credit(mut self, neighbor: NodeId, frames: NonZeroUsize) -> Self {
+        self.link_credits.insert(neighbor, frames);
         self
     }
 }
@@ -254,6 +299,27 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
                 .ok_or(BuildError::UnknownNeighbor(id))?;
             *relay = forced;
         }
+        let mut settings = self.frame_budgets.keys().chain(self.link_credits.keys());
+        if let Some(id) = settings.find(|id| !neighbors.iter().any(|(n, ..)| n == *id)) {
+            return Err(BuildError::UnknownNeighbor(*id));
+        }
+        if let Some((&neighbor, &budget)) = self
+            .frame_budgets
+            .iter()
+            .find(|(_, budget)| !FRAME_BYTES.contains(&budget.0))
+        {
+            return Err(BuildError::FrameBudgetOutOfBounds { neighbor, budget });
+        }
+        let neighbors: Vec<NeighborSetup> = neighbors
+            .into_iter()
+            .map(|(id, relay, restore)| NeighborSetup {
+                id,
+                relay,
+                restore,
+                budget: self.frame_budgets.get(&id).copied(),
+                credit: self.link_credits.get(&id).copied(),
+            })
+            .collect();
         let notices = replay(&self.store, &mut registry)?;
         let mut config = self.config.engine();
         // La façade laisse au plus une trame différée par voisin : une place chacun, pour que le

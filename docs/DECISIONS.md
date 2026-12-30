@@ -4812,7 +4812,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
-- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196 et D-202
+- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196, D-202 et D-254
 - **Contexte** : deux défauts de sortie moteur étaient masqués jusqu'ici :
   1. `Event::LocalWrite` mettait en file sans flusher ni armer `next_deadline` : sur un hôte réel
      réveillé par `next_deadline`, une écriture `Flash` attendait le prochain `Tick` (30 s par
@@ -4934,7 +4934,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-196 : `mx-transport-udp` : une socket par lien, `LinkReady` au débit déclaré ; découpage de la tranche 8 et `turmoil` écarté
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-133, D-153 et D-193
+  l'utilisateur) ; complète D-133, D-153 et D-193 ; complétée par
+  D-254
 - **Contexte** : le port `Transport` rend un `NodeId` avec chaque trame, alors qu'UDP ne donne
   qu'une adresse. Le noyau accepte un datagramme aussitôt : UDP ne dit jamais quand une trame a
   fini de partir, donc `Event::LinkReady` n'a pas de source. La façade `matrix`, qui portera la
@@ -5023,7 +5024,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-198 : budget mx utile calculé à l'ouverture du lien, refus sous 200 o, 1 232 o par défaut sur IP
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226
+  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226 et D-254
 - **Contexte** : un accusé de garde plein (168 o) ou une trame de réconciliation pleine (160 o) est
   écarté sans erreur dès que le budget passe sous sa taille ; 200 o est le minimum de D-046. Sur
   IPv6 (MTU de 1 280 o), une trame de 1 200 o fragmente dès que s'ajoutent le chiffrement et
@@ -6776,3 +6777,25 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le format sur le fil ne change pas.
 - **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
   écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.
+
+## D-254 : un lien annonce à la façade les octets qu'il a émis
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur, `#637`) ; complète D-193, D-196 et
+  D-198 ; ajout au port `Transport` au titre de D-051
+- **Contexte** : le moteur borne les octets en vol quand un lien lui dit ce qu'il a émis
+  (`Event::LinkReady`). La façade garde le transport pour elle et le port ne sait pas le dire : le
+  crédit y est donc coupé, et le budget de trame est le même pour tous les voisins.
+- **Décision** :
+  - le port `Transport` gagne `poll_released(now)`, qui rend un voisin et le nombre d'octets de
+    trames mx émis pour lui depuis l'appel précédent, surcoûts déduits ; rien par défaut ;
+  - la façade l'interroge à chaque pas et en fait des `LinkReady` ;
+  - le crédit reste coupé par défaut. L'hôte l'active voisin par voisin, seulement sur un lien qui
+    annonce ses octets ; il règle de même le budget de trame de chaque voisin ;
+  - un transport qui en enveloppe un autre transmet l'annonce ; toute trame remise finit par être
+    comptée, refusée ou perdue comprise.
+- **Alternatives écartées** : un appel fait par l'hôte (chacun devrait partager le transport avec la
+  façade, et l'oublier bloque le lien) ; régler seulement le budget par voisin (une radio saturée
+  continue de perdre des alertes).
+- **Conséquences** : un transport existant reste valable sans changement. Activer le crédit sur un
+  lien qui n'annonce rien le bloque : le mode d'emploi le dit. Sur un réseau IP sans débit déclaré,
+  rien ne change. Aucun octet du format ne change.
+- **On y revient si** : un lien réel n'annonce pas ses octets de façon fiable.

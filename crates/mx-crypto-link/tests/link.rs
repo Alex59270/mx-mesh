@@ -522,3 +522,17 @@ fn debug_shows_neither_the_key_nor_a_subkey() {
         assert!(!shown.contains(secret), "{shown}");
     }
 }
+
+#[test]
+fn poll_released_names_the_neighbor_in_mx_bytes() {
+    let (mut a, wire) = open(B, A, &mut Epochs::default());
+    sealed(&mut a, &wire, A, &[0; 100]);
+    assert_eq!(a.poll_released(Millis(0)), None);
+    wire.0.borrow_mut().drained = 125;
+    assert_eq!(a.poll_released(Millis(0)), Some((A, ReleasedBytes(100))));
+    // Refusée avant le lien interne, qui n'en annonce rien.
+    let frame = Frame { bytes: vec![0; 7] };
+    assert!(a.send(&Destination::Peer(C), frame).is_err());
+    assert_eq!(a.poll_released(Millis(0)), Some((A, ReleasedBytes(7))));
+    assert_eq!(a.poll_released(Millis(0)), None);
+}

@@ -5,9 +5,11 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
+use mx_ports::{
+    Destination, Frame, LinkChange, ReleasedBytes, SessionTransport, Transport, TransportError,
+};
 
-use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
+use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead};
 use crate::credit::Credit;
 use crate::frame::{DataFrame, Keys, Opened, MAX_CLEAR, OVERHEAD};
 use crate::handshake::{
@@ -121,6 +123,8 @@ pub struct NoiseLink<T, E> {
     /// Compteurs de la session de lien épuisés.
     exhausted: bool,
     credit: Credit,
+    /// Le crédit est rendu par `poll_released` : rien n'en est plus oublié.
+    announcing: bool,
     stats: LinkStats,
 }
 
@@ -160,6 +164,7 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
             more: false,
             exhausted: false,
             credit: Credit::default(),
+            announcing: false,
             stats: LinkStats::default(),
         })
     }
@@ -201,9 +206,14 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// jusque-là ne seront plus rendus par [`release`](Self::release), le crédit du moteur
     /// repartant au maximum à `LinkUp`. Pour la même raison le lien interne compte aussi ce qu'il
     /// perd, comme le demande [`PacedTransport::released`].
+    ///
+    /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne peut pas
+    /// relayer un remplacement, la façade `matrix`, reste ainsi débloqué.
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
         let event = self.events.pop_front()?;
-        self.credit.forget();
+        if !self.announcing {
+            self.credit.forget();
+        }
         Some(event)
     }
 
@@ -393,6 +403,20 @@ impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
 }
 
 impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
+    /// Comme [`release`](Self::release), à partir de ce que le lien interne annonce, mais les
+    /// octets remis avant un remplacement sont annoncés aussi : un moteur qui l'a relayé plafonne
+    /// ce trop-rendu à son crédit. Le premier appel doit précéder le premier retrait
+    /// d'événement. Un seul des deux se sert, pas les deux.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.announcing = true;
+        let drained = self
+            .inner
+            .poll_released(now)
+            .map_or(0, |(_, bytes)| bytes.0);
+        let bytes = self.credit.release(drained);
+        (bytes > 0).then_some((self.neighbor, ReleasedBytes(bytes)))
+    }
+
     /// `Unreachable` sans session de lien établie, sans rien mettre en file. `Closed` une fois les
     /// compteurs de la session de lien épuisés : le lien n'émet ni ne lit plus rien, et l'hôte le
     /// rouvre.

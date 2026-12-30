@@ -5,7 +5,7 @@ use mx_core::Millis;
 use mx_engine::{EngineConfig, FrameBudget};
 use serde::Deserialize;
 
-const FRAME_BYTES: core::ops::RangeInclusive<usize> = 200..=65_535;
+pub(crate) const FRAME_BYTES: core::ops::RangeInclusive<usize> = 200..=65_535;
 const RESEND_MIN_MS: core::ops::RangeInclusive<u64> = 100..=120_000;
 const RESEND_MAX_BACKOFF: core::ops::RangeInclusive<u64> = 1..=1_000;
 const UNVERIFIED_WAIT_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();

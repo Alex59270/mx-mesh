@@ -35,6 +35,12 @@ impl<T> Group<T> {
 }
 
 impl<T: Transport> Transport for Group<T> {
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.links
+            .iter_mut()
+            .find_map(|(_, link)| link.poll_released(now))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         if let Destination::Peer(peer) = to {
             if let Some((_, link)) = self.links.iter_mut().find(|(id, _)| id == peer) {

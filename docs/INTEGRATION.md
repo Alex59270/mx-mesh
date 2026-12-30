@@ -270,7 +270,8 @@ rustflags = [
   le transport signale la fin de sérialisation ou de transmission par `Event::LinkReady { link,
   bytes: ReleasedBytes, now }`, qui recharge le crédit et libère les trames suivantes depuis
   `LinkScheduler` (où `Flash` passe devant `Routine` et les `obs` continuent de se fusionner en
-  place). Un transport sans `LinkReady` règle `link_credit_frames = None`.
+  place). Un transport sans `LinkReady` règle `link_credit_frames = None`. Sous la façade
+  `matrix`, le crédit est coupé et s'active voisin par voisin (§5, « Débit, budget et crédit »).
 
 - `admission.verif_budget` est le seau des vérifications de signature du nœud, en temps monotone
   (`HostTime::monotonic`) : plein à la création, il rend `per_second` vérifications par seconde,
@@ -590,6 +591,8 @@ let mut node = NodeBuilder::new(config)
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
 | `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non ; `Ip` allume aussi la relance sur réception (§7) |
 | `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
+| `frame_budget(NodeId, FrameBudget)` | non | budget de trame de ce voisin, à la place de `transport.frame_bytes` (§5, « Débit, budget et crédit ») |
+| `link_credit(NodeId, NonZeroUsize)` | non | borne les octets en vol vers ce voisin ; **seulement sur un lien qui les annonce** (même section) |
 | `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
 
@@ -597,7 +600,8 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; `flash_relay` vise un voisin jamais déclaré ; le journal ne se lit pas (un
+est déclaré deux fois ; `flash_relay`, `frame_budget` ou `link_credit` vise un voisin jamais
+déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
 journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
 par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
@@ -626,6 +630,7 @@ transmise aux voisins : seul ce qui est au journal l'est (§11).
 ```text
 fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError>;
 fn poll_recv(&mut self) -> Option<(NodeId, Frame)>;
+fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)>;  // `None` par défaut
 ```
 
 - Le `NodeId` d'un nœud est sa clé publique : `NodeId(cle_publique.0)`. Vous la connaissez à la
@@ -636,6 +641,37 @@ fn poll_recv(&mut self) -> Option<(NodeId, Frame)>;
 - Une trame d'un `NodeId` non déclaré par `neighbor` est écartée (`Notice::UnknownPeer`).
 - `send` reçoit `Destination::Peer(id)` ; la façade n'émet pas vers d'autres que les voisins
   déclarés.
+
+### Débit, budget et crédit par voisin
+
+Sur un lien lent, une file qui se remplit dans votre transport fait attendre les alertes derrière le
+reste, ou les perd. Le crédit borne les octets émis et pas encore écoulés : ce qui attend reste dans
+le moteur, où `Flash` passe devant et les `obs` se fusionnent. **Il est coupé par défaut.**
+
+```rust,ignore
+let udp = UdpTransport::bind(ici, la_bas, voisin)?
+    .with_rate(BitsPerSecond(NonZeroU64::new(64_000).ok_or("débit")?));
+let node = NodeBuilder::new(config)
+    // …
+    .transport(udp)
+    .neighbor_over(voisin, LinkKind::Radio)
+    .frame_budget(voisin, FrameBudget(200))           // la taille que ce lien porte
+    .link_credit(voisin, NonZeroUsize::new(4).ok_or("crédit")?) // 4 trames en vol
+    .build()?;
+```
+
+- **Le débit** se déclare au transport (`with_rate` en UDP, `LinkConfig::rate` en Zenoh) ; un
+  transport à vous l'implémente par `poll_released`, qui rend un voisin et les octets de trames mx
+  émis pour lui depuis l'appel précédent, surcoûts déduits, jusqu'à `None`.
+- **N'activez le crédit que sur un voisin dont le lien annonce ses octets.** Sinon le lien se bloque
+  sans erreur une fois le crédit dépensé. UDP et Zenoh sans débit déclaré n'annoncent rien.
+- Toute trame remise à `send` doit finir par être annoncée, **refusée ou perdue comprise**.
+- Un transport qui en enveloppe un autre doit transmettre `poll_released`, sinon la façade ne voit
+  rien. `ExternalLink`, `AeadPskLink`, `XChaChaPskLink` et `NoiseLink` le font ; le lien interne
+  doit l'implémenter lui aussi, `PacedTransport::released` ne suffit pas. Sous la façade, ne
+  rappelez pas `release` vous-même : les deux vident le même compteur.
+- `next_deadline` n'annonce pas le retour du crédit : appelez `step` à période courte (10 à 100 ms).
+- À `shutdown`, ce que le crédit retient n'est pas émis, alertes comprises.
 
 `Node` est générique (`Node<A, T, S = MemStore>`) : adaptateur, transport et journal font partie
 de son type, et `.store()` le change.
@@ -1505,7 +1541,9 @@ remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n
 applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
 appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
 (`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
-règle ni le `LinkUp` anticipé ni les remplacements.
+règle ni le `LinkUp` anticipé ni les remplacements. Pour le crédit seul, `poll_released` de
+`NoiseLink` annonce aussi les octets d'avant un remplacement : la façade, qui ne le relaie pas, ne
+reste pas bloquée.
 
 À chaque tour de boucle :
 

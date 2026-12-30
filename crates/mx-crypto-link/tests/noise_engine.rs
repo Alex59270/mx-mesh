@@ -82,6 +82,11 @@ impl Transport for Air {
         let (from, bytes) = self.0.borrow_mut().incoming.pop_front()?;
         Some((from, Frame { bytes }))
     }
+
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let bytes = self.released(now);
+        (bytes.0 > 0).then_some((NodeId([0; 32]), bytes))
+    }
 }
 
 impl PacedTransport for Air {
@@ -158,6 +163,8 @@ struct Node<T: PacedTransport = Air> {
     neighbor: NodeId,
     /// Relayer un remplacement en `LinkDown` puis `LinkUp`.
     relays: bool,
+    /// Rendre le crédit par `poll_released`, comme la façade, et non par `release`.
+    announces: bool,
     up: bool,
     now: u64,
     /// Chaque événement du lien, avec son instant.
@@ -191,6 +198,7 @@ impl<T: PacedTransport> Node<T> {
             air,
             neighbor: id(1 - side),
             relays,
+            announces: false,
             up: false,
             now: 0,
             events: Vec::new(),
@@ -282,7 +290,12 @@ impl<T: PacedTransport> Node<T> {
         self.relay_events(now)?;
         self.link.poll(Millis(now))?;
         self.handle(Event::Tick { now: host(now) })?;
-        let bytes = self.link.release(Millis(now));
+        let bytes = if self.announces {
+            let announced = self.link.poll_released(Millis(now));
+            announced.map_or(ReleasedBytes(0), |(_, bytes)| bytes)
+        } else {
+            self.link.release(Millis(now))
+        };
         if bytes.0 > 0 {
             self.handle(Event::LinkReady {
                 link: LINK,
@@ -497,7 +510,11 @@ fn queued_at_replacement(
     config: &EngineConfig,
     relays: bool,
 ) -> AppResult<(Net, Vec<Vec<u8>>, usize)> {
-    let mut net = Net::new(config, Some(SLOW), relays)?;
+    queued_in(Net::new(config, Some(SLOW), relays)?)
+}
+
+/// [`queued_at_replacement`] sur un réseau déjà assemblé.
+fn queued_in(mut net: Net) -> AppResult<(Net, Vec<Vec<u8>>, usize)> {
     net.run(35_000)?;
     let mut values = Vec::new();
     for n in 0..30 {
@@ -725,5 +742,40 @@ fn a_value_lost_in_a_frame_of_the_replaced_session_is_caught_up_by_the_engine() 
     assert_ne!(net.nodes[0].link.session(), Some(old));
     net.run(300_000)?;
     assert_eq!(net.arrived(&[value]), 1);
+    Ok(())
+}
+
+/// Un hôte de la façade ne relaie aucun remplacement : ce que `poll_released` annonce ne doit
+/// rien oublier, sinon le lien reste bloqué.
+#[test]
+fn announced_bytes_leave_no_link_blocked_by_an_unrelayed_replacement() -> AppResult<()> {
+    let mut net = Net::new(&EngineConfig::class_0(), Some(SLOW), false)?;
+    for node in &mut net.nodes {
+        node.announces = true;
+    }
+    let (mut net, values, _) = queued_in(net)?;
+    net.run(1_800_000)?;
+    let mut after = Vec::new();
+    for n in 0..5 {
+        after.push(net.write(0, &format!("apres{n}"), Priority::Flash, 400)?);
+        net.run(2_000)?;
+    }
+    net.run(600_000)?;
+    assert_eq!(net.arrived(&values), values.len());
+    assert_eq!(net.arrived(&after), after.len());
+    Ok(())
+}
+
+#[test]
+fn a_frame_refused_without_a_session_is_announced() -> AppResult<()> {
+    let air = Air::default();
+    let mut link = link(0, &air, 1, INNER_BUDGET)?;
+    let frame = Frame { bytes: vec![0; 12] };
+    assert!(link.send(&Destination::Peer(id(1)), frame).is_err());
+    assert_eq!(
+        link.poll_released(Millis(0)),
+        Some((id(1), ReleasedBytes(12)))
+    );
+    assert_eq!(link.poll_released(Millis(0)), None);
     Ok(())
 }

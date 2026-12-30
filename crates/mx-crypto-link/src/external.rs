@@ -1,9 +1,9 @@
 use alloc::string::String;
 
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 
-use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
+use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead};
 use crate::pace::PacedTransport;
 
 /// Pourquoi le lien est laissé à une autre protection. Jamais vide ni fait d'espaces seuls.
@@ -77,6 +77,10 @@ impl<T: PacedTransport> ExternalLink<T> {
 }
 
 impl<T: Transport> Transport for ExternalLink<T> {
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.inner.poll_released(now)
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         self.inner.send(to, frame)
     }
