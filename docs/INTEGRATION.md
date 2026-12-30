@@ -1475,8 +1475,9 @@ M-1).
 `Ok`, aucun événement ne le signale.
 
 1. **Relayer TOUT remplacement de session de lien (`Replaced`) au moteur en `LinkDown` puis
-   `LinkUp`.** Au retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
-   par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
+   `LinkUp`.** Au retrait d'un tel événement (`NoiseLink::poll_event`), les octets mx remis avant ne
+   sont plus rendus par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`. Un
+   renouvellement (`Renewed`) fait exception, voir le tableau plus bas.
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
 
