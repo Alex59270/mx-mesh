@@ -63,7 +63,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
-| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; ouverte, suivie par `#521` | 6 |
+| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; première partie livrée, ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
@@ -74,6 +74,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-40 | En XChaCha20-Poly1305, au-delà de 68 ouvertures du voisin sous une même clé, des trames enregistrées peuvent être acceptées de nouveau | moyenne | nouvelle (`#471`, 2026-12-28) ; **acceptée** (D-227) | 8 |
 | L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 | L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
+| L-43 | Après une révocation connue, des écritures locales et des réceptions relisent l'historique de leur entité | faible | nouvelle (`#521`, 2026-12-30) ; **acceptée** | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -908,10 +909,11 @@ graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 é
 Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en
 désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines
 convergent, et aucun nœud ne la publie là où plus aucun ne l'a. Aucune écriture d'après l'horizon
-ne reste visible à la fin. **Statut
-(2026-12-27) : ouverte, suivie par `#521` ; solution à valider par l'utilisateur.** `#521`
-bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors partition simultanée »
-(D-246).
+ne reste visible à la fin. **Statut (2026-12-30) : ouverte, suivie par `#521`.** Première partie
+livrée : un nœud qui connaît la révocation ne cite plus d'écriture retirée ni bloquée, et n'envoie
+plus une écriture bloquée (D-234, D-252). Reste à faire : redonner et ranger l'écriture retirée dont
+dépend une écriture valide ; d'ici là, le cas ci-dessus demeure. `#521` bloque la tranche 9a ; d'ici
+là, la révocation se présente « garantie hors partition simultanée » (D-246).
 
 ---
 
@@ -1152,6 +1154,32 @@ redémarrage) ; si une fonction publique est nécessaire, sa forme est soumise a
 le code.**
 
 ---
+
+## L-43 : après une révocation, des écritures et des réceptions relisent l'historique (#521)
+
+**Constat.** Pour ne plus citer une écriture retirée ou bloquée (D-234), le moteur retient, pour
+chaque entité, ce qu'une écriture locale peut citer : 1 024 entités au plus par défaut, ou le nombre
+réglé par `state_cache_capacity`. Une entité absente de cet état est relue en entier. Un nœud qui ne
+connaît aucune révocation n'est pas concerné.
+
+**Mesuré** (poste de travail, seul calcul en cours, trois séries, médianes ; `main` à `1dcd8a0d`) :
+
+| Écriture locale, après une révocation connue | `main` | avec `#521` |
+|---|---|---|
+| première sur une entité de 10 000 écritures, une fois par entité | 43 à 56 µs | 3,1 à 9,8 ms |
+| plus de 1 024 entités à tour de rôle, 100 écritures chacune | 41 µs | 88 à 95 µs (aucune retirée), 134 à 136 µs (une retirée) |
+| plus de 1 024 entités à tour de rôle, 1 000 écritures chacune | 41 à 43 µs | 438 à 445 µs (aucune retirée), 1,02 à 1,04 ms (une retirée) |
+
+**Conséquence.** Le coût suit la longueur de l'historique. Des réceptions le relisent aussi : un
+ajout bloqué, une suppression qui en efface un, la première écriture d'une entité absente de l'état
+retenu. Pendant un recalcul, ou jusqu'au redémarrage quand la liste des bloquées déborde, tout ajout
+et toute suppression d'un ensemble ou d'un dictionnaire le relisent. Ces cas-là ne sont pas mesurés
+en temps. Sur un registre, hors de ces cas, la première réception passe de 60 à 108 µs à 60 à
+124 µs, et les suivantes restent entre 58 et 66 µs.
+
+**Traitement.** Acceptée. Un hôte qui écrit plus de 1 024 entités à tour de rôle peut relever
+`state_cache_capacity`, au prix de la mémoire ; ce réglage borne aussi, au même nombre, les états
+fusionnés gardés en mémoire.
 
 ## Ce qui résiste
 

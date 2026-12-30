@@ -527,7 +527,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-028 : horizon de révocation
 
 - **Statut** : acceptée (questions/01, Q5) ; précisée par D-138 ; complétée par D-153, D-164,
-  D-174 et D-175
+  D-174 et D-175 ; amendée par D-234
 - **Contexte** : une clé capturée peut signer des opérations antidatées : l'HLC n'est pas
   une preuve de date. La règle doit donner le même résultat sur tous les nœuds, quel que soit
   l'ordre de réception.
@@ -3074,7 +3074,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-138 : révocation à horizon en tranche 4 : `obs` sans valeur après retrait, aucun relais d'écriture révoquée
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-028 ; complétée par
-  D-151 et D-160 ; amendée par D-162
+  D-151 et D-160 ; amendée par D-162 et D-234
 - **Contexte** : le recalcul après révocation (D-028) arrive en tranche 4. Le store mémoire ne
   garde que la dernière `obs` par entité (D-007, #191) : si son auteur est révoqué au-delà de son
   horizon, l'`obs` honnête précédente n'existe plus. Par ailleurs, `answer` renvoie des
@@ -3095,7 +3095,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-139 : ensembles et maps `state` : l'ajout gagne
 
-- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-061
+- **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; précise D-061 ; amendée par D-252
 - **Contexte** : un ajout et une suppression concurrents du même élément se rencontrent à la
   reconnexion. Dans l'architecture hybride (opérations pures adossées au DAG), le DAG est le
   contexte causal : aucune métadonnée de causalité ne voyage en plus.
@@ -4092,7 +4092,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-177 : équivoque (`#89`) : preuve auto-portante, `Action::Equivocation`, plafond de têtes et mesures de clôture 5b
 
 - **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
-  D-118 et D-161
+  D-118 et D-161 ; amendée par D-252
 - **Contexte** : la détection d'équivoque de la tranche 3 (D-118) ne regarde que les têtes
   courantes et dépend de l'ordre d'arrivée (relevé sur `#90`). De plus, deux opérations signées
   pèsent environ 300 à 400 o et ne tiennent pas dans une trame palier 1 de 200 o. Enfin, aucun
@@ -6107,6 +6107,45 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   trois. On y revient si les essais ne trouvent rien que la lecture n'ait vu, ou si un modèle moins
   cher trouve autant de défauts sur nos cas réels.
 
+## D-234 : une écriture retirée est redonnée quand une écriture valide en dépend
+
+- **Statut** : acceptée (2026-12-29, choix de l'utilisateur, `#521`) ; amende D-028 et D-138 ;
+  complétée par D-252
+- **Contexte** : après une révocation à horizon, une écriture honnête posée sur une écriture retirée
+  n'atteint pas un nœud qui était coupé et n'a jamais reçu la retirée : il garde une ancienne
+  valeur. Simulé (S3) : 11 graines sur 30 convergent.
+- **Décision** :
+  - une écriture retirée par un horizon reste exclue de toute valeur publiée sur un nœud qui connaît
+    cet horizon ;
+  - elle n'est donnée qu'en réponse à un voisin qui la demande, et seulement si une écriture valide
+    et transmissible en descend ; ni le relais ni la réconciliation ne l'envoient d'eux-mêmes ;
+  - elle n'est donnée qu'à un voisin dont la dernière empreinte de registre connue égale la nôtre ;
+  - le receveur la garde à part, en nombre borné, et ne la range qu'avec l'écriture valide et
+    autorisée qui en dépend ; il ne l'applique jamais ;
+  - un nœud informé ne cite plus une tête retirée ; il cite toujours une écriture valide, même posée
+    sur une retirée, sauf si elle est bloquée ;
+  - une écriture est bloquée si plus de 12 écritures retirées la séparent des écritures valides les
+    plus proches, toutes branches additionnées, ou si elle descend d'une écriture bloquée : elle
+    n'est ni citée ni envoyée, et l'hôte en est averti.
+- **Alternatives écartées** : limite à 8 (perd les piles de 9 à 11, même trafic) ; limite à 15 (gain
+  négligeable, une seule place libre sur 16) ; ne compter que les enfants d'un auteur non révoqué
+  (perd une écriture honnête) ; donner à tout voisin (une retirée redevient publiée chez un nœud qui
+  ignore la révocation).
+- **Conséquences** :
+  - un nœud coupé peut ne pas recevoir une écriture honnête posée sur une plus longue pile ;
+  - tant que deux registres diffèrent, le parent retiré n'est pas donné et l'écriture qui en dépend
+    attend, sans avertissement ;
+  - une petite carte ne redonne pas l'écriture retirée d'un autre : si elle est la seule voisine, sa
+    propre écriture posée dessus attend un autre voisin ;
+  - un nœud d'une version antérieure refuse l'écriture retirée qu'il a demandée, et peut la
+    redemander à chaque réconciliation ;
+  - une clé révoquée peut encore, en antidatant sous l'horizon, faire ranger au plus 12 retirées par
+    écriture ;
+  - si une révocation est oubliée (L-33), les retirées rangées redeviennent visibles ;
+  - aucun format de trame ne change.
+- **On y revient si** le dépassement des 12 écritures retirées est signalé hors d'un essai à clé
+  capturée, ou quand `#489` (tampon à 128 places) est livré.
+
 ## D-235 : le journal enlève l'observation retirée par une révocation
 
 - **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-156 ; met à jour L-16 ;
@@ -6430,6 +6469,48 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   ne change.
 - **On y revient si** : une mesure montre qu'un gardien encore valide ne reçoit pas une opération
   jugée arrêtée alors que son accusé l'aurait sécurisée, ou si #625 change la règle d'arrêt.
+
+## D-252 : une écriture bloquée n'accuse personne et ne résiste pas à une suppression
+
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur, `#521`) ; complète D-234 ; amende D-139
+  et D-177
+- **Contexte** : une écriture valide placée derrière plus de 12 écritures retirées est bloquée : ni
+  citée, ni envoyée (D-234). Une écriture bloquée peut donner une alerte de contradiction à tort, et
+  une suppression qui n'en descend pas ne l'efface pas.
+- **Décision** :
+  - une écriture bloquée ne sert jamais de moitié à une alerte de contradiction ;
+  - une suppression non bloquée efface aussi, pour le même élément, les ajouts bloqués dont la date
+    est antérieure à la sienne ;
+  - l'hôte reçoit un événement qui nomme l'objet, l'écriture et son auteur ; dans un ensemble ou un
+    dictionnaire, cette écriture est à refaire. Le nœud ne la refait pas lui-même ;
+  - retirer une clé vise tous ses éléments ;
+  - l'alerte de contradiction est jugée à la seule arrivée de l'écriture ;
+  - « bloquée » se calcule à partir du journal et des retraits connus : deux nœuds qui ont les mêmes
+    trouvent le même résultat.
+- **Alternatives écartées** : refaire l'écriture sans ordre de l'hôte (un élément supprimé ailleurs
+  peut réapparaître) ; relever la limite (un appareil capturé peut toujours la dépasser) ; masquer
+  l'écriture bloquée partout (perd une écriture honnête dont l'auteur a disparu).
+- **Conséquences** :
+  - **prix, contradictions** : une contradiction réelle cachée derrière plus de 12 écritures
+    retirées n'est plus signalée. Simulé : 427 contradictions réelles sur
+    1 494 ne sont signalées par aucun nœud, contre 23 sans cette
+    décision. Le tirage les place exprès derrière de telles piles : ce n'est pas une fréquence
+    réelle ;
+  - **prix, ajouts** : un ajout bloqué concurrent d'une suppression est perdu, exception à l'ajout
+    gagnant. Simulé sur 2 000 histoires construites pour ce cas : 264 ajouts perdus
+    dans 184 histoires, sans qu'aucune suppression les ait vus. L'hôte apprend
+    quelle écriture est à refaire ;
+  - une suppression elle-même bloquée n'efface pas les ajouts bloqués : ils restent dans la valeur
+    (10 ajouts dans 10 des 2 000 histoires) ;
+  - si l'administrateur qui a signé le retrait est lui-même révoqué à une date d'avant ce retrait,
+    un élément effacé par cette règle réapparaît, et une contradiction restée tue n'est pas signalée
+    après coup ;
+  - à date égale, l'ajout bloqué est gardé : seule une suppression de date strictement postérieure
+    l'efface ;
+  - une alerte émise par un nœud qui ignorait encore le retrait peut être fausse, et n'est pas
+    reprise ensuite ;
+  - format et cryptographie inchangés.
+- **On y revient si** un hôte utilise des ensembles ou des dictionnaires en service.
 
 ## D-255 : ouverture `noise` : demande abandonnée par le plus petit nœud, pertes plus longues que la garde
 
