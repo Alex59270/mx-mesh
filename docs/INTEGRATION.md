@@ -1186,24 +1186,41 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   | 150 | 2,0 s |
   | 300 | 4,7 s |
 
-  Un vrai lien y ajoute sa latence et son débit. Sous pertes, l'échange relancé peut se perdre
-  aussi : l'échange périodique reste le filet.
+  La latence du lien multiplie ce délai, elle ne s'y ajoute pas. Mesuré en simulation avec la
+  façade, un seul appel, sans perte, selon le temps d'un aller :
+
+  | `obs` par côté | aller nul | aller de 50 ms | aller de 200 ms |
+  |---|---|---|---|
+  | 100 | 1,3 s | 13 s | 47 s |
+  | 300 | 4,5 s | 45 s | 162 à 180 s |
+
+  Le débit du lien s'y ajoute encore. Ces deux tableaux viennent d'essais jetables, non gardés
+  dans le dépôt. Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste
+  le filet.
 - **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
 - **Appelez au retour, et non en boucle.** La borne d'une relance par voisin et par seconde
   monotone empêche un flot, pas un surcoût : chaque relance rouvre l'échange, y compris pendant que
   le rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
   passer les octets émis, les deux sens réunis, de 186 à 333 Ko, et le rattrapage de 4,7 à 7,0 s.
   Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
-  n'en faisant qu'une.
+  n'en faisant qu'une. **Quand l'aller du lien dépasse la seconde, des appels répétés empêchent
+  tout** : chacun remplace la requête partie avant que sa réponse arrive. Mesuré en simulation,
+  aller de 5 s, les deux côtés appelant chaque seconde : rien n'aboutit en 400 s, contre 30 s avec
+  un appel de chaque côté.
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
-- **Les révocations** partent au retour sur un seul appel, celui du côté qui a écrit. Mesuré sur
-  deux moteurs, sans perte à latence nulle, une clé révoquée pendant une coupure de 5 s commencée à
-  40 ou 100 s arrive chez le voisin à l'instant de l'appel (D-267).
+- **Les révocations**, après une coupure des deux sens, partent au retour sur un seul appel, celui
+  du côté qui a écrit. Mesuré sur deux moteurs, sans perte à latence nulle, une clé révoquée
+  pendant une coupure de 5 s commencée à 40 ou 100 s arrive chez le voisin à l'instant de l'appel
+  (D-267 ; `cargo test -p mx-engine --test engine a_revocation_written`).
 - **Ce que l'appel n'accélère pas** :
   - un second écart de registre proche du premier : mx n'envoie `_mx` qu'une fois par lien et par
     `sync_period` (§4), et l'envoi attend. Mesuré de même, période de 30 s, deux coupures de 5 s
     commencées à 40 puis 62 s : 8 s après le retour avec un seul appel, 30 s, soit une période
-    entière, si les deux côtés appellent ;
+    entière, si les deux côtés appellent (essai jetable) ;
+  - une coupure d'un seul sens, de A vers B : A reçoit encore les `05` de B, envoie `_mx` dans le
+    vide, et l'espacement de ses envois s'allonge (D-200). L'appel ne le raccourcit pas : une
+    révocation écrite chez A peut attendre bien plus d'une période, jusqu'à `sync_period_max`.
+    Mesuré en simulation : 30 s après 45 s de coupure, 390 s après 10 min ;
   - un voisin avec qui le premier échange n'est pas terminé peut attendre jusqu'à la prochaine
     annonce du voisin ou la fin des relances (9 s par défaut après le dernier retour pris en
     compte) ;

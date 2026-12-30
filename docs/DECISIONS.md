@@ -6744,7 +6744,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   plus. Les envois de `_mx` gardent leur espacement (D-200).
 - **Alternatives écartées** : répondre à toute empreinte différente (sans borne) ; ne rien changer
   (la révocation attend jusqu'à une période) ; lever aussi l'espacement des envois de `_mx` au
-  retour (le trafic ne serait plus borné par le voisin).
+  retour (la seule borne à ce trafic est l'espacement que tient celui qui envoie `_mx`, et un
+  voisin pourrait alors la faire sauter).
 - **Conséquences** :
   - la même mesure donne 0 s après le retour ;
   - sur des registres égaux, rien ne change et l'échange s'éteint comme avant ; sur des registres
@@ -6755,6 +6756,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     21 234 o au lieu de 20 954 par nœud (+1,3 %) ; au repos, registres égaux : inchangé ;
   - un second écart proche du premier attend encore l'espacement : 8 s avec un seul appel, une
     période entière si les deux côtés appellent ;
+  - si un seul sens était coupé, l'attente ne se limite pas à une période : l'émetteur, qui
+    recevait encore les `05` du voisin, a usé ses envois dans le vide et leur espacement s'est
+    allongé, jusqu'à `sync_period_max`. Mesuré en simulation : 30 s après 45 s de coupure, 390 s
+    après 10 min, malgré l'appel ;
+  - l'essai `a_revocation_written_during_a_cut_crosses_as_soon_as_one_side_reports_the_return`
+    (`cargo test -p mx-engine --test engine a_revocation_written`) reproduit le 0 s ; les autres
+    chiffres viennent d'essais jetables, non gardés dans le dépôt ;
   - le format sur le fil ne change pas.
 - **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
   écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.

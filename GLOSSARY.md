@@ -318,7 +318,7 @@ _À éviter_ : horodatage
 
 **Instant de l'hôte** (`HostTime`) :
 Temps Unix et temps local monotone lus ensemble par l'hôte, portés par chaque événement daté
-(`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `Tick`) ; le moteur compare l'un à
+(`LocalWrite`, `FrameReceived`, `LinkUp`, `LinkRestored`, `LinkReady`, `Tick`) ; le moteur compare l'un à
 l'autre à chaque événement pour détecter un saut de l'horloge murale (D-187). Le temps monotone
 doit continuer pendant la veille.
 _À éviter_ : now (nu), horodatage
