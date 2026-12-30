@@ -234,8 +234,8 @@ commande inconnue.
 Sous Linux ou un autre Unix (ailleurs, la commande refuse) :
 
 ```sh
-mx-node create essai t1 c1      # deux nœuds, `a` et `b`
-mx-node create essai t1 c1 5    # cinq nœuds, `a` à `e`
+mx-node create essai t1 c1       # deux nœuds, `a` et `b`
+mx-node create chaine t1 c1 5    # cinq nœuds, `a` à `e`
 ```
 
 Théâtre et cellule : lettres minuscules, chiffres, `_` et `-`, 5 caractères au plus à eux deux.
@@ -246,7 +246,7 @@ commande échoue en écrivant, supprimer le dossier et recommencer.
 essai/admin/anchor.key                          clé d'administration : à garder hors des nœuds
 essai/a/{node.toml, identity.key, rights.toml, link.key}  à donner à la première machine
 essai/b/{node.toml, identity.key, rights.toml, link.key}  à donner à la seconde
-essai/c/…                                       et ainsi de suite, un dossier par nœud
+chaine/{admin, a, b, c, d, e}                   à cinq nœuds : de même, un dossier par nœud
 ```
 
 La commande affiche la clé publique de chaque nœud, et `check` celle du nœud jugé. `link.key` et
