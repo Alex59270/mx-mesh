@@ -248,9 +248,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
-    /// voisin ; relance les voisins donnés à [`link_restored`](Self::link_restored) ; puis au plus 64 écritures de l'adaptateur, au plus 1 024 trames lues du
-    /// transport, au plus 128 trames données au moteur (256 quand une file pleine allait en
-    /// jeter), et les échéances. Les publications vont à l'adaptateur, les trames au transport.
+    /// voisin ; relance les voisins donnés à [`link_restored`](Self::link_restored) ; puis au plus
+    /// 64 écritures de l'adaptateur, au plus 1 024 trames lues du transport, au plus 128 trames
+    /// données au moteur (256 quand une file pleine allait en jeter), et les échéances. Les
+    /// publications vont à l'adaptateur, les trames au transport.
     ///
     /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
     /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
@@ -307,10 +308,10 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// journal ne la garde pas. Les trames que le tour avait retirées du transport peuvent être
     /// perdues ou enregistrées sans qu'un avis le dise.
     /// [`NodeError::Engine`] si le moteur échoue autrement sur une ouverture ou un retour de lien,
-    /// une trame ou l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme ci-dessus, le
-    /// nœud continue, et les notifications sont rendues par le prochain `step` ou `shutdown`
-    /// réussi. Si la validation de ce tour échoue ensuite, seul [`NodeError::Storage`] est rendu :
-    /// l'erreur du moteur est perdue.
+    /// une trame ou l'échéance : le tour s'arrête là, ce qui précède est validé et émis comme
+    /// ci-dessus, le nœud continue, et les notifications sont rendues par le prochain `step` ou
+    /// `shutdown` réussi. Si la validation de ce tour échoue ensuite, seul [`NodeError::Storage`]
+    /// est rendu : l'erreur du moteur est perdue.
     pub fn step(&mut self, now: HostTime) -> Result<Vec<Notice>, NodeError> {
         self.running()?;
         self.last = Some(now);
@@ -401,8 +402,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`next_deadline`](Self::next_deadline) demande alors tout de suite, relance l'échange avec
     /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne détecte pas ce retour
     /// lui-même. Avant le premier `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins
-    /// d'une seconde monotone après la dernière relance de ce voisin, il est ignoré, sans erreur
-    /// et sans être reporté.
+    /// d'une seconde monotone après la dernière relance de ce voisin, la nouvelle est faite à la
+    /// fin de cette seconde, par le `step` que `next_deadline` demande alors.
     ///
     /// `Ok` ne dit pas que le voisin a été joint ni que l'échange aboutira.
     /// [`shutdown`](Self::shutdown) appelé avant le `step` suivant ne relance rien.

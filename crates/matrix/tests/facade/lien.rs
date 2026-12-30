@@ -115,6 +115,35 @@ fn an_undeclared_neighbor_and_a_stopped_node_are_refused() {
     assert_eq!(a.0.link_restored(neighbor(2)), Err(NodeError::Stopped));
 }
 
+/// Nombre de trames que A a émises à chaque pas qui en a émis, de `from` à `to`.
+fn sent_by_a(a: &mut Peer, b: &mut Peer, from: u64, to: u64) -> Vec<(u64, usize)> {
+    let mut steps = Vec::new();
+    for ms in (from..to).step_by(10) {
+        let before = a.2.sent.borrow().len();
+        run(a, b, ms, ms + 10, false);
+        let sent = a.2.sent.borrow().len() - before;
+        if sent > 0 {
+            steps.push((ms, sent));
+        }
+    }
+    steps
+}
+
+#[test]
+fn a_second_call_200_ms_later_is_done_once_a_second_after_the_first() {
+    let (mut a, mut b) = pair();
+    run(&mut a, &mut b, 0, 2_000, false);
+    a.0.link_restored(neighbor(2)).expect("appel");
+    let first = sent_by_a(&mut a, &mut b, 2_000, 2_200);
+    a.0.link_restored(neighbor(2)).expect("appel");
+    assert_eq!(sent_by_a(&mut a, &mut b, 2_200, 2_210), []);
+    assert_eq!(a.0.next_deadline().map(|due| due.0), Some(at(3_000).unix.0));
+    let second = sent_by_a(&mut a, &mut b, 2_210, 6_000);
+    // Une relance : deux trames au pas demandé, puis la suite de l'échange au pas suivant.
+    assert_eq!(first, [(2_000, 2), (2_010, 1)]);
+    assert_eq!(second, [(3_000, 2), (3_010, 1)]);
+}
+
 #[test]
 fn a_hundred_calls_in_a_second_send_few_frames() {
     let (mut a, mut b) = pair();
@@ -125,9 +154,11 @@ fn a_hundred_calls_in_a_second_send_few_frames() {
         a.0.link_restored(neighbor(2)).expect("appel");
         run(&mut a, &mut b, ms, ms + 10, false);
     }
+    run(&mut a, &mut b, 3_000, 6_000, false);
     let sent = [&a, &b].map(|side| side.2.sent.borrow().len());
     eprintln!("100 appels en 1 s : trames {sent:?}");
-    assert!(sent[0] >= 1 && sent[0] + sent[1] <= 6, "{sent:?}");
+    // Deux relances : au premier appel, puis au terme de la seconde.
+    assert!(sent[0] == 6 && sent[1] <= 5, "{sent:?}");
 }
 
 #[test]

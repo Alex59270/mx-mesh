@@ -10,7 +10,7 @@ use super::{Action, Engine, EngineError, HostTime, LinkId, Output};
 use crate::clock_guard::shifted;
 use crate::frame::encode_registry_fingerprint_frame;
 
-/// Écart minimal, au temps monotone, entre deux retours d'un lien pris en compte.
+/// Écart minimal, au temps monotone, entre deux relances d'un lien revenu.
 const RESTORE_SPACING: Millis = Millis(1_000);
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
@@ -35,8 +35,10 @@ pub(super) struct RegistryLink {
     queued: Vec<QueuedBody>,
     // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
     waited: bool,
-    // Instant monotone du dernier retour du lien pris en compte.
+    // Instant monotone de la dernière relance d'un lien revenu.
     restored: Option<Millis>,
+    // Échéance de la relance demandée trop tôt et pas encore faite.
+    restore_due: Option<UnixMillis>,
 }
 
 /// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
@@ -69,18 +71,28 @@ impl RegistryLink {
             queued: Vec::new(),
             waited: false,
             restored: None,
+            restore_due: None,
         }
     }
 
-    /// Vrai si un retour du lien à `monotonic` doit être pris en compte ; il est alors noté.
-    fn take_restore(&mut self, monotonic: Millis) -> bool {
-        let due = self
-            .restored
-            .is_none_or(|last| monotonic.0.saturating_sub(last.0) >= RESTORE_SPACING.0);
-        if due {
-            self.restored = Some(monotonic);
+    /// Vrai si la relance demandée doit être faite à `now`, où elle est alors notée ; sinon arme
+    /// son échéance, qui se compte au temps monotone.
+    fn take_restore(&mut self, now: HostTime) -> bool {
+        let wait = self.restored.map_or(0, |last| {
+            let elapsed = now.monotonic.0.saturating_sub(last.0);
+            RESTORE_SPACING.0.saturating_sub(elapsed)
+        });
+        if wait == 0 {
+            self.restored = Some(now.monotonic);
+            self.restore_due = None;
+        } else {
+            self.restore_due = Some(UnixMillis(now.unix.0.saturating_add(wait)));
         }
-        due
+        wait == 0
+    }
+
+    pub(super) fn restore_due(&self) -> Option<UnixMillis> {
+        self.restore_due
     }
 
     pub(super) fn note_queued(&mut self, body: &[u8]) {
@@ -131,6 +143,7 @@ impl RegistryLink {
     pub(super) fn shift(&mut self, shift: i128) {
         self.since = shifted(self.since, shift);
         self.resend_from = self.resend_from.map(|at| shifted(at, shift));
+        self.restore_due = self.restore_due.map(|due| shifted(due, shift));
     }
 
     fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
@@ -229,16 +242,35 @@ impl<
         Ok(())
     }
 
-    /// Relance l'échange d'un lien ouvert sans toucher à ce qui attend.
+    /// Fait les relances demandées trop tôt dont la seconde est passée.
+    pub(super) fn restore_postponed(
+        &mut self,
+        now: HostTime,
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
+        let links: Vec<LinkId> = self
+            .registry_links
+            .iter()
+            .filter(|(_, state)| state.restore_due.is_some())
+            .map(|(link, _)| *link)
+            .collect();
+        for link in links {
+            self.restore_link(link, now, output)?;
+        }
+        Ok(())
+    }
+
+    /// Relance l'échange d'un lien ouvert sans toucher à ce qui attend, ou la remet à la fin de
+    /// la seconde qui suit la précédente.
     pub(super) fn restore_link(
         &mut self,
         link: LinkId,
         now: HostTime,
-    ) -> Result<Output, EngineError> {
-        let mut output = Output::default();
+        output: &mut Output,
+    ) -> Result<(), EngineError> {
         let state = self.registry_links.get_mut(&link);
-        if !state.is_some_and(|state| state.take_restore(now.monotonic)) {
-            return Ok(output);
+        if !state.is_some_and(|state| state.take_restore(now)) {
+            return Ok(());
         }
         let (limit, delay) = (
             self.config.parents_retry_limit,
@@ -256,9 +288,9 @@ impl<
             self.speak_fingerprint(link, now.unix, &mut output.actions);
             self.reopen_sync(link, now.unix)?;
         }
-        self.drain_link(link, now.unix, &mut output);
+        self.drain_link(link, now.unix, output);
         self.refresh_emit_due(now.unix);
-        Ok(output)
+        Ok(())
     }
 
     /// Émet l'empreinte `05` sur chaque lien ouvert, hors amorçage, qui n'en a émis aucune,

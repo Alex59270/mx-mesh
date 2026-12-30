@@ -6,7 +6,7 @@ use mx_core::{Millis, NodeId, Priority, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBody,
-    FrameBudget, LinkId, Output, ReleasedBytes,
+    FrameBudget, HostTime, LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
 use mx_store_mem::MemStore;
@@ -204,23 +204,65 @@ fn a_request_still_queued_is_not_doubled() {
     assert_eq!(kinds(&ready), ["sync"]);
 }
 
-#[test]
-fn restorations_less_than_a_second_apart_are_ignored() {
+/// Lien établi, relancé à `T0 + 100`, puis redemandé à `T0 + 300`.
+fn asked_twice() -> TestEngine {
     let mut engine = established(EngineConfig::default());
     assert_eq!(kinds(&restore(&mut engine, 100)), ["empreinte", "sync"]);
-    for ms in [100, 600, 1_099] {
-        assert_eq!(restore(&mut engine, ms), Output::default(), "{ms}");
-    }
-    assert_eq!(kinds(&restore(&mut engine, 1_100)), ["empreinte", "sync"]);
+    assert_eq!(restore(&mut engine, 300), Output::default());
+    engine
+}
+
+fn deadline(engine: &TestEngine) -> Option<u64> {
+    engine.next_deadline().map(|at| at.0 - T0)
 }
 
 #[test]
-fn the_spacing_is_counted_in_monotonic_time() {
-    let mut engine = established(EngineConfig::default());
-    restore(&mut engine, 100);
-    let now = mx_engine::HostTime::new(UnixMillis(T0 + 60_000), Millis(T0 + 101));
-    let output = send(&mut engine, Event::LinkRestored { link: LINK, now });
-    assert!(frames(&output).is_empty(), "{output:?}");
+fn a_request_come_too_soon_is_done_once_at_the_end_of_the_second() {
+    let mut engine = asked_twice();
+    restore(&mut engine, 700);
+    assert_eq!(deadline(&engine), Some(1_100));
+    assert_eq!(kinds(&tick(&mut engine, 1_099)), Vec::<&str>::new());
+    assert_eq!(kinds(&tick(&mut engine, 1_100)), ["empreinte", "sync"]);
+    assert_eq!(kinds(&tick(&mut engine, 2_100)), Vec::<&str>::new());
+}
+
+#[test]
+fn a_request_after_the_second_is_done_at_once_and_owes_nothing_more() {
+    let mut engine = asked_twice();
+    assert_eq!(kinds(&restore(&mut engine, 1_100)), ["empreinte", "sync"]);
+    assert_eq!(kinds(&tick(&mut engine, 2_100)), Vec::<&str>::new());
+}
+
+#[test]
+fn closing_the_link_forgets_the_postponed_request() {
+    let mut engine = asked_twice();
+    send(&mut engine, Event::LinkDown { link: LINK });
+    assert_eq!(engine.next_deadline(), None);
+    assert_eq!(tick(&mut engine, 1_100), Output::default());
+}
+
+#[test]
+fn a_confirmed_wall_clock_moves_the_postponed_request_with_it() {
+    let mut engine = asked_twice();
+    tick_skewed(&mut engine, 60_000, 301);
+    engine.confirm_wall_clock(HostTime::new(UnixMillis(T0 + 60_000), Millis(T0 + 301)));
+    assert_eq!(deadline(&engine), Some(60_799));
+}
+
+/// Tick dont l'horloge murale et l'horloge monotone ne sont pas d'accord.
+fn tick_skewed(engine: &mut TestEngine, unix: u64, monotonic: u64) -> Output {
+    let now = HostTime::new(UnixMillis(T0 + unix), Millis(T0 + monotonic));
+    send(engine, Event::Tick { now })
+}
+
+#[test]
+fn a_wall_clock_jump_neither_hastens_nor_delays_the_postponed_request() {
+    let mut engine = asked_twice();
+    assert!(frames(&tick_skewed(&mut engine, 60_000, 301)).is_empty());
+    // Les 799 ms de monotone qui restent, comptées depuis l'heure murale lue.
+    assert_eq!(deadline(&engine), Some(60_799));
+    let back = tick_skewed(&mut engine, 302, 1_100);
+    assert_eq!(kinds(&back), ["empreinte", "sync"]);
 }
 
 #[test]

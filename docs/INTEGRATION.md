@@ -334,7 +334,9 @@ rustflags = [
   est de nouveau joignable. Ne rejouez pas `LinkUp` pour cela : il jette ce qui attend sur le lien.
   `LinkRestored` renvoie l'empreinte du registre, rend ses relances à un amorçage en attente, sinon
   ouvre une réconciliation sans attendre `sync_period`, et vide la file du lien dans la limite du
-  crédit. Au plus une fois par seconde monotone et par lien. Avec la façade, `link_restored` (§7).
+  crédit. Au plus une fois par seconde monotone et par lien ; une demande arrivée trop tôt est faite
+  par le premier `Tick` passé la seconde, à l'échéance de `next_deadline`. Avec la façade,
+  `link_restored` (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -1138,12 +1140,14 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
 ```
 
 - **Un seul côté suffit** quand les deux nœuds s'étaient déjà parlé : sur un lien sans perte à
-  latence nulle, ce qui a été écrit des deux côtés pendant la coupure arrive en moins d'une seconde.
+  latence nulle, ce qui a été écrit des deux côtés pendant la coupure arrive moins d'une seconde
+  après la relance (immédiate, sauf s'il y en a eu une dans la seconde qui précède).
   Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste le filet.
 - **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
-- **Appeler souvent est sans danger** : une relance au plus par voisin et par seconde monotone ; les
-  autres appels sont ignorés, sans erreur et sans être reportés. Le retour à signaler est donc celui
-  qui suit la coupure, pas chaque trame reçue.
+- **Appeler souvent ne remplit pas le lien** : une relance au plus par voisin et par seconde
+  monotone. Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de cette
+  seconde, plusieurs n'en faisant qu'une. Appelez quand même au retour, pas à chaque trame reçue :
+  chaque relance coûte des octets.
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
 - **Ce que l'appel n'accélère pas** : un voisin avec qui le premier échange n'est pas terminé peut
   attendre jusqu'à la prochaine annonce du voisin ou la fin des relances (9 s par défaut après le

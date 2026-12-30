@@ -512,8 +512,12 @@ pub enum Event {
     /// registre repart, un amorçage en attente retrouve toutes ses relances, et sinon une session
     /// de réconciliation s'ouvre sans attendre la période, sauf si une requête attend encore en
     /// file. Rien de ce qui attend n'est jeté, et ni crédit ni quota de travail reçu n'est rendu.
-    /// Sans effet sur un lien jamais ouvert ou fermé, ni moins d'une seconde monotone après le dernier retour pris
-    /// en compte sur ce lien. Rien ne confirme que le voisin a reçu quoi que ce soit.
+    ///
+    /// Une relance au plus par lien et par seconde monotone : une demande arrivée trop tôt est
+    /// faite par le premier `Tick` passé la seconde, à l'échéance qu'annonce
+    /// [`Engine::next_deadline`] ; plusieurs demandes n'en font qu'une, et `LinkDown` l'oublie.
+    /// Sans effet sur un lien jamais ouvert ou fermé. Rien ne confirme que le voisin a reçu quoi
+    /// que ce soit.
     LinkRestored {
         link: LinkId,
         now: HostTime,
@@ -1145,7 +1149,8 @@ impl<
     /// voisin ; l'échéance de regroupement des écritures locales `Routine` ; la prochaine échéance
     /// de réémission de garde ; l'échéance du plus ancien lot d'accusés de garde en attente ; le
     /// prochain renvoi d'une requête de réconciliation restée sans réponse ; le prochain jeton d'un
-    /// message de réconciliation ou d'une demande de parents en attente. Il vaut l'instant courant
+    /// message de réconciliation ou d'une demande de parents en attente ; la relance reportée d'un
+    /// [`Event::LinkRestored`]. Il vaut l'instant courant
     /// quand attendent la fenêtre de `Tick` suivante : des réponses d'un lien qui a du crédit, la
     /// synchronisation de `_mx` sur un tel lien, des réémissions de garde différées ou des
     /// recalculs. Les réponses d'un lien sans crédit ne le rendent pas immédiat : elles partent
@@ -1186,6 +1191,13 @@ impl<
         .min();
         for bootstrap in self.bootstraps.values() {
             let at = bootstrap.next_deadline();
+            deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
+        }
+        for at in self
+            .registry_links
+            .values()
+            .filter_map(RegistryLink::restore_due)
+        {
             deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
@@ -1601,7 +1613,9 @@ impl<
             }
             Event::Tick { now } => {
                 self.custody.sync_guardian_expiries(now.unix);
-                self.tick(now.unix)
+                let mut output = self.tick(now.unix)?;
+                self.restore_postponed(now, &mut output)?;
+                Ok(output)
             }
             Event::LinkUp { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
@@ -1609,7 +1623,9 @@ impl<
             }
             Event::LinkRestored { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
-                self.restore_link(link, now)
+                let mut output = Output::default();
+                self.restore_link(link, now, &mut output)?;
+                Ok(output)
             }
             Event::LinkReady { link, bytes, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
