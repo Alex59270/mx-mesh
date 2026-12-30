@@ -1,7 +1,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mx_core::{Millis, UnixMillis};
+use mx_core::{Millis, PublicKey, UnixMillis};
 use mx_crypto::envelope_digest;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
@@ -204,6 +204,21 @@ impl<
         R: Reconciler,
     > Engine<S, G, A, Q, C, R>
 {
+    /// Vrai si le registre tient `key` pour révoquée : la question qu'un hôte pose sur son voisin
+    /// pour décider de fermer le lien (`docs/INTEGRATION.md` §9).
+    ///
+    /// Faux tant qu'aucune révocation de cette clé ne compte, signatures insuffisantes et quota
+    /// du signataire dépassé compris. Vrai dès qu'une révocation compte, même si son horizon est
+    /// dans le futur : l'horloge n'entre pas dans la réponse. Un enrôlement absent, expiré ou fait
+    /// par un administrateur révoqué n'est pas une révocation.
+    ///
+    /// La réponse peut **redevenir fausse**, par exemple si le signataire est révoqué à une date
+    /// antérieure ou si son quota de révocations seul écarte la clé : ne pas la retenir.
+    #[must_use]
+    pub fn is_revoked(&self, key: &PublicKey) -> bool {
+        self.registry.revocation_horizon(key).is_some()
+    }
+
     /// Traite l'empreinte `05` du voisin de `from`. En amorçage, elle libère le lien, et l'envoi
     /// de `_mx` qui s'ensuit n'entre pas dans l'espacement. Ensuite, le nœud répond s'il n'a
     /// émis aucune empreinte sur ce lien depuis une période, celle de l'ouverture et ses relances
