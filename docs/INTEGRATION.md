@@ -330,6 +330,11 @@ rustflags = [
     avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
     révocation.
   - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).
+- **Retour d'un lien (`Event::LinkRestored`)** : à donner au moteur quand le voisin d'un lien ouvert
+  est de nouveau joignable. Ne rejouez pas `LinkUp` pour cela : il jette ce qui attend sur le lien.
+  `LinkRestored` renvoie l'empreinte du registre, rend ses relances à un amorçage en attente, sinon
+  ouvre une réconciliation sans attendre `sync_period`, et vide la file du lien dans la limite du
+  crédit. Au plus une fois par seconde monotone et par lien. Avec la façade, `link_restored` (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -1120,6 +1125,31 @@ pas, l'extrait suivant ne compile pas.
 ```text
 node.run().await?; // jusqu'à node.shutdown()
 ```
+
+### Le lien est revenu : `link_restored`
+
+Après une coupure, les nœuds ne se rattrapent qu'à l'échange périodique, jusqu'à `sync_period`
+(30 s, sans clé TOML) plus tard. **mx ne détecte pas le retour d'un lien : c'est à vous de le
+faire**, par l'état de la radio ou du Wi-Fi, ou par la première trame reçue d'un voisin après un
+silence. Dites-le alors au nœud :
+
+```text
+node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout de suite
+```
+
+- **Un seul côté suffit** quand les deux nœuds s'étaient déjà parlé : sur un lien sans perte à
+  latence nulle, ce qui a été écrit des deux côtés pendant la coupure arrive en moins d'une seconde.
+  Sous pertes, l'échange relancé peut se perdre aussi : l'échange périodique reste le filet.
+- **Rien de ce qui attend de partir n'est jeté**, et aucun quota n'est rendu au voisin.
+- **Appeler souvent est sans danger** : une relance au plus par voisin et par seconde monotone ; les
+  autres appels sont ignorés, sans erreur et sans être reportés. Le retour à signaler est donc celui
+  qui suit la coupure, pas chaque trame reçue.
+- Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
+- **Ce que l'appel n'accélère pas** : un voisin avec qui le premier échange n'est pas terminé peut
+  attendre jusqu'à la prochaine annonce du voisin ou la fin des relances (9 s par défaut après le
+  dernier retour pris en compte) ; des registres différents suivent l'espacement habituel des envois
+  de `_mx` (§4), qui peut atteindre une période ; les demandes de parents et les réémissions de
+  garde gardent leurs propres échéances.
 
 ### Horloge de l'hôte et `Action::ClockFault` (D-182, D-185, D-187)
 

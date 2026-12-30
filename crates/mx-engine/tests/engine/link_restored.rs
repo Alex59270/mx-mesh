@@ -1,0 +1,274 @@
+//! Retour d'un lien : l'échange reprend sans rien jeter de ce qui attend.
+
+use core::num::NonZeroUsize;
+
+use mx_core::{Millis, NodeId, Priority, UnixMillis};
+use mx_crypto::Ed25519Signer;
+use mx_engine::{
+    decode_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event, FrameBody,
+    FrameBudget, LinkId, Output, ReleasedBytes,
+};
+use mx_ports::{AllowAll, Frame, LocalWrite, Signer};
+use mx_store_mem::MemStore;
+
+use crate::support::{
+    host, name, obs_at, open_link_at, registry_enrolling, sealed, signer, verif_budget,
+    REFERENCE_HLC,
+};
+
+type TestEngine = Engine<MemStore, Ed25519Signer, AllowAll>;
+
+const PEER_SEED: [u8; 32] = [0x22; 32];
+const T0: u64 = REFERENCE_HLC >> 16;
+const LINK: LinkId = LinkId(1);
+
+fn engine(config: EngineConfig) -> TestEngine {
+    Engine::with_access(
+        MemStore::new(),
+        signer([0x09; 32]),
+        registry_enrolling(&[
+            signer([0x09; 32]).public_key(),
+            signer(PEER_SEED).public_key(),
+        ]),
+        config,
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    )
+}
+
+fn peer() -> NodeId {
+    NodeId(signer(PEER_SEED).public_key().0)
+}
+
+fn send(engine: &mut TestEngine, event: Event) -> Output {
+    engine.handle(event).expect("événement")
+}
+
+fn link_up(engine: &mut TestEngine, ms: u64) -> Output {
+    let now = host(UnixMillis(T0 + ms));
+    send(engine, Event::LinkUp { link: LINK, now })
+}
+
+fn restore(engine: &mut TestEngine, ms: u64) -> Output {
+    let now = host(UnixMillis(T0 + ms));
+    send(engine, Event::LinkRestored { link: LINK, now })
+}
+
+fn tick(engine: &mut TestEngine, ms: u64) -> Output {
+    let now = host(UnixMillis(T0 + ms));
+    send(engine, Event::Tick { now })
+}
+
+fn receive(engine: &mut TestEngine, frame: Frame, ms: u64) -> Output {
+    let now = host(UnixMillis(T0 + ms));
+    send(
+        engine,
+        Event::FrameReceived {
+            from: LINK,
+            peer: peer(),
+            frame,
+            now,
+        },
+    )
+}
+
+fn write(engine: &mut TestEngine, entity: &str, priority: Priority, ms: u64) -> Output {
+    let write = LocalWrite {
+        entity: name(entity),
+        priority,
+        payload: vec![7; 40],
+    };
+    let now = host(UnixMillis(T0 + ms));
+    send(engine, Event::LocalWrite { write, now })
+}
+
+fn frames(output: &Output) -> Vec<Frame> {
+    output
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send { frame, .. } => Some(frame.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Nature de chaque trame émise : `empreinte`, `sync` ou `données`.
+fn kinds(output: &Output) -> Vec<&'static str> {
+    frames(output)
+        .iter()
+        .map(|frame| match decode_frame(frame).expect("trame") {
+            FrameBody::RegistryFingerprint(_) => "empreinte",
+            FrameBody::Sync(_) => "sync",
+            _ => "données",
+        })
+        .collect()
+}
+
+fn without_reconciliation() -> EngineConfig {
+    let mut config = EngineConfig::default();
+    config.reconcile = false;
+    config
+}
+
+/// Lien ouvert et libéré à `T0`, première session de réconciliation partie et restée sans réponse.
+fn established(config: EngineConfig) -> TestEngine {
+    let mut engine = engine(config);
+    let output = open_link_at(&mut engine, LINK, peer(), UnixMillis(T0));
+    assert_eq!(kinds(&output), ["sync"]);
+    engine
+}
+
+#[test]
+fn what_the_bootstrap_holds_still_leaves_after_the_link_is_restored() {
+    let mut engine = engine(without_reconciliation());
+    link_up(&mut engine, 0);
+    let held = write(&mut engine, "/t1/c42/obs/track/a", Priority::Routine, 10);
+    assert_eq!(kinds(&held), Vec::<&str>::new());
+
+    let restored = restore(&mut engine, 20);
+    assert_eq!(kinds(&restored), ["empreinte"]);
+
+    let reply = frames(&restored).remove(0);
+    let mut sent = kinds(&receive(&mut engine, reply, 30));
+    sent.extend(kinds(&tick(&mut engine, 200)));
+    assert_eq!(sent, ["données"]);
+}
+
+#[test]
+fn what_waits_for_credit_still_leaves_and_no_credit_is_given_back() {
+    let mut config = without_reconciliation();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.frame_budget = FrameBudget(200);
+    let mut engine = engine(config);
+    let fingerprint = frames(&link_up(&mut engine, 0)).remove(0);
+    receive(&mut engine, fingerprint.clone(), 0);
+    let blocked = write(&mut engine, "/t1/c42/obs/track/a", Priority::Flash, 10);
+    assert_eq!(kinds(&blocked), Vec::<&str>::new());
+
+    assert_eq!(kinds(&restore(&mut engine, 20)), ["empreinte"]);
+    assert_eq!(kinds(&tick(&mut engine, 30)), Vec::<&str>::new());
+
+    let now = host(UnixMillis(T0 + 40));
+    let bytes = ReleasedBytes(fingerprint.bytes.len() * 2);
+    let ready = send(
+        &mut engine,
+        Event::LinkReady {
+            link: LINK,
+            bytes,
+            now,
+        },
+    );
+    assert_eq!(kinds(&ready), ["données"]);
+}
+
+#[test]
+fn a_link_never_opened_or_closed_ignores_the_restoration() {
+    let mut engine = engine(EngineConfig::default());
+    assert_eq!(restore(&mut engine, 0), Output::default());
+    link_up(&mut engine, 10);
+    send(&mut engine, Event::LinkDown { link: LINK });
+    assert_eq!(restore(&mut engine, 5_000), Output::default());
+}
+
+#[test]
+fn a_session_left_without_reply_gives_way_to_a_new_one_at_once() {
+    let mut engine = established(EngineConfig::default());
+    assert_eq!(kinds(&tick(&mut engine, 1_000)), Vec::<&str>::new());
+    assert_eq!(kinds(&restore(&mut engine, 2_000)), ["empreinte", "sync"]);
+}
+
+#[test]
+fn a_request_still_queued_is_not_doubled() {
+    let mut config = EngineConfig::default();
+    config.link_credit_frames = NonZeroUsize::new(1);
+    config.frame_budget = FrameBudget(200);
+    let mut engine = engine(config);
+    let fingerprint = frames(&link_up(&mut engine, 0)).remove(0);
+    // La requête de réconciliation reste en file : l'empreinte a pris du crédit.
+    assert_eq!(
+        kinds(&receive(&mut engine, fingerprint, 0)),
+        Vec::<&str>::new()
+    );
+    assert_eq!(kinds(&restore(&mut engine, 2_000)), ["empreinte"]);
+
+    let now = host(UnixMillis(T0 + 2_010));
+    let ready = send(
+        &mut engine,
+        Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(400),
+            now,
+        },
+    );
+    assert_eq!(kinds(&ready), ["sync"]);
+}
+
+#[test]
+fn restorations_less_than_a_second_apart_are_ignored() {
+    let mut engine = established(EngineConfig::default());
+    assert_eq!(kinds(&restore(&mut engine, 100)), ["empreinte", "sync"]);
+    for ms in [100, 600, 1_099] {
+        assert_eq!(restore(&mut engine, ms), Output::default(), "{ms}");
+    }
+    assert_eq!(kinds(&restore(&mut engine, 1_100)), ["empreinte", "sync"]);
+}
+
+#[test]
+fn the_spacing_is_counted_in_monotonic_time() {
+    let mut engine = established(EngineConfig::default());
+    restore(&mut engine, 100);
+    let now = mx_engine::HostTime::new(UnixMillis(T0 + 60_000), Millis(T0 + 101));
+    let output = send(&mut engine, Event::LinkRestored { link: LINK, now });
+    assert!(frames(&output).is_empty(), "{output:?}");
+}
+
+#[test]
+fn a_bootstrap_still_waiting_gets_all_its_retries_again() {
+    let mut config = without_reconciliation();
+    config.parents_retry_limit = mx_engine::RetryLimit(1);
+    config.parents_retry_delay = Millis(1_000);
+    let mut engine = engine(config);
+    link_up(&mut engine, 0);
+    write(&mut engine, "/t1/c42/obs/track/a", Priority::Routine, 1);
+    assert_eq!(kinds(&tick(&mut engine, 1_000)), ["empreinte"]);
+
+    // Sans le retour, ce `Tick` épuiserait les relances et libérerait ce qui est retenu.
+    restore(&mut engine, 1_500);
+    assert_eq!(kinds(&tick(&mut engine, 2_000)), Vec::<&str>::new());
+    assert_eq!(kinds(&tick(&mut engine, 2_500)), ["empreinte"]);
+    assert_eq!(kinds(&tick(&mut engine, 3_500)), ["données"]);
+}
+
+#[test]
+fn restoring_during_the_bootstrap_leaves_the_node_free_to_answer() {
+    let mut engine = engine(without_reconciliation());
+    let fingerprint = frames(&link_up(&mut engine, 0)).remove(0);
+    restore(&mut engine, 10);
+    receive(&mut engine, fingerprint.clone(), 20);
+    assert_eq!(kinds(&receive(&mut engine, fingerprint, 30)), ["empreinte"]);
+}
+
+#[test]
+fn a_restoration_gives_back_no_verification() {
+    let mut config = without_reconciliation();
+    config.frame_budget = FrameBudget(400);
+    config.admission.verif_budget = verif_budget(1, 1);
+    let mut engine = engine(config);
+    open_link_at(&mut engine, LINK, peer(), UnixMillis(T0));
+    for n in 0..2 {
+        let op = obs_at(
+            PEER_SEED,
+            &format!("/t1/c42/obs/track/p{n}"),
+            REFERENCE_HLC + n,
+            vec![1],
+        );
+        let frame = encode_envelope_frame(&sealed(&op, PEER_SEED), 400).expect("tient");
+        receive(&mut engine, frame, 0);
+    }
+    assert_eq!(engine.metrics().levels().deferred_frames, 1);
+    let output = restore(&mut engine, 10);
+    assert!(output.ingestions.is_empty(), "{output:?}");
+    tick(&mut engine, 20);
+    assert_eq!(engine.metrics().levels().deferred_frames, 1);
+}

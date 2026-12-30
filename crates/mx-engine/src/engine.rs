@@ -508,6 +508,16 @@ pub enum Event {
     LinkDown {
         link: LinkId,
     },
+    /// L'hôte dit que le voisin d'un lien ouvert est de nouveau joignable : l'empreinte du
+    /// registre repart, un amorçage en attente retrouve toutes ses relances, et sinon une session
+    /// de réconciliation s'ouvre sans attendre la période, sauf si une requête attend encore en
+    /// file. Rien de ce qui attend n'est jeté, et ni crédit ni quota de travail reçu n'est rendu.
+    /// Sans effet sur un lien jamais ouvert ou fermé, ni moins d'une seconde monotone après le dernier retour pris
+    /// en compte sur ce lien. Rien ne confirme que le voisin a reçu quoi que ce soit.
+    LinkRestored {
+        link: LinkId,
+        now: HostTime,
+    },
     /// Le lien a fini de sérialiser ou transmettre `bytes` octets : recharge le crédit d'octets
     /// en vol et vide la file d'envoi du lien jusqu'au crédit disponible.
     LinkReady {
@@ -525,6 +535,7 @@ impl Event {
             | Self::FrameReceived { now, .. }
             | Self::Tick { now }
             | Self::LinkUp { now, .. }
+            | Self::LinkRestored { now, .. }
             | Self::LinkReady { now, .. } => Some(now),
             Self::LinkDown { .. } => None,
         }
@@ -1486,6 +1497,16 @@ impl<
                     fault,
                 )
             }
+            Event::LinkRestored { link, now } => {
+                let fault = self.guard.event(now.unix, now.monotonic);
+                (
+                    Event::LinkRestored {
+                        link,
+                        now: self.dated(now),
+                    },
+                    fault,
+                )
+            }
             down @ Event::LinkDown { .. } => (down, None),
         }
     }
@@ -1585,6 +1606,10 @@ impl<
             Event::LinkUp { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
                 self.bring_up(link, now.unix)
+            }
+            Event::LinkRestored { link, now } => {
+                self.custody.sync_guardian_expiries(now.unix);
+                self.restore_link(link, now)
             }
             Event::LinkReady { link, bytes, now } => {
                 self.custody.sync_guardian_expiries(now.unix);

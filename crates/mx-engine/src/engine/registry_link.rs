@@ -6,9 +6,12 @@ use mx_crypto::envelope_digest;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store};
 use mx_registry::RegistryFingerprint;
 
-use super::{Action, Engine, EngineError, LinkId};
+use super::{Action, Engine, EngineError, HostTime, LinkId, Output};
 use crate::clock_guard::shifted;
 use crate::frame::encode_registry_fingerprint_frame;
+
+/// Écart minimal, au temps monotone, entre deux retours d'un lien pris en compte.
+const RESTORE_SPACING: Millis = Millis(1_000);
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
 const CLOSE_SENDS: u8 = 3;
@@ -32,6 +35,8 @@ pub(super) struct RegistryLink {
     queued: Vec<QueuedBody>,
     // Vrai si un vidage de la file s'est arrêté avant le dernier de ces corps.
     waited: bool,
+    // Instant monotone du dernier retour du lien pris en compte.
+    restored: Option<Millis>,
 }
 
 /// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
@@ -63,7 +68,19 @@ impl RegistryLink {
             wait: None,
             queued: Vec::new(),
             waited: false,
+            restored: None,
         }
+    }
+
+    /// Vrai si un retour du lien à `monotonic` doit être pris en compte ; il est alors noté.
+    fn take_restore(&mut self, monotonic: Millis) -> bool {
+        let due = self
+            .restored
+            .is_none_or(|last| monotonic.0.saturating_sub(last.0) >= RESTORE_SPACING.0);
+        if due {
+            self.restored = Some(monotonic);
+        }
+        due
     }
 
     pub(super) fn note_queued(&mut self, body: &[u8]) {
@@ -210,6 +227,38 @@ impl<
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
         }
         Ok(())
+    }
+
+    /// Relance l'échange d'un lien ouvert sans toucher à ce qui attend.
+    pub(super) fn restore_link(
+        &mut self,
+        link: LinkId,
+        now: HostTime,
+    ) -> Result<Output, EngineError> {
+        let mut output = Output::default();
+        let state = self.registry_links.get_mut(&link);
+        if !state.is_some_and(|state| state.take_restore(now.monotonic)) {
+            return Ok(output);
+        }
+        let (limit, delay) = (
+            self.config.parents_retry_limit,
+            self.config.parents_retry_delay,
+        );
+        if let Some(bootstrap) = self.bootstraps.get_mut(&link) {
+            bootstrap.rearm(limit, delay, now.unix);
+            // Comme une relance, elle ne compte pas comme une empreinte dite.
+            let frame = encode_registry_fingerprint_frame(
+                &self.registry.fingerprint(),
+                self.budget_of(link),
+            )?;
+            self.emit_control_frame(link, frame, &mut output.actions);
+        } else {
+            self.speak_fingerprint(link, now.unix, &mut output.actions);
+            self.reopen_sync(link, now.unix)?;
+        }
+        self.drain_link(link, now.unix, &mut output);
+        self.refresh_emit_due(now.unix);
+        Ok(output)
     }
 
     /// Émet l'empreinte `05` sur chaque lien ouvert, hors amorçage, qui n'en a émis aucune,
