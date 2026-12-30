@@ -209,12 +209,12 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
 
     /// Le plus ancien événement pas encore retiré.
     ///
-    /// **L'hôte relaie TOUT remplacement à son moteur en `LinkDown` puis `LinkUp`, sinon le lien
-    /// peut se bloquer sans erreur** : au retrait d'un événement, les octets mx remis ou refusés
-    /// jusque-là ne seront plus rendus par [`release`](Self::release), le crédit du moteur
-    /// repartant au maximum à `LinkUp`. Un [`LinkEvent::Renewed`] ne se relaie pas ainsi et les
-    /// octets restent dus. Pour la même raison le lien interne compte aussi ce qu'il
-    /// perd, comme le demande [`PacedTransport::released`].
+    /// **L'hôte relaie tout remplacement, hors renouvellement ([`LinkEvent::Renewed`]), à son
+    /// moteur en `LinkDown` puis `LinkUp`, sinon le lien peut se bloquer sans erreur** : au
+    /// retrait d'un événement, les octets mx remis ou refusés jusque-là ne seront plus rendus par
+    /// [`release`](Self::release), le crédit du moteur repartant au maximum à `LinkUp`. Un
+    /// renouvellement ne se relaie pas ainsi et les octets restent dus. Pour la même raison le
+    /// lien interne compte aussi ce qu'il perd, comme le demande [`PacedTransport::released`].
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
         let event = self.events.pop_front()?;
         // Le moteur ne repart pas d'un crédit plein à un renouvellement.
@@ -413,9 +413,8 @@ impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
     /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
     /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement. Ceux des
-    /// trames que `send` a refusées
-    /// sans les remettre au lien interne sont rendus aussi, sauf refus antérieur au dernier
-    /// événement retiré. À appeler à chaque tour de boucle.
+    /// trames que `send` a refusées sans les remettre au lien interne sont rendus aussi, sauf
+    /// refus antérieur à un tel événement. À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         let drained = self.inner.released(now);
         ReleasedBytes(self.credit.release(drained.0))

@@ -5779,7 +5779,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
 - **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226 ; complétée
-  par D-255
+  par D-255 ; amendée par D-268
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -6771,8 +6771,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-268 : renouvellement des sessions `noise` par une règle locale, sans changer le format
 
-- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#474`) ; amende D-197 ; complète
-  D-265
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#474`) ; amende D-197 et D-228
+  (garde de l'ancienne session) ; complète D-265
 - **Contexte** : D-197 demande une nouvelle poignée de main au redémarrage d'un voisin et au plus
   tard toutes les 24 h. Aucun octet ne distingue les deux.
 - **Décision** :
@@ -6797,7 +6797,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - un hôte qui n'appelle pas le retour du lien ne perd rien mais attend après un redémarrage tardif
     du voisin : jusqu'à 113 s en classe 0 et 23 s par défaut, sans perte (simulés, essai jetable) ;
   - aucune valeur perdue par la règle sur 8 784 essais comparés (simulés, essai jetable) ;
-  - sous pertes, le rattrapage après un redémarrage reste plus lent que par un relais complet.
+  - sous pertes, le rattrapage après un redémarrage reste plus lent que par un relais complet ;
+  - pour D-255, l'ancienne session reste lisible 10 s après la première trame de données de la
+    nouvelle au lieu de s'arrêter à cette trame, toujours 5 min au plus avant elle, et les séries
+    `long_series_after_a_given_up_request_on_a_*` rejouées avec cette règle redonnent ses chiffres.
 - **On y revient si** : une valeur se perd par la règle ou la relance ; le délai après redémarrage
   sous pertes gêne un usage ; un contrôle doit voir chaque redémarrage ; un lien réel désordonne de
   plus de 10 s ; avant un changement de format.

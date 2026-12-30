@@ -1155,11 +1155,15 @@ fn renewal_is_asked_at_24_h_by_the_smaller_node_id_and_30_min_later_by_the_other
 /// l'abandon.
 fn give_up_renewal(node: &mut Handshake<Draws>, mut now: u64) -> u64 {
     assert_eq!(sent(node.poll(Millis(now)).unwrap())[0], 1);
-    while node.pending.is_some() {
+    // Huit envois au plus, 30 s d'écart au plus : 100 tours suffisent largement.
+    for _ in 0..100 {
         now += 30_000;
         node.poll(Millis(now)).unwrap();
+        if node.pending.is_none() {
+            return now;
+        }
     }
-    now
+    panic!("demande jamais abandonnée");
 }
 
 #[test]
