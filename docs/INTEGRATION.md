@@ -1509,8 +1509,9 @@ Ce que l'hôte fait à chaque événement :
 **Renouvellement (D-268).** Le nœud au plus petit `NodeId` demande une nouvelle session quand la
 sienne a 24 h (`HandshakeTiming::renew_after`, ramené entre 1 h et 7 jours), l'autre 30 min plus
 tard s'il ne s'est rien passé. Sans réponse, la session en place continue de servir et la demande
-repart 1 h après chaque abandon. **Donnez la même durée aux deux nœuds** : celui à la plus longue
-prend pour un redémarrage les renouvellements de l'autre, avec un `LinkDown` à chacun.
+repart 1 h après chaque abandon. **Donnez la même durée aux deux nœuds** : au-delà de 10 min
+d'écart, celui à la plus longue peut prendre pour un redémarrage les renouvellements de l'autre,
+avec un `LinkDown` à chacun.
 `Renewed` est rendu quand la session remplacée a au moins cette durée moins 10 min.
 
 L'ancienne session reste lisible 10 s (`previous_after_data`) après la première trame de données
@@ -1519,8 +1520,9 @@ reçue sous la nouvelle, et 5 min au plus (`previous_kept`). Rien n'est émis so
 **Limites** :
 
 - un voisin redémarré après 23 h 50 de session est annoncé `Renewed`, sans `LinkDown`. C'est
-  `LinkRestored` qui relance l'échange : sans lui, rien n'est perdu mais ce qui a été écrit pendant
-  l'arrêt peut attendre une période de synchronisation (`sync_period`) ;
+  `LinkRestored` qui relance l'échange : sans lui, avec `reconcile = true` (défaut), rien n'est
+  perdu mais ce qui a été écrit pendant l'arrêt peut attendre une période de synchronisation
+  (`sync_period`) ;
 - un `Replaced`, donc un `LinkDown`, peut rarement suivre de près un renouvellement ;
 - sur un lien lent avec pertes, cette relance peut retarder une révocation d'une période ;
 - une trame de l'ancienne session arrivée plus de 10 s après la première de la nouvelle est

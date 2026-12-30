@@ -77,8 +77,8 @@ pub struct HandshakeTiming {
     /// Âge auquel le nœud au plus petit `NodeId` demande à renouveler la session de lien,
     /// l'autre 30 min plus tard. Ramené entre 1 h et 7 jours. Il fixe aussi ce qui passe pour un
     /// renouvellement : un remplacement à 10 min de cet âge ou au-delà. Les deux nœuds d'un lien
-    /// prennent la même valeur, sinon celui à la plus longue prend pour un redémarrage les
-    /// renouvellements de l'autre.
+    /// prennent la même valeur : au-delà de 10 min d'écart entre les deux réglages, celui à la
+    /// plus longue peut prendre pour un redémarrage les renouvellements de l'autre.
     pub renew_after: DelayMillis,
     /// Temps pendant lequel la session de lien remplacée reste lisible après la première trame de
     /// données reçue sous la nouvelle, sans dépasser `previous_kept` ; à zéro, elle est écartée à
@@ -244,7 +244,10 @@ struct Sending {
 ///
 /// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
 /// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
-/// demande. Sans trame reçue, rien ne le corrige.
+/// demande. Sans trame reçue, hors le cas de [`Action::Closed`], seul le renouvellement le
+/// corrige : quand la session de lien atteint [`HandshakeTiming::renew_after`] (24 h par défaut)
+/// chez le nœud au plus petit `NodeId`, 30 min plus tard chez l'autre, puis 1 h après chaque
+/// demande abandonnée.
 ///
 /// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée par
 /// une trame de données : seul, il ne rend ni session de lien ni [`Action::Established`]. Les

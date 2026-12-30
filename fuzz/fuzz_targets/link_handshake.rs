@@ -9,8 +9,8 @@ use libfuzzer_sys::fuzz_target;
 use mx_core::{Millis, NodeId};
 use mx_crypto::Ed25519Signer;
 use mx_crypto_link::{
-    Entropy, EntropyError, HandshakeTiming, LinkBudget, LinkEvent, LinkKey, NoiseIdentity,
-    NoiseLink,
+    DelayMillis, Entropy, EntropyError, HandshakeTiming, LinkBudget, LinkEvent, LinkKey,
+    NoiseIdentity, NoiseLink,
 };
 use mx_ports::{Destination, Frame, Signer, Transport, TransportError};
 
@@ -79,11 +79,14 @@ fn side(seed: u8, neighbor: u8) -> Option<Side> {
     let identity = IDENTITIES.get(usize::from(seed - 1))?.clone()?;
     let neighbor = *NEIGHBORS.get(usize::from(neighbor - 1))?;
     let pipe = Pipe::default();
+    // Une heure au lieu de 24 : les pas d'une entrée n'atteindraient pas le renouvellement.
+    let mut timing = HandshakeTiming::default();
+    timing.renew_after = DelayMillis(3_600_000);
     let link = NoiseLink::open(
         pipe.clone(),
         identity,
         neighbor,
-        HandshakeTiming::default(),
+        timing,
         Counter(u64::from(seed) << 32),
         LinkBudget(1_232),
     )
@@ -102,6 +105,7 @@ impl Side {
             let session = match event {
                 LinkEvent::Opened(session) => session,
                 LinkEvent::Replaced { session, .. } => session,
+                LinkEvent::Renewed { session, .. } => session,
                 _ => continue,
             };
             assert!(!self.opened.contains(&session.0));
