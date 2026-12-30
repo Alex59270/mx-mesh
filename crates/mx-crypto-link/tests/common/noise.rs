@@ -165,12 +165,8 @@ impl Net {
         Self::with_entropy(instance).open()
     }
 
-    pub(crate) fn opened_as(timing: HandshakeTiming) -> Self {
-        let sides = [0, 1].map(|side| Side::with_timing(side, 0, timing));
-        Self { sides, now: 0 }.open()
-    }
-
-    fn open(self) -> Self {
+    /// Les deux liens menés jusqu'à une session commune.
+    pub(crate) fn open(self) -> Self {
         let mut net = self;
         net.run(20);
         assert!(net.agreed(), "pas de session commune");

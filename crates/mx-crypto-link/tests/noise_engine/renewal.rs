@@ -18,9 +18,9 @@ fn a_renewal_gives_the_engine_no_link_down_and_loses_no_value_and_no_frame() -> 
         net.run(1_000)?;
         let mut values: [Vec<Vec<u8>>; 2] = [Vec::new(), Vec::new()];
         for n in 0..50 {
-            for side in 0..2 {
+            for (side, written) in values.iter_mut().enumerate() {
                 let name = format!("s{side}n{n}");
-                values[side].push(net.write(side, &name, Priority::Flash, 200)?);
+                written.push(net.write(side, &name, Priority::Flash, 200)?);
             }
             net.run(STEP)?;
         }

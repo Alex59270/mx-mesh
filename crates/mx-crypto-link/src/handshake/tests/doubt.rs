@@ -412,11 +412,10 @@ fn the_kept_keys_read_a_frame_of_the_replaced_session_and_the_current_ones_do_no
         .unwrap();
     let read = |node: &mut Handshake<Draws>, now| {
         let mut clear = [0; 16];
-        node.previous_transport(Millis(now))
-            .is_some_and(|keys| {
-                keys.read_message_with_additional_data(0, &[4], &frame[..written], &mut clear)
-                    .is_ok()
-            })
+        node.previous_transport(Millis(now)).is_some_and(|keys| {
+            keys.read_message_with_additional_data(0, &[4], &frame[..written], &mut clear)
+                .is_ok()
+        })
     };
     exchange(&mut a, &mut b, 0x70, Millis(OPENED + 1));
     assert!(read(&mut b, OPENED + 2));

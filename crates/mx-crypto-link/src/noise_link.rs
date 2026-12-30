@@ -103,8 +103,9 @@ enum Next {
 /// afflux, la preuve attendant encore dans la file.
 ///
 /// Les trames ne partent que sous la session de lien établie, qui sert aussi pendant une nouvelle
-/// poignée de main. Au remplacement, des trames en route sous la session remplacée peuvent être
-/// perdues : le moteur les rattrape avec sa réconciliation.
+/// poignée de main, dont celle du renouvellement ([`HandshakeTiming::renew_after`]). La session
+/// remplacée reste lisible un temps borné ; les trames arrivées après sont perdues, et le moteur
+/// les rattrape avec sa réconciliation.
 ///
 /// **Deux manquements peuvent bloquer le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas
 /// relayer un [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne
@@ -491,9 +492,9 @@ impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
         }
         match self.events.front() {
             Some(LinkEvent::Opened(_)) => false,
-            Some(
-                LinkEvent::Replaced { .. } | LinkEvent::Renewed { .. } | LinkEvent::Closed(_),
-            ) => true,
+            Some(LinkEvent::Replaced { .. } | LinkEvent::Renewed { .. } | LinkEvent::Closed(_)) => {
+                true
+            }
             None => self.session().is_some(),
         }
     }

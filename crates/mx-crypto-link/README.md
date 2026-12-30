@@ -5,7 +5,8 @@ l'adaptateur de transport. `AeadPskLink` chiffre avec des clés partagées, troi
 `XChaChaPskLink` fait de même pour un nœud sans stockage fiable ; `ExternalLink` laisse passer les
 trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
 poignée de main `Noise_XX` (`Handshake`), trames de données de 25 o de surcoût, ouverture,
-remplacement et fermeture de la session de lien dits à l'hôte. Son répondeur ne garde aucun état
+remplacement, renouvellement et fermeture de la session de lien dits à l'hôte. La session est
+renouvelée toutes les 24 h (réglable), sans coupure pour le moteur. Son répondeur ne garde aucun état
 par demande. Une session de lien qu'aucune trame n'a prouvée peut être fermée ; une trame
 illisible après un silence fait émettre une nouvelle demande ; la session remplacée reste lisible
 un temps borné.
@@ -18,7 +19,7 @@ erreur.
 locale. **Pas essayé** : une vraie radio, une petite carte. Aucun mode n'est donc choisi par défaut,
 `noise` compris (D-240, D-256).
 
-Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255 et D-256 dans
+Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255, D-256 et D-268 dans
 [`docs/DECISIONS.md`](../../docs/DECISIONS.md), place du crate dans
 [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la rustdoc.
 

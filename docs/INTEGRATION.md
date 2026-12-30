@@ -1474,8 +1474,8 @@ M-1).
 **Deux manquements peuvent bloquer le lien sans erreur** : plus rien ne part, `send` peut rendre
 `Ok`, aucun événement ne le signale.
 
-1. **Relayer TOUT remplacement de session de lien au moteur en `LinkDown` puis `LinkUp`.** Au
-   retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
+1. **Relayer TOUT remplacement de session de lien (`Replaced`) au moteur en `LinkDown` puis
+   `LinkUp`.** Au retrait d'un événement (`NoiseLink::poll_event`), les octets mx remis avant ne sont plus rendus
    par `release` : le moteur ne retrouve son crédit qu'au `LinkUp`.
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
@@ -1496,13 +1496,42 @@ règle ni le `LinkUp` anticipé ni les remplacements.
    le même tour. Le faire **même si `more_to_read` reste vrai** : la lecture reprend au tour
    suivant. Sans borne, un afflux de messages peut empêcher le tour de finir.
 
-`Opened` se relaie en `LinkUp`, `Closed` en `LinkDown`.
+Ce que l'hôte fait à chaque événement :
+
+| Événement | Ce que l'hôte donne au moteur |
+|---|---|
+| `Opened` | `LinkUp` |
+| `Replaced` : le voisin a probablement redémarré | `LinkDown`, puis `LinkUp` |
+| `Renewed` : la session a été renouvelée | `LinkRestored`, **ni `LinkDown` ni `LinkUp`** |
+| `Closed` | `LinkDown` |
+
+**Renouvellement (D-268).** Le nœud au plus petit `NodeId` demande une nouvelle session quand la
+sienne a 24 h (`HandshakeTiming::renew_after`, ramené entre 1 h et 7 jours), l'autre 30 min plus
+tard s'il ne s'est rien passé. Sans réponse, la session en place continue de servir et la demande
+repart 1 h après chaque abandon. **Donnez la même durée aux deux nœuds** : celui à la plus longue
+prend pour un redémarrage les renouvellements de l'autre, avec un `LinkDown` à chacun.
+`Renewed` est rendu quand la session remplacée a au moins cette durée moins 10 min.
+
+L'ancienne session reste lisible 10 s (`previous_after_data`) après la première trame de données
+reçue sous la nouvelle, et 5 min au plus (`previous_kept`). Rien n'est émis sous elle.
+
+**Limites** :
+
+- un voisin redémarré après 23 h 50 de session est annoncé `Renewed`, sans `LinkDown`. C'est
+  `LinkRestored` qui relance l'échange : sans lui, rien n'est perdu mais ce qui a été écrit pendant
+  l'arrêt peut attendre une période de synchronisation (`sync_period`) ;
+- un `Replaced`, donc un `LinkDown`, peut rarement suivre de près un renouvellement ;
+- sur un lien lent avec pertes, cette relance peut retarder une révocation d'une période ;
+- une trame de l'ancienne session arrivée plus de 10 s après la première de la nouvelle est
+  perdue ; la réconciliation la rattrape, si elle est active ;
+- tant que le voisin ne répond pas, la clé sert sans limite de durée.
 
 ```rust
 fn relay(event: LinkEvent) {
     match event {
         LinkEvent::Opened(_) => { /* LinkUp */ }
         LinkEvent::Replaced { .. } => { /* LinkDown, puis LinkUp */ }
+        LinkEvent::Renewed { .. } => { /* LinkRestored */ }
         LinkEvent::Closed(_) => { /* LinkDown */ }
         _ => {}
     }

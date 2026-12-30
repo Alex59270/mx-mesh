@@ -4964,6 +4964,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
   l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212, D-226 et D-247 ; amendée par D-227
+  et D-268
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -6687,7 +6688,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 
-- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051)
+- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051) ;
+  complétée par D-268
 - **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
   `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
   peut donc pas employer `NoiseLink`.
@@ -6766,3 +6768,36 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le format sur le fil ne change pas.
 - **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
   écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.
+
+## D-268 : renouvellement des sessions `noise` par une règle locale, sans changer le format
+
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#474`) ; amende D-197 ; complète
+  D-265
+- **Contexte** : D-197 demande une nouvelle poignée de main au redémarrage d'un voisin et au plus
+  tard toutes les 24 h. Aucun octet ne distingue les deux.
+- **Décision** :
+  - le plus petit `NodeId` demande une nouvelle poignée de main à 24 h (réglable), l'autre en
+    secours 30 min plus tard. Après un abandon, nouvel essai 1 h plus tard ; l'ancienne session
+    reste utilisable. Aucune rafale. Les échéances se comptent au temps monotone ;
+  - remplacer une session âgée d'au moins (durée réglée − 10 min) est un renouvellement :
+    événement distinct, ni `LinkDown` ni `LinkUp`, crédit gardé ; l'hôte signale au moteur le
+    retour du lien (`Event::LinkRestored`, D-260), qui relance l'échange sans rien jeter. Avant,
+    c'est un redémarrage, relayé comme aujourd'hui. Aucun octet du format ne change ;
+  - après la première trame de données reçue sous la nouvelle session, l'ancienne reste lisible
+    10 s (réglable), 5 min au plus. Rien n'est émis sous elle.
+- **Limites acceptées** : un voisin redémarré après 23 h 50 n'est pas signalé par `LinkDown` ; un
+  `LinkDown` rare en trop juste après un renouvellement ; sur un lien lent avec pertes, la relance
+  peut retarder une révocation d'une période (`sync_period`) ; au-delà de 10 s d'écart de retard,
+  des trames se perdent au renouvellement ; sans réponse du voisin, une clé sert sans limite de
+  durée.
+- **Alternatives écartées** : un octet dans le message 3 (change le format) ; tout relayer (coupure
+  à chaque renouvellement) ; la règle sans relance (jusqu'à une période d'attente après un
+  redémarrage) ; garde de 30 s ; échéance sur l'horloge murale.
+- **Conséquences** :
+  - un hôte qui n'appelle pas le retour du lien ne perd rien mais attend après un redémarrage tardif
+    du voisin : jusqu'à 113 s en classe 0 et 23 s par défaut, sans perte (simulés, essai jetable) ;
+  - aucune valeur perdue par la règle sur 8 784 essais comparés (simulés, essai jetable) ;
+  - sous pertes, le rattrapage après un redémarrage reste plus lent que par un relais complet.
+- **On y revient si** : une valeur se perd par la règle ou la relance ; le délai après redémarrage
+  sous pertes gêne un usage ; un contrôle doit voir chaque redémarrage ; un lien réel désordonne de
+  plus de 10 s ; avant un changement de format.

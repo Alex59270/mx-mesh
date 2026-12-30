@@ -17,6 +17,12 @@ const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
+/// Comme [`Net::opened`], avec les réglages `timing` des deux côtés.
+fn opened_as(timing: HandshakeTiming) -> Net {
+    let sides = [0, 1].map(|side| Side::with_timing(side, 0, timing));
+    Net { sides, now: 0 }.open()
+}
+
 /// Le seul événement de `side`, qui doit être un renouvellement : l'ancienne session, la
 /// nouvelle et l'âge de l'ancienne.
 fn renewed(net: &Net, side: usize) -> (SessionId, SessionId, u64) {
@@ -110,7 +116,8 @@ fn an_unreachable_neighbor_leaves_the_session_usable_and_is_asked_again_an_hour_
     assert!(net.sides.iter().all(|side| side.events.is_empty()));
 
     // Le voisin revenu, l'essai suivant aboutit, sans second remplacement.
-    net.run((HOUR + 10 * MINUTE) as usize / STEP as usize);
+    // 1 h 10 min.
+    net.run(42_000);
     assert!(net.agreed() && net.sides[0].session() != session);
     for side in 0..2 {
         renewed(&net, side);
@@ -195,7 +202,7 @@ fn the_time_after_the_first_new_data_is_set_by_the_host_and_stops_at_previous_ke
         let mut timing = HandshakeTiming::default();
         timing.previous_after_data = DelayMillis(after_data);
         timing.previous_kept = DelayMillis(kept);
-        let mut net = Net::opened_as(timing);
+        let mut net = opened_as(timing);
         let late = net.sealed(1, b"old");
         net.renew(0);
         let first = net.sealed(1, VALUE);
@@ -216,7 +223,7 @@ fn a_renewal_delay_out_of_bounds_is_brought_back_without_any_burst() {
     for (set, due) in [(0, HOUR), (1, HOUR), (2 * HOUR, 2 * HOUR), (u64::MAX, week)] {
         let mut timing = HandshakeTiming::default();
         timing.renew_after = DelayMillis(set);
-        let mut net = Net::opened_as(timing);
+        let mut net = opened_as(timing);
         net.sleep(due - MINUTE);
         net.run(10);
         assert!(net.sides.iter().all(|side| side.events.is_empty()), "{set}");
