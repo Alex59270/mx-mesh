@@ -278,6 +278,13 @@ pub enum TraceEntry {
         node: usize,
         op: OpId,
     },
+    WriteBlocked {
+        at: UnixMillis,
+        node: usize,
+        entity: EntityName,
+        op: OpId,
+        author: PublicKey,
+    },
     Equivocation {
         at: UnixMillis,
         node: usize,
@@ -2180,6 +2187,15 @@ impl Simulation {
                 }
                 Action::Unsecured(op) => {
                     self.trace.push(TraceEntry::Unsecured { at, node, op });
+                }
+                Action::WriteBlocked { entity, op, author } => {
+                    self.trace.push(TraceEntry::WriteBlocked {
+                        at,
+                        node,
+                        entity,
+                        op,
+                        author,
+                    });
                 }
                 Action::Equivocation(proof) => {
                     self.trace

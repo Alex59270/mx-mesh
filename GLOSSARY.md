@@ -221,7 +221,8 @@ _À éviter_ : hash, id (le champ `id` est le nom d'entité), empreinte
 **Parents** :
 Identifiants des têtes de la même entité connues à l'écriture (D-006), au plus
 `MAX_PARENTS = 3` (D-091), sans doublon, en octets strictement croissants (D-077) ; vide
-pour `obs`.
+pour `obs`. Un nœud qui connaît une révocation cite à leur place les écritures ni retirées ni
+bloquées dont aucune autre du même genre ne descend (D-234).
 
 **Tête** :
 Opération `state` d'une entité qu'aucune autre ne cite comme parent.
@@ -253,7 +254,8 @@ _À éviter_ : opération orpheline, opération pendante
 
 **Équivoque** :
 Plusieurs têtes concurrentes d'un même auteur sur une même entité. Un écrivain honnête n'en
-produit pas : c'est l'indice d'une clé capturée ou dupliquée (L-3, D-118, D-177).
+produit pas : c'est l'indice d'une clé capturée ou dupliquée (L-3, D-118, D-177). D-252 la nomme
+« contradiction ».
 _À éviter_ : fork, conflit (un conflit entre auteurs différents est normal)
 
 **Preuve d'équivoque** (`EquivocationProof`) :
@@ -929,6 +931,19 @@ HLC porté par une révocation : les opérations de la clé d'HLC inférieur ou 
 valides, les autres sont rejetées partout. Plusieurs révocations : le plus petit horizon
 l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
+
+**Écriture retirée** (`is_cut_write`) :
+Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation : jamais
+appliquée, et jamais citée par un nœud qui connaît la révocation (D-028, D-234). Sans rapport avec
+« retirer » un élément ou une clé, qui est une mutation.
+_À éviter_ : écriture supprimée, écriture révoquée
+
+**Écriture bloquée** (`WriteBlocked`) :
+Opération `state` séparée des écritures non retirées les plus proches par plus de 12 écritures
+retirées distinctes, ou qui descend d'une écriture bloquée. Elle n'est plus citée ni mise en file
+d'envoi, et ne sert jamais de moitié à une preuve d'équivoque ; l'hôte est averti si elle n'est pas
+elle-même retirée (D-234, D-252).
+_À éviter_ : écriture refusée, opération en attente
 
 **Entité en attente de recalcul** :
 Entité d'un auteur révoqué dont l'état n'a pas encore été recalculé sans ses écritures

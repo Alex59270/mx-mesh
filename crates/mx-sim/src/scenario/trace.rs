@@ -165,6 +165,13 @@ enum Line<'a> {
         node: usize,
         op: String,
     },
+    WriteBlocked {
+        t_ms: u64,
+        node: usize,
+        entity: &'a str,
+        op: String,
+        author: String,
+    },
     Equivocation {
         t_ms: u64,
         node: usize,
@@ -368,6 +375,19 @@ fn entry_line<'a>(entry: &'a TraceEntry, ends: &Ends) -> Option<Line<'a>> {
             t_ms: elapsed(*at),
             node: *node,
             op: hex(&op.0),
+        },
+        TraceEntry::WriteBlocked {
+            at,
+            node,
+            entity,
+            op,
+            author,
+        } => Line::WriteBlocked {
+            t_ms: elapsed(*at),
+            node: *node,
+            entity: entity.as_str(),
+            op: hex(&op.0),
+            author: hex(&author.0),
         },
         TraceEntry::Equivocation { at, node, proof } => Line::Equivocation {
             t_ms: elapsed(*at),
@@ -679,6 +699,18 @@ mod tests {
                     op,
                 },
                 json!({"type": "unsecured", "t_ms": 7, "node": 1, "op": hex_of(0xab)}),
+            ),
+            (
+                TraceEntry::WriteBlocked {
+                    at: at(),
+                    node: 1,
+                    entity: entity.clone(),
+                    op,
+                    author,
+                },
+                json!({"type": "write_blocked", "t_ms": 7, "node": 1, "entity": name,
+                       "op": hex_of(0xab),
+                       "author": author.0.iter().map(|b| format!("{b:02x}")).collect::<String>()}),
             ),
             (
                 TraceEntry::Equivocation {

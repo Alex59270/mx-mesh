@@ -24,8 +24,9 @@ impl<
     /// file. Le relais de `_mx` n'en dépend pas, et un nœud feuille ne relaie jamais.
     ///
     /// Le relais n'est ni acquitté ni réémis : une opération que le budget de `link` ne porte pas
-    /// est passée sans erreur, comme une trame perdue ensuite. Seule la réconciliation la
-    /// rattrape.
+    /// est passée sans erreur, comme une trame perdue ensuite, de même qu'une opération que le
+    /// journal illisible ne permet pas de dire non bloquée. Seule la réconciliation la rattrape.
+    /// Une opération bloquée ([`super::Action::WriteBlocked`]) n'est jamais relayée.
     pub fn set_link_flash_relay(&mut self, link: LinkId, relay: bool) {
         if relay {
             self.flash_relays.insert(link);
@@ -42,7 +43,8 @@ impl<
 
     /// Met `op`, une opération nouvelle reçue de `origin`, en file sur les autres liens ouverts :
     /// tous pour `_mx`, sinon ceux qui relaient `Flash` (l'appelant vérifie la priorité). Un lien
-    /// dont le budget ne la porte pas est passé sans erreur ; un nœud feuille ne relaie rien.
+    /// dont le budget ne la porte pas est passé sans erreur ; un nœud feuille ne relaie rien, et
+    /// une écriture bloquée ne part pas.
     pub(super) fn relay(&mut self, op: &VerifiedOp, origin: LinkId) {
         if self.config.leaf {
             return;
@@ -54,7 +56,8 @@ impl<
             .copied()
             .filter(|link| *link != origin && (registry || self.flash_relays.contains(link)))
             .collect();
-        if links.is_empty() {
+        // Un journal illisible ne dit pas si elle est bloquée : elle n'est pas relayée.
+        if links.is_empty() || !matches!(self.is_blocked(op), Ok(false)) {
             return;
         }
         let envelope = op.to_envelope();

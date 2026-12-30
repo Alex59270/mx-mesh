@@ -479,8 +479,9 @@ têtes reste admise tant que le nombre de têtes de l'auteur ne dépasse pas le 
 Si l'opération refusée forme avec une opération déjà reçue une preuve d'équivoque
 (`EquivocationProof`) et qu'aucune `Action::Equivocation` n'a encore été émise pour ce couple
 `(auteur, entité)`, le moteur émet quand même `Action::Equivocation` avant de rendre
-`Refusal::TooManyHeads`. Cette limite est un compromis anti-DoS assumé contre la convergence
-des branches excédentaires d'un auteur fautif : voir **L-21** dans `docs/LIMITES.md`.
+`Refusal::TooManyHeads`, sauf si l'une des deux opérations est bloquée (D-252, §11). Cette limite
+est un compromis anti-DoS assumé contre la convergence des branches excédentaires d'un auteur
+fautif : voir **L-21** dans `docs/LIMITES.md`.
 
 ### Garde k, actions `Secured` / `Unsecured` et k inatteignable (D-054, D-159, D-164)
 
@@ -1684,6 +1685,19 @@ clé compte, pas que le nouvel horizon s'applique (§7). `Node` ne rend pas son 
 `revocation_horizon(&cle)` le dit sur un `Registry` reconstruit comme le fait `build()`, soit celui
 donné à `NodeBuilder` plus les opérations `_mx` du journal signées par l'ancre (`Store::sync_keys`,
 `get`, puis `admit`), lues avant `.store`.
+
+### Écriture à refaire : `Action::WriteBlocked` (D-234, D-252)
+
+Après une révocation, une écriture honnête placée derrière plus de 12 écritures retirées, ou qui
+descend d'une écriture bloquée, est bloquée : le nœud ne la cite plus et ne la met plus en file
+d'envoi ; ce qui y était déjà peut partir. Le moteur rend `Action::WriteBlocked { entity, op,
+author }`, et la façade `matrix` le remet dans `Notice::Action`. L'avis revient une fois après
+chaque redémarrage.
+
+Quoi faire : si `author` est votre nœud, refaites l'écriture sur `entity`. Le nœud ne la refait pas
+lui-même. Dans un ensemble ou un dictionnaire, une suppression plus récente peut avoir effacé son
+ajout : relisez la valeur avant de refaire. Le programme `mx-node` n'écrit pas encore cet avis dans
+son journal.
 
 ### Ce qu'elle ne fait pas
 

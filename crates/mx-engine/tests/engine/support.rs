@@ -414,6 +414,8 @@ pub(crate) struct FlakyStore {
     pub(crate) fail: Rc<Cell<bool>>,
     pub(crate) fail_scan: Rc<Cell<bool>>,
     pub(crate) fail_get: Rc<Cell<bool>>,
+    /// Seule la lecture de cette opération échoue.
+    pub(crate) broken_get: Rc<Cell<Option<OpId>>>,
     /// Seul le retrait d'une `obs` échoue tant que ce drapeau vaut vrai.
     pub(crate) fail_remove: Rc<Cell<bool>>,
     /// Lectures d'opérations encore servies ; les suivantes échouent.
@@ -427,6 +429,7 @@ impl FlakyStore {
             fail,
             fail_scan: Rc::new(Cell::new(false)),
             fail_get: Rc::new(Cell::new(false)),
+            broken_get: Rc::new(Cell::new(None)),
             fail_remove: Rc::new(Cell::new(false)),
             gets_left: Rc::new(Cell::new(usize::MAX)),
         }
@@ -461,6 +464,9 @@ impl Store for FlakyStore {
     }
 
     fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+        if self.broken_get.get() == Some(*id) {
+            return Err(StoreError::Corrupted);
+        }
         let left = self.gets_left.get();
         if self.fail_get.get() || left == 0 {
             return Err(StoreError::Corrupted);
@@ -495,6 +501,8 @@ pub(crate) struct Reads {
     pub(crate) get: Cell<usize>,
     pub(crate) heads: Cell<usize>,
     pub(crate) entity_ops: Cell<usize>,
+    /// Listes d'entité encore servies ; les suivantes échouent. `None` : sans limite.
+    pub(crate) lists_left: Cell<Option<usize>>,
 }
 
 impl Reads {
@@ -562,6 +570,10 @@ impl Store for CountingStore {
 
     fn entity_ops(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
         count(&self.reads.entity_ops);
+        match self.reads.lists_left.get() {
+            Some(0) => return Err(StoreError::Corrupted),
+            left => self.reads.lists_left.set(left.map(|left| left - 1)),
+        }
         self.inner.entity_ops(entity)
     }
 }
