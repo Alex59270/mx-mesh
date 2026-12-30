@@ -82,6 +82,15 @@ struct Awaiting {
     resends: u8,
 }
 
+impl Awaiting {
+    /// Compte un renvoi et rend ce qui est à remettre en file.
+    fn resend(&mut self) -> (SyncMessage, Option<Priority>) {
+        self.resends = self.resends.saturating_add(1);
+        self.sent = None;
+        (self.request.clone(), self.floor)
+    }
+}
+
 #[derive(Debug)]
 // Un renvoi inutile (réponse lente) provoque une réponse en double. `RangeReconciler` ignore celle
 // d'une étape franchie (numéro de session) ; `NaiveIds` et `NaiveHeads` ne contrôlent que la passe
@@ -372,11 +381,10 @@ impl SyncSchedule {
                 sync.awaiting = None;
                 continue;
             }
-            awaiting.resends = awaiting.resends.saturating_add(1);
-            awaiting.sent = None;
+            let (request, floor) = awaiting.resend();
             let longest = resend.longest(sync.round_trip);
             sync.delay = Millis(sync.delay.0.saturating_mul(2).min(longest));
-            due.push((*link, awaiting.request.clone(), awaiting.floor));
+            due.push((*link, request, floor));
         }
         due
     }
@@ -592,17 +600,32 @@ impl<
         self.open_sync(link, now)
     }
 
-    /// Ouvre une session sans attendre la période, sauf si une requête attend encore en file.
-    pub(super) fn reopen_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {
+    /// Ouvre une session sans attendre la période, sauf si une requête attend encore en file. Si
+    /// l'hôte ne l'a pas demandé (`asked` faux), une requête partie et restée sans réponse est
+    /// renvoyée au lieu d'être remplacée, tant qu'il lui reste des renvois : un aller plus long
+    /// que l'écart entre deux relances ferait sinon remplacer chaque requête avant sa réponse.
+    pub(super) fn reopen_sync(
+        &mut self,
+        link: LinkId,
+        now: UnixMillis,
+        asked: bool,
+    ) -> Result<(), EngineError> {
         let awaiting = self
             .syncs
             .links
-            .get(&link)
-            .and_then(|s| s.awaiting.as_ref());
-        if awaiting.is_some_and(|awaiting| awaiting.sent.is_none()) {
-            return Ok(());
+            .get_mut(&link)
+            .and_then(|s| s.awaiting.as_mut());
+        match awaiting {
+            Some(awaiting) if awaiting.sent.is_none() => Ok(()),
+            Some(awaiting) if !asked => {
+                if awaiting.resends >= MAX_RESENDS {
+                    return Ok(());
+                }
+                let (request, floor) = awaiting.resend();
+                self.queue_sync(link, &request, floor)
+            }
+            _ => self.open_sync(link, now),
         }
-        self.open_sync(link, now)
     }
 
     fn open_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {

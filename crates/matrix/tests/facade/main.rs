@@ -1,6 +1,7 @@
 //! La façade vue de l'extérieur.
 
 mod attente;
+mod auto_restore;
 mod build;
 mod common;
 mod cut;

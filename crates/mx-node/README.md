@@ -418,6 +418,18 @@ Un port d'écoute que le système refuse au démarrage arrête tout : le nœud n
 autres liens, et le message nomme le port. Un voisin absent, muet ou à la mauvaise clé n'empêche
 pas les autres.
 
+### Liens déclarés IP
+
+`mx-node` déclare tous ses voisins en lien IP, sans réglage. Deux effets (D-195, D-260) :
+
+- après un silence d'un voisin, sa première opération reçue relance l'échange avec lui, sans
+  attendre l'échange périodique (30 s au plus) : silence d'au moins 3 s et d'au moins deux fois
+  ses deux derniers écarts d'une seconde ou plus. Le gain est plus faible sous pertes, presque nul
+  pour une seconde coupure proche de la première (chiffres dans `docs/RESULTATS.md`, `#670`) ;
+- une alerte `Flash` reçue d'un voisin repart aussitôt vers les autres. `mx-node` n'en écrit pas
+  lui-même : cela vaut pour celles d'un autre programme de la chaîne. Sur un maillage à boucles,
+  ou un transport qui route déjà, cela fait des doublons.
+
 ## Chiffrement du lien
 
 **`aead_psk`** chiffre chaque trame avec la clé partagée (`mx-crypto-link`). **`external`** laisse

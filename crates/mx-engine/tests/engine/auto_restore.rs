@@ -1,13 +1,17 @@
 //! Relance sur réception : un voisin qui se fait de nouveau entendre rouvre l'échange.
 
-use mx_engine::{encode_envelope_frame, Event, FrameBody, HostTime, LinkId, Output};
-use mx_ports::Frame;
+use std::collections::VecDeque;
+
+use mx_core::{Millis, NodeId, Priority};
+use mx_engine::{encode_envelope_frame, Engine, Event, FrameBody, HostTime, LinkId, Output};
+use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
+use mx_store_mem::MemStore;
 
 use crate::link_restored::{
     after, clock, deadline, engine, kinds, open, receive, restore, send, tick, tick_skewed,
     TestEngine, LINK, PEER_SEED,
 };
-use crate::support::{obs_at, sealed, state_at, REFERENCE_HLC};
+use crate::support::{name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC};
 
 const RESTORED: [&str; 2] = ["empreinte", "sync"];
 const NOTHING: [&str; 0] = [];
@@ -16,6 +20,8 @@ fn config() -> mx_engine::EngineConfig {
     let mut config = mx_engine::EngineConfig::default();
     // Aucun `LinkReady` dans ces essais : un crédit s'épuiserait.
     config.link_credit_frames = None;
+    // Aucune réconciliation périodique : ce qui part vient de la relance.
+    config.sync_period = Millis(3_600_000);
     config
 }
 
@@ -77,6 +83,7 @@ fn a_replayed_or_parentless_operation_is_heard_too() {
     let mut engine = linked(true);
     hears(&mut engine, 0, 1_000);
     assert_eq!(hears(&mut engine, 0, 4_000), RESTORED, "rejouée");
+    // Un écart de 3 s est connu : il en faut 6 de plus.
 
     let orphan = state_at(
         PEER_SEED,
@@ -86,7 +93,7 @@ fn a_replayed_or_parentless_operation_is_heard_too() {
         b"v".to_vec(),
     );
     let frame = encode_envelope_frame(&sealed(&orphan, PEER_SEED), 1_200).expect("tient");
-    let kinds = kinds(&receive(&mut engine, frame, 7_000));
+    let kinds = kinds(&receive(&mut engine, frame, 10_000));
     assert!(kinds.starts_with(&["empreinte"]), "{kinds:?}");
 }
 
@@ -167,8 +174,9 @@ fn the_host_request_and_the_reception_share_the_one_per_second_bound() {
     assert_eq!(deadline(&engine), Some(5_000));
     assert_eq!(kinds(&tick(&mut engine, 5_000)), RESTORED);
 
-    assert_eq!(hears(&mut engine, 2, 8_000), RESTORED);
-    assert_eq!(restore(&mut engine, 8_500), Output::default());
+    // Un écart de 3,5 s est connu : il en faut 7.
+    assert_eq!(hears(&mut engine, 2, 12_000), RESTORED);
+    assert_eq!(restore(&mut engine, 12_500), Output::default());
 }
 
 #[test]
@@ -201,14 +209,279 @@ fn the_silence_is_counted_on_the_monotonic_clock() {
     assert_eq!(kinds(&late), RESTORED, "saut en arrière");
 }
 
-/// Rejoue la même opération valide toutes les `every` ms pendant une heure ; `Tick` à chaque
+/// Une opération du voisin à chaque instant de `at` ; dit à chacun s'il a relancé.
+fn restorations(at: &[u64]) -> Vec<bool> {
+    let mut engine = linked(true);
+    (0..)
+        .zip(at)
+        .map(|(n, ms)| kinds(&receive(&mut engine, op(n), *ms)).contains(&"empreinte"))
+        .collect()
+}
+
+/// Les instants qui suivent une première opération à 100 ms puis les écarts `gaps`.
+fn after_gaps(gaps: &[u64]) -> Vec<u64> {
+    let mut at = 100;
+    let mut times = vec![at];
+    for gap in gaps {
+        at += gap;
+        times.push(at);
+    }
+    times
+}
+
+/// Vrai si le dernier des écarts `gaps` relance.
+fn last_restores(gaps: &[u64]) -> bool {
+    restorations(&after_gaps(gaps)).last() == Some(&true)
+}
+
+#[test]
+fn a_regular_rhythm_restores_nothing_once_one_gap_is_known() {
+    for every in [4_000, 10_000, 30_000] {
+        let seen = restorations(&after_gaps(&[every; 8]));
+        assert_eq!(seen[..2], [false, true], "{every} ms : premier silence");
+        assert!(!seen[2..].contains(&true), "{every} ms : {seen:?}");
+    }
+}
+
+#[test]
+fn a_silence_must_last_twice_the_longer_of_the_two_known_gaps() {
+    assert!(!last_restores(&[2_000, 3_999]));
+    assert!(last_restores(&[2_000, 4_000]));
+    for known in [[2_000, 5_000], [5_000, 2_000]] {
+        assert!(!last_restores(&[known[0], known[1], 9_999]), "{known:?}");
+        assert!(last_restores(&[known[0], known[1], 10_000]), "{known:?}");
+    }
+    // Sous 3 s, le double d'un écart court ne suffit pas.
+    assert!(!last_restores(&[1_200, 2_900]));
+}
+
+#[test]
+fn gaps_under_a_second_are_a_burst_and_are_ignored() {
+    // Deux écarts d'une seconde font oublier celui de 4 s.
+    assert!(last_restores(&[4_000, 1_000, 1_000, 3_000]));
+    // Deux écarts de 999 ms ne font rien oublier.
+    assert!(!last_restores(&[4_000, 999, 999, 7_999]));
+    assert!(last_restores(&[4_000, 999, 999, 8_000]));
+}
+
+#[test]
+fn the_gap_of_a_cut_is_forgotten_after_two_ordinary_gaps() {
+    assert!(last_restores(&[2_000, 2_000, 20_000]));
+    assert!(!last_restores(&[2_000, 20_000, 2_000, 8_000]));
+    assert!(last_restores(&[2_000, 20_000, 2_000, 2_000, 4_000]));
+}
+
+#[test]
+fn a_neighbor_that_slows_down_then_speeds_up_is_learnt_again() {
+    let at = after_gaps(&[4_000, 4_000, 20_000, 20_000, 20_000, 4_000, 4_000, 8_000]);
+    assert_eq!(
+        restorations(&at),
+        [false, true, false, true, false, false, false, false, true]
+    );
+}
+
+#[test]
+fn a_second_cut_close_to_the_first_waits_for_the_periodic_exchange() {
+    // Limite acceptée : 7 s ne font pas deux fois les 10 s de la coupure précédente.
+    let at = after_gaps(&[4_000, 4_000, 10_000, 4_000, 7_000]);
+    assert_eq!(restorations(&at), [false, true, false, true, false, false]);
+}
+
+/// Les trames de réconciliation de `output`.
+fn requests(output: &Output) -> Vec<Frame> {
+    crate::link_restored::frames(output)
+        .into_iter()
+        .filter(|frame| matches!(mx_engine::decode_frame(frame), Ok(FrameBody::Sync(_))))
+        .collect()
+}
+
+/// Lien réglé et la requête de l'ouverture, restée sans réponse.
+fn unanswered() -> (TestEngine, Vec<Frame>) {
+    let mut engine = engine(config());
+    engine.set_link_auto_restore(LINK, true);
+    let first = requests(&open(&mut engine));
+    assert_eq!(first.len(), 1);
+    (engine, first)
+}
+
+#[test]
+fn an_unanswered_request_is_sent_again_and_not_replaced() {
+    let (mut engine, first) = unanswered();
+    assert_eq!(requests(&receive(&mut engine, op(0), 3_000)), first);
+    // L'appel de l'hôte, lui, ouvre une session neuve.
+    let asked = requests(&restore(&mut engine, 5_000));
+    assert_eq!(asked.len(), 1);
+    assert_ne!(asked, first);
+}
+
+/// Cinq silences d'au moins 3 s, chacun après deux écarts d'une seconde.
+fn five_silences(engine: &mut TestEngine) -> Vec<Vec<Frame>> {
+    (0..5)
+        .map(|n| {
+            let start = n * 5_500;
+            let sent = requests(&receive(engine, op(3 * n), start + 3_500));
+            receive(engine, op(3 * n + 1), start + 4_500);
+            receive(engine, op(3 * n + 2), start + 5_500);
+            sent
+        })
+        .collect()
+}
+
+#[test]
+fn an_unanswered_request_is_sent_again_four_times_at_most() {
+    let (mut engine, first) = unanswered();
+    let sent = five_silences(&mut engine);
+    assert_eq!(sent[..4], vec![first; 4]);
+    assert_eq!(sent[4], Vec::<Frame>::new());
+    // Au-delà, la relance dit encore l'empreinte, et l'appel de l'hôte rouvre toujours.
+    assert_eq!(kinds(&receive(&mut engine, op(99), 40_000)), ["empreinte"]);
+    assert_eq!(kinds(&restore(&mut engine, 42_000)), RESTORED);
+}
+
+#[test]
+fn a_postponed_automatic_restoration_resends_unless_the_host_asked_too() {
+    for host_asks in [false, true] {
+        let (mut engine, _) = unanswered();
+        let asked = requests(&restore(&mut engine, 2_600));
+        assert_eq!(requests(&receive(&mut engine, op(0), 3_000)), vec![]);
+        if host_asks {
+            assert_eq!(restore(&mut engine, 3_100), Output::default());
+        }
+        let later = requests(&tick(&mut engine, 3_600));
+        assert_eq!(later.len(), 1);
+        assert_eq!(later == asked, !host_asks, "hôte : {host_asks}");
+    }
+}
+
+/// Deux moteurs sur un lien d'aller `latency`, relance allumée des deux côtés.
+struct Delayed {
+    nodes: [TestEngine; 2],
+    queue: VecDeque<(u64, usize, Frame)>,
+    latency: u64,
+}
+
+const SEEDS: [[u8; 32]; 2] = [[0x09; 32], PEER_SEED];
+
+impl Delayed {
+    fn new(latency: u64) -> Self {
+        let keys = SEEDS.map(|seed| signer(seed).public_key());
+        let nodes = SEEDS.map(|seed| {
+            let mut config = mx_engine::EngineConfig::default();
+            config.link_credit_frames = None;
+            let mut engine = Engine::with_access(
+                MemStore::new(),
+                signer(seed),
+                registry_enrolling(&keys),
+                config,
+                mx_custody::StaticPolicy::unsecured(),
+                AllowAll,
+            );
+            engine.set_link_auto_restore(LINK, true);
+            engine
+        });
+        Self {
+            nodes,
+            queue: VecDeque::new(),
+            latency,
+        }
+    }
+
+    fn handle(&mut self, side: usize, event: Event, ms: u64, cut: bool) {
+        let output = send(&mut self.nodes[side], event);
+        if !cut {
+            let at = ms + self.latency;
+            let sent = crate::link_restored::frames(&output);
+            self.queue
+                .extend(sent.into_iter().map(|frame| (at, 1 - side, frame)));
+        }
+    }
+
+    fn write(&mut self, side: usize, entity: &str, ms: u64, cut: bool) {
+        let write = LocalWrite {
+            entity: name(entity),
+            priority: Priority::Routine,
+            payload: vec![7; 40],
+        };
+        let now = after(ms);
+        self.handle(side, Event::LocalWrite { write, now }, ms, cut);
+    }
+
+    fn step(&mut self, ms: u64, cut: bool) {
+        for side in [0, 1] {
+            let now = after(ms);
+            self.handle(side, Event::Tick { now }, ms, cut);
+        }
+        while self.queue.front().is_some_and(|(at, _, _)| *at <= ms) {
+            let Some((_, side, frame)) = self.queue.pop_front() else {
+                return;
+            };
+            let peer = NodeId(signer(SEEDS[1 - side]).public_key().0);
+            let event = Event::FrameReceived {
+                from: LINK,
+                peer,
+                frame,
+                now: after(ms),
+            };
+            self.handle(side, event, ms, cut);
+        }
+    }
+}
+
+/// Les deux côtés écrivent toutes les `every` ms ; une coupure de 10 s à partir de 60 s, pendant
+/// laquelle chacun écrit une entité de plus. Vrai si les deux arrivent 400 s au plus après.
+fn catches_up(latency: u64, every: u64) -> bool {
+    let mut pair = Delayed::new(latency);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now }, 0, false);
+    }
+    let missed = ["/t1/c42/obs/track/x0", "/t1/c42/obs/track/x1"];
+    (1..4_700_u64).any(|turn| {
+        let ms = turn * 100;
+        let cut = (60_000..70_000).contains(&ms);
+        for (side, entity) in missed.iter().enumerate() {
+            if ms % every == 100 * side as u64 {
+                pair.write(side, &format!("/t1/c42/obs/track/live{side}"), ms, cut);
+            }
+            if ms == 65_000 {
+                pair.write(side, entity, ms, cut);
+            }
+        }
+        pair.step(ms, cut);
+        ms > 70_000
+            && missed.iter().enumerate().all(|(side, entity)| {
+                let held = pair.nodes[1 - side].store().latest_obs(&name(entity));
+                held.expect("lu").is_some()
+            })
+    })
+}
+
+#[test]
+fn a_link_of_five_seconds_one_way_still_catches_up_while_both_sides_write() {
+    for every in [3_500, 4_000] {
+        assert!(catches_up(5_000, every), "toutes les {every} ms");
+    }
+}
+
+#[test]
+fn a_link_of_eight_seconds_one_way_still_catches_up_while_both_sides_write() {
+    for every in [3_500, 4_000] {
+        assert!(catches_up(8_000, every), "toutes les {every} ms");
+    }
+}
+
+/// Rejoue la même opération valide aux écarts de `cycle` pendant une heure ; `Tick` à chaque
 /// envoi. Rend le nombre de relances et les octets émis.
-fn replayed_for_an_hour(auto: bool, every: u64) -> (usize, usize) {
+fn replayed_for_an_hour(auto: bool, cycle: &[u64]) -> (usize, usize) {
     let mut engine = linked(auto);
     let frame = op(0);
-    let (mut restorations, mut bytes) = (0, 0);
-    for n in 1..=3_600_000 / every {
-        let ms = n * every;
+    let (mut restorations, mut bytes, mut ms) = (0, 0, 0);
+    // Borne : aucun écart n'est sous 100 ms.
+    for n in 0..36_000 {
+        ms += cycle[n % cycle.len()];
+        if ms > 3_600_000 {
+            break;
+        }
         let received = receive(&mut engine, frame.clone(), ms);
         // À la réception d'un doublon, seule une relance émet une empreinte.
         restorations += usize::from(kinds(&received).contains(&"empreinte"));
@@ -224,15 +497,24 @@ fn replayed_for_an_hour(auto: bool, every: u64) -> (usize, usize) {
 
 #[test]
 fn a_hostile_neighbor_replaying_a_valid_operation_is_bounded() {
-    let (quiet, without) = replayed_for_an_hour(false, 3_000);
-    let (restorations, with) = replayed_for_an_hour(true, 3_000);
-    println!("3 s : {restorations} relances, {with} o contre {without} o");
+    // Le pire cycle : deux écarts d'une seconde font oublier le silence précédent.
+    let worst = [1_000, 1_000, 3_000];
+    let (quiet, without) = replayed_for_an_hour(false, &worst);
+    let (restorations, with) = replayed_for_an_hour(true, &worst);
+    println!("pire : {restorations} relances, {with} o contre {without} o");
     assert_eq!(quiet, 0);
-    assert_eq!(restorations, 1_200);
-    // Une heure au pire rythme qui relance : moins de 100 o/s.
-    assert!(with - without < 360_000, "{with} contre {without}");
-    let (fast, _) = replayed_for_an_hour(true, 100);
-    assert!(fast <= 1, "sans silence, aucune relance : {fast}");
+    assert_eq!(restorations, 720, "une toutes les 5 s");
+    // Moins de 60 o/s.
+    assert!(with - without < 216_000, "{with} contre {without}");
+    const STEPS: [u64; 5] = [100, 1_000, 3_000, 6_000, 24_000];
+    for a in STEPS {
+        for b in STEPS {
+            for c in STEPS {
+                let (restorations, _) = replayed_for_an_hour(true, &[a, b, c]);
+                assert!(restorations <= 720, "{a} {b} {c} : {restorations}");
+            }
+        }
+    }
 }
 
 #[test]

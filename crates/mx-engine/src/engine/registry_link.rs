@@ -13,8 +13,12 @@ use crate::frame::encode_registry_fingerprint_frame;
 /// Écart minimal, au temps monotone, entre deux relances d'un lien revenu.
 const RESTORE_SPACING: Millis = Millis(1_000);
 
-/// Temps monotone sans opération du voisin après lequel la suivante relance l'échange.
+/// Plus court silence après lequel une opération du voisin relance l'échange.
 const RETURN_SILENCE: Millis = Millis(3_000);
+
+/// Plus court écart entre deux opérations qui compte dans le rythme du voisin : en dessous,
+/// c'est une rafale.
+const RHYTHM_GAP: Millis = Millis(1_000);
 
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
 const CLOSE_SENDS: u8 = 3;
@@ -42,9 +46,14 @@ pub(super) struct RegistryLink {
     restored: Option<Millis>,
     // Échéance de la relance demandée trop tôt et pas encore faite.
     restore_due: Option<UnixMillis>,
+    // Vrai si l'hôte est parmi les demandeurs de la relance pas encore faite.
+    restore_asked: bool,
     // Instant monotone de la dernière opération non refusée du voisin ; à défaut, de
     // l'ouverture du lien.
     heard: Millis,
+    // Les deux derniers écarts d'au moins `RHYTHM_GAP` entre ses opérations, nuls tant qu'ils
+    // manquent ; `None` avant sa première, l'attente depuis l'ouverture n'étant pas un écart.
+    rhythm: Option<[Millis; 2]>,
 }
 
 /// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
@@ -78,13 +87,16 @@ impl RegistryLink {
             waited: false,
             restored: None,
             restore_due: None,
+            restore_asked: false,
             heard: monotonic,
+            rhythm: None,
         }
     }
 
-    /// Vrai si la relance demandée doit être faite à `now`, où elle est alors notée ; sinon arme
-    /// son échéance, qui se compte au temps monotone.
-    fn take_restore(&mut self, now: HostTime) -> bool {
+    /// Si la relance demandée doit être faite à `now`, la note et dit si l'hôte est parmi ses
+    /// demandeurs ; sinon arme son échéance, qui se compte au temps monotone, et rend `None`.
+    fn take_restore(&mut self, now: HostTime, asked: bool) -> Option<bool> {
+        self.restore_asked |= asked;
         let wait = self.restored.map_or(0, |last| {
             let elapsed = now.monotonic.0.saturating_sub(last.0);
             RESTORE_SPACING.0.saturating_sub(elapsed)
@@ -92,18 +104,27 @@ impl RegistryLink {
         if wait == 0 {
             self.restored = Some(now.monotonic);
             self.restore_due = None;
+            Some(core::mem::take(&mut self.restore_asked))
         } else {
             self.restore_due = Some(UnixMillis(now.unix.0.saturating_add(wait)));
+            None
         }
-        wait == 0
     }
 
     /// Note une opération du voisin ; vrai si elle rompt un silence d'au moins
-    /// [`RETURN_SILENCE`].
+    /// [`RETURN_SILENCE`] et deux fois plus long que chacun des deux derniers écarts connus.
     fn note_heard(&mut self, now: Millis) -> bool {
-        let silent = now.0.saturating_sub(self.heard.0) >= RETURN_SILENCE.0;
+        let gap = Millis(now.0.saturating_sub(self.heard.0));
         self.heard = now;
-        silent
+        let long = gap >= RETURN_SILENCE;
+        let Some([older, last]) = self.rhythm else {
+            self.rhythm = Some([Millis(0); 2]);
+            return long;
+        };
+        if gap >= RHYTHM_GAP {
+            self.rhythm = Some([last, gap]);
+        }
+        long && gap.0 >= older.max(last).0.saturating_mul(2)
     }
 
     pub(super) fn restore_due(&self) -> Option<UnixMillis> {
@@ -261,13 +282,15 @@ impl<
         Ok(())
     }
 
-    /// Active ou coupe sur `link` la relance sur réception : une opération que le nœud ne refuse
-    /// pas, reçue de ce voisin après au moins 3 s sans aucune (depuis l'ouverture du lien s'il
-    /// n'en a pas encore envoyé), au temps monotone, fait ce que fait
+    /// Active ou coupe sur `link` la relance sur réception. Elle suit une opération que le nœud ne
+    /// refuse pas, reçue de ce voisin après un silence, au temps monotone, d'au moins 3 s (depuis
+    /// l'ouverture du lien s'il n'en a pas encore envoyé) et d'au moins deux fois le plus grand
+    /// des deux derniers écarts d'une seconde ou plus entre ses opérations. Elle fait ce que fait
     /// [`Event::LinkRestored`](super::Event::LinkRestored), sous la même borne d'une relance par
-    /// seconde. Messages de réconciliation, empreintes, accusés et demandes ne comptent pas, pas
-    /// plus qu'une trame dont une référence manque encore.
-    /// Coupée par défaut, à réserver aux liens IP ; le réglage survit à `LinkDown`.
+    /// seconde, sauf qu'une requête de réconciliation partie et restée sans réponse est renvoyée,
+    /// quatre renvois au plus, au lieu d'être remplacée. Messages de réconciliation, empreintes,
+    /// accusés et demandes ne comptent pas, pas plus qu'une trame dont une référence manque
+    /// encore. Coupée par défaut, à réserver aux liens IP ; le réglage survit à `LinkDown`.
     pub fn set_link_auto_restore(&mut self, link: LinkId, restore: bool) {
         if restore {
             self.auto_restores.insert(link);
@@ -302,7 +325,7 @@ impl<
             .get_mut(&from)
             .is_some_and(|state| state.note_heard(monotonic));
         if silent && self.auto_restores.contains(&from) {
-            self.restore_link(from, HostTime::new(now, monotonic), output)?;
+            self.restore_link(from, HostTime::new(now, monotonic), false, output)?;
         }
         Ok(())
     }
@@ -320,23 +343,24 @@ impl<
             .map(|(link, _)| *link)
             .collect();
         for link in links {
-            self.restore_link(link, now, output)?;
+            self.restore_link(link, now, false, output)?;
         }
         Ok(())
     }
 
     /// Relance l'échange d'un lien ouvert sans toucher à ce qui attend, ou la remet à la fin de
-    /// la seconde qui suit la précédente.
+    /// la seconde qui suit la précédente. `asked` : l'hôte la demande, et non une réception.
     pub(super) fn restore_link(
         &mut self,
         link: LinkId,
         now: HostTime,
+        asked: bool,
         output: &mut Output,
     ) -> Result<(), EngineError> {
         let state = self.registry_links.get_mut(&link);
-        if !state.is_some_and(|state| state.take_restore(now)) {
+        let Some(asked) = state.and_then(|state| state.take_restore(now, asked)) else {
             return Ok(());
-        }
+        };
         let (limit, delay) = (
             self.config.parents_retry_limit,
             self.config.parents_retry_delay,
@@ -351,7 +375,7 @@ impl<
             }
         } else {
             self.speak_fingerprint(link, now.unix, &mut output.actions);
-            self.reopen_sync(link, now.unix)?;
+            self.reopen_sync(link, now.unix, asked)?;
         }
         self.drain_link(link, now.unix, output);
         self.refresh_emit_due(now.unix);

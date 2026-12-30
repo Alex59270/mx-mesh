@@ -2,7 +2,7 @@
 
 use matrix::mx_core::{NodeId, UnixMillis};
 use matrix::ports::{Store, StoreError, Transport};
-use matrix::{BuildError, Node, NodeBuilder};
+use matrix::{BuildError, LinkKind, Node, NodeBuilder};
 use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits, CotOutput};
 
 use crate::Config;
@@ -66,7 +66,9 @@ impl Config {
             .registry(self.rights.into_registry());
         let node = neighbors
             .into_iter()
-            .fold(node, NodeBuilder::neighbor)
+            .fold(node, |node, neighbor| {
+                node.neighbor_over(neighbor, LinkKind::Ip)
+            })
             .build()?;
         Ok(Assembled {
             node,

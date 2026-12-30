@@ -6607,7 +6607,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-260 : l'échange repart dès que le lien revient, sur demande de l'hôte ou à la première opération reçue après un silence
 
 - **Statut** : acceptée (2026-12-30, `#670`) ; avance une petite part de D-053, qui reste en tranche
-  11
+  11 ; amendée le 2026-12-30 (choix du mainteneur) : seuil adapté au rythme du voisin, et requête
+  renvoyée au lieu d'être remplacée
 - **Contexte** : après une coupure, un nœud attend l'échange périodique, jusqu'à 30 s. Mesuré sur
   une machine, sans perte, coupure de 5 s : 23,3 à 23,5 s (4 essais). Un second `LinkUp` relance
   l'échange, mais vide la file d'envoi, l'amorçage et les réponses en attente du lien.
@@ -6618,7 +6619,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - la façade `matrix` l'offre à l'hôte par une fonction qui prend un voisin déclaré. Un voisin
     inconnu ou un nœud arrêté rend une erreur ;
   - sur un lien IP, le moteur fait de même tout seul quand un voisin lui envoie une opération qu'il
-    ne refuse pas, après au moins 3 s sans aucune opération de ce voisin ;
+    ne refuse pas, après un silence d'au moins 3 s et d'au moins deux fois le plus grand des deux
+    derniers écarts d'une seconde ou plus entre ses opérations (tant qu'aucun n'est connu : 3 s).
+    L'attente depuis l'ouverture du lien n'est pas un écart ;
+  - la relance automatique ne remplace pas une requête partie restée sans réponse : elle la
+    renvoie, dans les quatre renvois de D-266. L'appel de l'hôte, lui, ne change pas ;
   - les messages d'échange et les empreintes de registre ne déclenchent rien : ils circulent aussi
     au repos, et relanceraient l'échange sans fin ;
   - sur un lien radio, la relance automatique est éteinte ; la fonction de l'hôte y reste permise ;
@@ -6629,15 +6634,20 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   voit pas toujours le retour) ; la relance automatique seule (sans effet sur un lien muet) ; la
   relance à toute trame reçue (l'empreinte de registre, émise toutes les 30 s, la déclencherait au
   repos) ; un échange toutes les 2 s sur IP (coût sous charge inconnu) ; attendre `mx-link` et la
-  tranche 11 (trop tard pour le MVP).
+  tranche 11 (trop tard pour le MVP). Écartées à l'amendement, chiffres simulés d'un essai jetable :
+  le seuil fixe de 3 s (jusqu'à +154 % d'octets, 267 essais sur 4 320 sans reprise) ; le renvoi de
+  la requête sans tenir compte du rythme (jusqu'à +109 % d'octets) ; aucune relance automatique.
 - **Conséquences** :
   - si des opérations passent, le rattrapage commence à la première reçue ; sur un lien muet et sans
     appel de l'hôte, rien ne change : jusqu'à 30 s ;
   - sous pertes, l'échange relancé peut se perdre ; l'échange périodique reste le secours ;
-  - un voisin qui écrit moins d'une fois toutes les 3 s relance l'échange à chaque écriture : le
-    coût en octets est à mesurer avant la fusion ;
-  - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, une par seconde au
-    plus et par lien ;
+  - un voisin qui écrit à rythme régulier ne relance plus rien une fois un écart connu ;
+  - limites acceptées : le gain est plus faible sous pertes ; il est presque nul pour une seconde
+    coupure proche de la première, dont l'écart sert encore de référence ; un voisin qui écrit
+    toutes les 30 s en profite peu ; la médiane du délai de reprise est plus lente que sans relance
+    dans quelques cas (6 sur 144 à l'essai préalable, 4 sur le code retenu) ;
+  - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, au plus une toutes
+    les 5 s et par lien ;
   - aucun format de trame ne change ; mémoire, pile et Flash sont à mesurer en classe 0.
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, ou quand
   `mx-link` (D-053) livre l'état des liens.

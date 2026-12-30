@@ -1660,7 +1660,7 @@ impl<
             Event::LinkRestored { link, now } => {
                 self.custody.sync_guardian_expiries(now.unix);
                 let mut output = Output::default();
-                self.restore_link(link, now, &mut output)?;
+                self.restore_link(link, now, true, &mut output)?;
                 Ok(output)
             }
             Event::LinkReady { link, bytes, now } => {

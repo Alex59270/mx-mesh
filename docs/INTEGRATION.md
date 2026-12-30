@@ -331,7 +331,8 @@ rustflags = [
   `Routine` ne sont jamais relayées, et un nœud feuille ne relaie rien.
   - **Façade `matrix`** (§5) : le `Transport` ne dit pas la nature d'un lien, c'est à vous de la
     déclarer. `neighbor_over(id, LinkKind::Ip)` allume le relais vers ce voisin,
-    `neighbor_over(id, LinkKind::Radio)` et `neighbor(id)` le laissent éteint.
+    `neighbor_over(id, LinkKind::Radio)` et `neighbor(id)` le laissent éteint. La nature `Ip`
+    allume aussi la relance sur réception (§7), que `flash_relay` ne touche pas.
     `flash_relay(id, true)` ou `flash_relay(id, false)` impose le réglage. C'est le réglage du
     lien de sortie : sur une chaîne A, B, C, c'est B qui règle son lien vers C. Le réglage est
     fixé à l'assemblage ; il n'a pas de clé TOML.
@@ -370,6 +371,9 @@ rustflags = [
   par le premier `Tick` passé la seconde, à l'échéance de `next_deadline`. La session neuve
   garde l'attente de renvoi acquise et ses quatre renvois au plus (D-266). Avec la façade,
   `link_restored` (§7).
+  `Engine::set_link_auto_restore` l'ajoute à la réception sur un lien donné (lien IP ; coupée par
+  défaut) : après un silence du voisin adapté à son rythme, et en renvoyant la requête restée sans
+  réponse au lieu d'en ouvrir une autre. La façade le règle par la nature du lien (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -584,7 +588,7 @@ let mut node = NodeBuilder::new(config)
 | `transport(impl Transport)` | oui | lien radio, série, etc. |
 | `registry(Registry)` | oui | `mx_registry::Registry` : ancre de confiance et opérations déjà provisionnées |
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
-| `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non |
+| `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non ; `Ip` allume aussi la relance sur réception (§7) |
 | `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
 | `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
 | `build()` | oui | vérifie et rend un `Node`, sans rien émettre |
@@ -1166,9 +1170,10 @@ node.run().await?; // jusqu'à node.shutdown()
 ### Le lien est revenu : `link_restored`
 
 Après une coupure, les nœuds ne se rattrapent qu'à l'échange périodique, jusqu'à `sync_period`
-(30 s, sans clé TOML) plus tard. **mx ne détecte pas le retour d'un lien : c'est à vous de le
-faire**, par l'état de la radio ou du Wi-Fi, ou par la première trame reçue d'un voisin après un
-silence. Dites-le alors au nœud :
+(30 s, sans clé TOML) plus tard. **mx ne lit pas l'état du lien.** Sur un voisin déclaré en
+`LinkKind::Ip`, il relance seul l'échange à la réception (voir plus bas) ; partout ailleurs, et sur
+un lien muet, c'est à vous de le faire, par l'état de la radio ou du Wi-Fi, ou par la première trame
+reçue d'un voisin après un silence. Dites-le alors au nœud :
 
 ```text
 node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout de suite
@@ -1204,10 +1209,25 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   le rattrapage précédent est encore en cours. Avec 300 `obs` par côté, un appel chaque seconde fait
   passer les octets émis, les deux sens réunis, de 186 à 333 Ko, et le rattrapage de 4,7 à 7,0 s.
   Une demande arrivée trop tôt n'est pas perdue : elle est faite à la fin de la seconde, plusieurs
-  n'en faisant qu'une. **Quand l'aller du lien dépasse la seconde, des appels répétés empêchent
-  tout** : chacun remplace la requête partie avant que sa réponse arrive. Mesuré en simulation,
-  aller de 5 s, les deux côtés appelant chaque seconde : rien n'aboutit en 400 s, contre 30 s avec
-  un appel de chaque côté.
+  n'en faisant qu'une. **Quand l'aller du lien dépasse la seconde et que les deux côtés répètent
+  l'appel, le rattrapage peut ne jamais aboutir** : chaque appel remplace la requête partie avant
+  que sa réponse arrive. Mesuré en simulation, les deux côtés appelant chaque seconde : bloqué à
+  1,2 s d'aller avec 20 `obs` par côté et à 5 s avec 5 ; à 1,5 s, 5 `obs` par côté arrivent. À 5 s,
+  rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui répète
+  ralentit sans bloquer.
+- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260). Une opération
+  que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au moins deux
+  fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait l'appel,
+  sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non remplacée. Un
+  lien radio ou non déclaré n'a pas cette relance. **Ce n'est pas toujours mieux que rien**, sur
+  des essais simulés jetables :
+  - le gain est plus faible sous pertes ;
+  - il est presque nul pour une seconde coupure proche de la première : la référence est encore
+    l'écart de la première, et l'échange périodique fait seul le travail ;
+  - un voisin qui écrit toutes les 30 s en profite peu ;
+  - dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est plus long que sans
+    relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;
+  - qui rejoue une opération valide obtient au plus une relance toutes les 5 s.
 - Un voisin non déclaré rend `NodeError::UnknownNeighbor` ; un nœud arrêté, son erreur d'arrêt.
 - **Les révocations**, après une coupure des deux sens, partent au retour sur un seul appel, celui
   du côté qui a écrit. Mesuré sur deux moteurs, sans perte à latence nulle, une clé révoquée
