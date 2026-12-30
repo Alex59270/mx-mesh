@@ -1221,7 +1221,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-053 : supervision des liens (`mx-link`), choix du lien et contre-pression en tranche 11
 
 - **Statut** : acceptée (questions/04, Q4, avec les points 1 à 4 comme recommandés) ; complétée
-  par D-144, D-152, D-154 et D-193
+  par D-144, D-152, D-154, D-193 et D-260
 - **Contexte** : le brief demande `matrix-link` (signes de vie adaptatifs, phi accrual,
   pertes, RTT, débit estimé, ETX, classification lien coupé / nœud perdu / partition par
   sondes indirectes, état des liens publié) et, dans l'ordonnanceur, un choix du lien par
@@ -3181,7 +3181,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-143 : preuve du besoin menée en parallèle des tranches 4 et 5, avant le cadrage de la tranche 6
 
 - **Statut** : acceptée (2026-12-16, cadrage de la tranche 4) ; complétée par D-161 et D-179 ;
-  amendée par D-166
+  amendée par D-166 et D-263
 - **Contexte** : l'étude `docs/recherche/etude-faisabilite-t4/` (P19, note N1) trouve un
   substitut ouvert au pilote 1 (Meshtastic avec son TAKPacket-SDK sous GPL-3.0, CoT compressé
   sous un plafond de 225 o) ;
@@ -6581,7 +6581,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-263 : les études closes et les anciens cadrages quittent `main`, le tag les garde
 
-- **Statut** : acceptée (2026-12-30) ; amende D-124, D-148 et D-154
+- **Statut** : acceptée (2026-12-30) ; amende D-124, D-143, D-148 et D-154
 - **Contexte** : 26 documents clos (501 Ko, un quart de `docs/`) restent dans `main`, et
   `CLAUDE.md` en fait lire deux à chaque cadrage. D-124 garde `docs/questions/` tel quel, D-148
   garde la source externe dans le dossier de son étude, D-154 garde la veille du 2026-12-17.
