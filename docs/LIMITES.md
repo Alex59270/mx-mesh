@@ -721,6 +721,13 @@ opération `state` ne se lit pas sans ses parents : un trou dans une longue cha�
 demandes successives. (3) Sur un lien rapide, l'aller-retour limite, pas le débit : 5 000 `obs` en
 100 s à 1 Mbit/s.
 
+**Depuis #629 (2026-12-30, D-266).** L'attente de renvoi est plafonnée à 4 fois le délai tiré de
+l'aller-retour mesuré et descend à 500 ms : à 30 % de perte en rafales, les rattrapages simulés de
+2 000 écritures passent de 6 702 à 2 734 s (`obs`), de 7 362 à 4 242 s (10 entités) et de 32 048 à
+21 328 s (une entité), médianes de 30 graines. Le goulot reste : une seule requête en vol par lien.
+Montage, cas plus lents et trames refusées : `docs/RESULTATS.md`, « Attente de renvoi d'une requête
+de réconciliation (#629) ». Le tableau ci-dessus date d'avant ce changement.
+
 **Ce qui ne coûte pas.** Le journal ne garde qu'une `obs` par entité, la dernière (contrat de
 `Store::insert`) : un nœud qui revient ne télécharge jamais d'anciennes observations. Un mode
 « dernier état d'abord » pour les `obs` n'apporterait donc rien.

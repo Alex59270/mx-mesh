@@ -43,6 +43,8 @@ pub(super) struct RawEngine {
     pub(super) sync_period_ms: Option<u64>,
     pub(super) sync_period_max_ms: Option<u64>,
     pub(super) sync_messages_per_tick: Option<usize>,
+    pub(super) sync_resend_min_ms: Option<u64>,
+    pub(super) sync_resend_max_backoff: Option<u32>,
     pub(super) frame_budget_o: Option<usize>,
     pub(super) custody_ack_delay_ms: Option<u64>,
 }
