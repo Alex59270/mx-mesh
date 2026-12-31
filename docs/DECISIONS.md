@@ -6899,5 +6899,5 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     la remplace), une seconde alerte perdue pendant que la session ouverte par la règle attend sa
     réponse, et une alerte perdue hors coupure ;
   - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
-- **On y revient si** : une mesure montre un pire rattrapage des autres données plus long de plus
-  d'un aller-retour que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
+- **On y revient si** : sur un lien réel, des alertes en salves retardent les autres données bien
+  plus que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
