@@ -9,6 +9,7 @@ use mx_store_mem::MemStore;
 
 use crate::link_restored::{
     after, clock, deadline, engine, kinds, open, receive, restore, send, tick, tick_skewed,
+    write,
     TestEngine, LINK, PEER_SEED,
 };
 use crate::support::{name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC};
@@ -622,4 +623,123 @@ fn a_budget_too_small_for_the_fingerprint_does_not_fail_the_reception() {
         matches!(output.ingestions[..], [mx_engine::Ingestion::Inserted(_)]),
         "{output:?}"
     );
+}
+
+/// Session à plusieurs tours, chaque côté détenant 200 observations que l'autre n'a pas : l'appel
+/// de l'hôte l'ouvre à 4 000 ms, et sa première réponse, pas encore remise, en fera partir une
+/// seconde requête.
+fn session_with_a_reply_on_its_way() -> (TestEngine, TestEngine, Frame) {
+    let mut peer = engine_of(PEER_SEED);
+    let mut engine = linked(true);
+    for n in 0..200 {
+        let theirs = format!("/t1/c42/obs/track/n{n}");
+        write(&mut peer, &theirs, Priority::Routine, 0);
+        let ours = format!("/t1/c42/obs/track/m{n}");
+        write(&mut engine, &ours, Priority::Routine, 0);
+    }
+    // Les écritures partent avant la session.
+    tick(&mut peer, 3_000);
+    tick(&mut engine, 3_000);
+    let request = requests(&restore(&mut engine, 4_000)).remove(0);
+    let reply = exchange(&mut peer, request, 4_000);
+    (engine, peer, reply)
+}
+
+/// Remet `request` au voisin et rend la réponse de réconciliation, sans les opérations qui
+/// l'accompagnent.
+fn exchange(peer: &mut TestEngine, request: Frame, ms: u64) -> Frame {
+    let now = after(ms);
+    let from = NodeId(signer(SEEDS[0]).public_key().0);
+    let event = Event::FrameReceived {
+        from: LINK,
+        peer: from,
+        frame: request,
+        now,
+    };
+    let mut sent = requests(&send(peer, event));
+    // Borne : la réponse passe derrière les opérations qu'elle accompagne.
+    for turn in 1..100 {
+        if !sent.is_empty() {
+            break;
+        }
+        sent = requests(&tick(peer, ms + turn));
+    }
+    sent.remove(0)
+}
+
+fn engine_of(seed: [u8; 32]) -> TestEngine {
+    let keys = SEEDS.map(|seed| signer(seed).public_key());
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(seed),
+        registry_enrolling(&keys),
+        config(),
+        mx_custody::StaticPolicy::unsecured(),
+        AllowAll,
+    );
+    let now = after(0);
+    send(&mut engine, Event::LinkUp { link: LINK, now });
+    let fingerprint = crate::link_restored::frames(&restore(&mut engine, 0)).remove(0);
+    let now = after(0);
+    let from = NodeId(signer(SEEDS[0]).public_key().0);
+    send(
+        &mut engine,
+        Event::FrameReceived {
+            from: LINK,
+            peer: from,
+            frame: fingerprint,
+            now,
+        },
+    );
+    engine
+}
+
+#[test]
+fn a_request_sent_after_the_return_is_not_sent_again_by_the_postponed_restoration() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    assert_eq!(requests(&receive(&mut engine, reply, 4_600)).len(), 1);
+    assert_eq!(kinds(&tick(&mut engine, 5_000)), ["empreinte"]);
+}
+
+#[test]
+fn a_request_sent_and_lost_before_the_return_is_sent_again() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    let lost = requests(&receive(&mut engine, reply, 4_400));
+    assert_eq!(lost.len(), 1);
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    assert_eq!(requests(&tick(&mut engine, 5_000)), lost);
+}
+
+#[test]
+fn a_request_sent_at_the_instant_of_the_return_is_sent_again() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    let sent = requests(&receive(&mut engine, reply, 4_500));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    assert_eq!(requests(&tick(&mut engine, 5_000)), sent);
+}
+
+#[test]
+fn the_instant_of_the_return_follows_a_clock_correction() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    assert_eq!(requests(&receive(&mut engine, reply, 4_600)).len(), 1);
+    // L'heure confirmée recule de 2 s : tout instant armé recule d'autant.
+    engine.confirm_wall_clock(clock(2_700, 4_700));
+    assert_eq!(kinds(&tick_skewed(&mut engine, 3_000, 5_000)), ["empreinte"]);
+}
+
+#[test]
+fn a_request_lost_after_the_return_leaves_again_at_its_deadline() {
+    let (mut engine, mut peer, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    let lost = requests(&receive(&mut engine, reply, 4_600));
+    assert_eq!(kinds(&tick(&mut engine, 5_000)), ["empreinte"]);
+    let due = deadline(&engine).expect("renvoi armé");
+    let again = requests(&tick(&mut engine, due));
+    assert_eq!(again, lost);
+    // La réponse fait avancer la session.
+    let reply = exchange(&mut peer, again[0].clone(), due);
+    assert_eq!(requests(&receive(&mut engine, reply, due)).len(), 1);
 }

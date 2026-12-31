@@ -282,9 +282,10 @@ et un aléa ; après `parents_retry_limit` relances, l'opération en attente est
 _À éviter_ : réémission (réservée à la garde)
 
 **Relance de l'échange** :
-Réconciliation rouverte avec un voisin sans attendre la période, avec l'empreinte du registre, sans
-rien jeter de ce qui attend : sur demande de l'hôte ou, sur un lien IP, à la première opération
-reçue après un silence (D-260, D-269).
+Réconciliation reprise avec un voisin sans attendre la période, avec l'empreinte du registre, sans
+rien jeter de ce qui attend : sur demande de l'hôte, qui ouvre une session neuve, ou, sur un lien
+IP, à la première opération reçue après un silence, qui renvoie la requête en cours quand elle est
+restée sans réponse au lieu d'ouvrir une session (D-260, D-269).
 _À éviter_ : reconnexion, réouverture du lien
 
 **Filtre de relais** :

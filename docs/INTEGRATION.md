@@ -1293,7 +1293,9 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   opération que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au
   moins deux fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait
   l'appel, sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non
-  remplacée. Un lien radio ou non déclaré n'a pas cette relance. Une trame qui ne peut pas encore
+  remplacée. Quand la borne d'une relance par seconde a fait attendre celle-ci, une requête partie
+  après la réception qui l'a demandée, dans une session à laquelle le voisin a déjà répondu, n'est
+  pas renvoyée : son échéance seule la renvoie. Un lien radio ou non déclaré n'a pas cette relance. Une trame qui ne peut pas encore
   être vérifiée, faute d'une référence (nom, parent) ou de son auteur, ne compte pas comme entendue.
   **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
   - le gain est plus faible sous pertes ;

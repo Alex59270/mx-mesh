@@ -6822,7 +6822,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - une trame qui ne peut pas être vérifiée, faute d'une référence (nom, parent) ou de son auteur,
     ne compte pas comme entendue. Une opération vérifiée dont des parents manquent compte ;
   - la relance automatique ne remplace pas une requête partie restée sans réponse : elle la
-    renvoie, dans les quatre renvois de D-266. L'appel de l'hôte, lui, ne change pas ;
+    renvoie, dans les quatre renvois de D-266. Une exception, quand la borne d'une par seconde l'a
+    reportée : une requête partie après la réception qui l'a demandée, dans une session à laquelle
+    le voisin a déjà répondu, n'est pas renvoyée et suit sa seule échéance. L'appel de l'hôte, lui,
+    ne change pas ;
   - le reste de D-260 ne change pas.
 - **Alternatives écartées** (chiffres simulés d'un essai jetable) : le seuil fixe de 3 s (jusqu'à
   +154 % d'octets, 267 essais sur 4 320 sans reprise) ; le renvoi de la requête sans tenir compte du
@@ -6844,6 +6847,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, une par seconde au
     plus et par lien ; en régime établi une toutes les 5 s, 720 par heure au plus. À l'ouverture
     d'un lien, elles peuvent être plus rapprochées (à 3, 6 puis 11 s) ;
+  - l'exception évite des doublons à l'hôte qui appelle dès le retour : à 384 kbit/s après 10 min,
+    âge médian de la position de 4,0 s au lieu de 5,2 (simulé) ; au-delà d'un aller d'environ
+    0,5 s, la requête part avant la réception et le doublon reste ;
+  - sous 5 à 10 % de pertes, sans appel, le rattrapage médian de la trace après 10 min est plus
+    lent de 0,3 à 0,7 s, pour un pire égal ou meilleur (simulé) ;
   - aucun format de trame ne change ; mémoire, pile et Flash sont à mesurer en classe 0.
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)

@@ -203,9 +203,9 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     /// après un silence d'au moins 3 s et d'au moins deux fois le plus grand de ses deux derniers
     /// écarts d'une seconde ou plus, relance l'échange avec lui comme
     /// [`Node::link_restored`], mais renvoie une requête restée sans réponse au lieu de la
-    /// remplacer. Une trame qui ne peut
-    /// pas encore être vérifiée ne compte pas. Cela ne dit pas que l'échange aboutit : sous pertes
-    /// il peut se perdre.
+    /// remplacer ; une requête partie après cette opération, dans une session qui avance, attend
+    /// sa seule échéance. Une trame qui ne peut pas encore être vérifiée ne compte pas. Cela ne
+    /// dit pas que l'échange aboutit : sous pertes il peut se perdre.
     #[must_use]
     pub fn neighbor_over(mut self, neighbor: NodeId, kind: LinkKind) -> Self {
         self.neighbors.push((neighbor, Some(kind)));
