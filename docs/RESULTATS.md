@@ -6198,9 +6198,10 @@ La Flash dépasse de 4 688 o le seuil d'alerte de 450 000 o (D-250), non bloquan
 
 Tout est **simulé** (`mx-sim`, ou moteurs reliés à la main), sauf la taille et la pile de classe 0,
 **mesurées** sur émulateur. Code mesuré : `be9ea9a1` (moteur inchangé depuis) ; « avant » :
-`origin/main` `d081b90d`, qui n'a rien de `#521`. Tampon d'attente des trames non vérifiées : 16
-(défaut du moteur et de `mx-sim`), sauf mention. Bancs jetables, hors dépôt : des essais ignorés de
-`mx-sim`, lancés par `cargo test -p mx-sim --release --test <banc> -- --ignored --nocapture`.
+`origin/main` `d081b90d`, qui a déjà le blocage au-delà de 12 retirées (`#694`) mais ne reçoit ni ne
+redonne une retirée. Tampon d'attente des trames non vérifiées : 16 (défaut du moteur et de
+`mx-sim`), sauf mention. Bancs jetables, hors dépôt : des essais ignorés de `mx-sim`, lancés par
+`cargo test -p mx-sim --release --test <banc> -- --ignored --nocapture`.
 
 ### S3 sans perte et à 10 % de pertes
 
@@ -6285,6 +6286,29 @@ pendant à 60 (une entité, trois graines, trafic au plus un quart au-dessus du 
 `cut_parents::a_restarted_node_reports_the_write_above_twenty_and_sixty_cut_writes` pour l'avis
 redonné au démarrage.
 
+#### Avant et après, sur 8 entités
+
+Même banc, mêmes 30 graines, 16 800 s, tampon à 16 ; octets des 20 dernières minutes, médiane /
+maximum. `59d7b219` précède `#694` : rien de `#521`.
+
+| pile | pertes | avant `#694` (`59d7b219`) | avant (`d081b90d`) | après (`be9ea9a1`) |
+|---:|---:|---:|---:|---:|
+| 20 | 0 % | 541 973 / 545 697 | 40 925 / 40 925 | 40 925 / 40 925 |
+| 60 | 0 % | 524 983 / 530 015 | 67 752 / 67 752 | 67 752 / 67 752 |
+| 20 | 10 % | 397 432 / 470 387 | 33 605 / 44 455 | 33 605 / 44 455 |
+| 60 | 10 % | 565 815 / 925 241 | 92 665 / 357 488 | 93 064 / 311 380 |
+
+Aucune graine ne converge, dans les trois états. Le trafic persistant n'est donc pas apporté par la
+réception ni par le redonner, et le blocage de `#694` l'a réduit.
+
+Sur 67 200 s (graines 1 à 3, piles de 20 et 60, 0 et 10 % de pertes), `d081b90d` et `be9ea9a1`
+donnent les mêmes octets dans chacune des 56 fenêtres de 20 minutes des douze passes : les bouffées
+durent jusqu'au bout dans les deux. La cause est la même, la réconciliation (étiquette 6) entre
+journaux qui restent différents, les écritures de `a` posées sur la pile manquant à `b`. Sur
+`59d7b219`, ce n'est pas la même chose : le trafic est continu (de 200 000 à 800 000 octets par
+fenêtre dans la seconde moitié) et fait surtout d'écritures (étiquette 0) et de demandes de parents
+(étiquette 1) redites.
+
 ### Piles de 13 et 20 écrites pendant que `a` écrit (relecture de R2)
 
 S3 à 10 % de pertes, graines 1 à 60 ; `c` écrit *n* fois sur `shared` dès 100 s, toutes les 1,5 s,
@@ -6353,5 +6377,6 @@ registre qui les demande par préfixe. Tampon d'attente : réglages de la classe
 | pic de pile en recevant les retirées (o) | 20 028 | 21 584 | +1 556 |
 | pic de pile en redonnant 12 retirées, `8x20` (o) | sans objet | 15 736 | |
 
-La Flash dépasse de 3 180 o le seuil d'alerte (D-250), non bloquant. Avant `#521`, les mêmes
-demandes ne font rien redonner. La pile reste sous 24 576 o dans toutes les passes.
+La Flash dépasse de 3 180 o le seuil d'alerte (D-250), non bloquant. Sur `d081b90d`, les mêmes
+demandes ne font rien redonner ; les écarts de ce tableau sont ceux de la réception et du
+redonner, `#694` étant déjà dans la base. La pile reste sous 24 576 o dans toutes les passes.
