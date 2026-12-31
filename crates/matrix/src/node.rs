@@ -12,6 +12,8 @@ use mx_ports::{
 };
 use mx_store_mem::MemStore;
 
+use crate::builder::NeighborSetting;
+
 mod metrics;
 
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
@@ -207,15 +209,21 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         mut engine: NodeEngine<S>,
         adapter: A,
         transport: T,
-        neighbors: Vec<(NodeId, bool)>,
+        neighbors: Vec<NeighborSetting>,
         frame_bytes: usize,
         notices: Vec<Notice>,
     ) -> Self {
         let neighbors = (0..)
             .map(LinkId)
             .zip(neighbors)
-            .map(|(link, (id, relay))| {
-                engine.set_link_flash_relay(link, relay);
+            .map(|(link, setting)| {
+                let NeighborSetting {
+                    id,
+                    flash_relay,
+                    auto_restore,
+                } = setting;
+                engine.set_link_flash_relay(link, flash_relay);
+                engine.set_link_auto_restore(link, auto_restore);
                 Neighbor {
                     link,
                     id,
@@ -409,10 +417,12 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 
     /// L'hôte dit que `peer` est de nouveau joignable : le prochain [`step`](Self::step), que
     /// [`next_deadline`](Self::next_deadline) demande alors tout de suite, relance l'échange avec
-    /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne détecte pas ce retour
-    /// lui-même. Avant le premier `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins
-    /// d'une seconde monotone après la dernière relance de ce voisin, la nouvelle est faite à la
-    /// fin de cette seconde, par le `step` que `next_deadline` demande alors.
+    /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne le fait seul que pour un
+    /// voisin déclaré en [`LinkKind::Ip`](crate::LinkKind), à la réception d'une opération
+    /// ([`NodeBuilder::neighbor_over`](crate::NodeBuilder::neighbor_over)). Avant le premier
+    /// `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins d'une seconde monotone après
+    /// la dernière relance de ce voisin, la nouvelle est faite à la fin de cette seconde, par le
+    /// `step` que `next_deadline` demande alors.
     ///
     /// `Ok` ne dit pas que le voisin a été joint ni que l'échange aboutira.
     /// [`shutdown`](Self::shutdown) appelé avant le `step` suivant ne relance rien.
