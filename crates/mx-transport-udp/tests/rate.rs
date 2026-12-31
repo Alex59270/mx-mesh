@@ -210,3 +210,18 @@ proptest! {
         prop_assert_eq!(released, sent);
     }
 }
+
+#[test]
+fn poll_released_names_the_neighbor_and_only_when_something_went() {
+    let mut a = link(9_600);
+    send(&mut a, 200).expect("envoi");
+    assert_eq!(a.poll_released(Millis(1_000)), None);
+    assert_eq!(
+        a.poll_released(Millis(1_100)),
+        Some((B, ReleasedBytes(120)))
+    );
+    assert_eq!(a.poll_released(Millis(1_100)), None);
+    let mut unpaced = unpaced();
+    send(&mut unpaced, 200).expect("envoi");
+    assert_eq!(unpaced.poll_released(Millis(1_000)), None);
+}

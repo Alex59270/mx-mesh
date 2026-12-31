@@ -55,6 +55,12 @@ impl Transport for Pipe {
         let (from, bytes) = self.0.borrow_mut().incoming.pop_front()?;
         Some((from, Frame { bytes }))
     }
+
+    /// Annonce `drained` au nom d'un voisin quelconque.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let bytes = self.released(now);
+        (bytes.0 > 0).then_some((B, bytes))
+    }
 }
 
 impl PacedTransport for Pipe {

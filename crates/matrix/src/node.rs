@@ -4,7 +4,7 @@ use mx_core::{EntityName, Millis, NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
     decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
-    Ingestion, LinkId, Output, Uncommitted, DEFAULT_SYNC_PERIOD,
+    Ingestion, LinkId, Output, ReleasedBytes, Uncommitted, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
     Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
@@ -19,6 +19,8 @@ mod metrics;
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
 const WRITES_PER_STEP: usize = 64;
+/// Annonces d'octets écoulés lues du transport.
+const RELEASES_PER_STEP: usize = 1_024;
 /// Trames reçues lues du transport : les ranger ne coûte aucune vérification.
 const READS_PER_STEP: usize = 1_024;
 /// Trames données au moteur à tour de rôle : à un pas de 10 ms, plus que les 10 000 par seconde
@@ -148,6 +150,8 @@ struct Neighbor {
     waiting: bool,
     /// L'hôte a dit le lien revenu ; le moteur ne le sait pas encore.
     restored: bool,
+    /// Le moteur borne les octets en vol vers ce voisin.
+    credited: bool,
 }
 
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
@@ -221,12 +225,21 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                     id,
                     flash_relay,
                     auto_restore,
+                    budget,
+                    credit,
                 } = setting;
                 engine.set_link_flash_relay(link, flash_relay);
                 engine.set_link_auto_restore(link, auto_restore);
+                if let Some(budget) = budget {
+                    engine.set_link_frame_budget(link, budget);
+                }
+                if credit.is_some() {
+                    engine.set_link_credit_frames(link, credit);
+                }
                 Neighbor {
                     link,
                     id,
+                    credited: credit.is_some(),
                     queue: VecDeque::new(),
                     bytes: 0,
                     parts: VecDeque::new(),
@@ -265,8 +278,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
-    /// voisin ; relance les voisins donnés à [`link_restored`](Self::link_restored) ; puis au plus
-    /// 64 écritures de l'adaptateur, au plus 1 024 trames lues du transport, au plus 128 trames
+    /// voisin ; relance les voisins donnés à [`link_restored`](Self::link_restored) ; rend au moteur
+    /// le crédit d'au plus 1 024 annonces du transport ([`Transport::poll_released`]) ; puis au
+    /// plus 64 écritures de l'adaptateur, au plus 1 024 trames lues du transport, au plus 128 trames
     /// données au moteur (256 quand une file pleine allait en jeter), et les échéances. Les
     /// publications vont à l'adaptateur, les trames au transport.
     ///
@@ -359,6 +373,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             self.handle(Event::LinkRestored { link, now })
                 .map_err(|error| self.fail(error))?;
         }
+        let releases = self.take_releases(now)?;
         let mut writes = 0;
         while writes < WRITES_PER_STEP {
             let Some(write) = self.adapter.poll_write() else {
@@ -381,9 +396,32 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             .map_err(|error| self.fail(error))?;
         self.release();
         self.serve(&mut served, now)?;
-        self.backlog =
-            writes == WRITES_PER_STEP || reads == READS_PER_STEP || self.ready().is_some();
+        self.backlog = releases == RELEASES_PER_STEP
+            || writes == WRITES_PER_STEP
+            || reads == READS_PER_STEP
+            || self.ready().is_some();
         Ok(())
+    }
+
+    /// Rend au moteur le crédit des octets que le transport dit écoulés. Sans crédit sur un
+    /// voisin, son annonce est lue et écartée : elle viderait sa file avant l'heure. Rend le
+    /// nombre d'annonces lues.
+    fn take_releases(&mut self, now: HostTime) -> Result<usize, NodeError> {
+        let mut releases = 0;
+        while releases < RELEASES_PER_STEP {
+            let Some((peer, bytes)) = self.transport.poll_released(now.monotonic) else {
+                break;
+            };
+            releases += 1;
+            let neighbor = self.neighbors.iter().find(|n| n.id == peer && n.credited);
+            let Some(link) = neighbor.map(|n| n.link).filter(|_| bytes.0 > 0) else {
+                continue;
+            };
+            let bytes = ReleasedBytes(bytes.0);
+            self.handle(Event::LinkReady { link, bytes, now })
+                .map_err(|error| self.fail(error))?;
+        }
+        Ok(releases)
     }
 
     /// Clôt un tour : au plus une validation. Seul un `state` retient les actions jusqu'à elle.
@@ -456,7 +494,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// [`NodeBuilder::build`](crate::NodeBuilder::build) signale du journal.
     ///
     /// `Ok` ne dit pas que les voisins les ont reçues : une écriture `Routine` reste dans la file
-    /// d'émission et ne partira pas, un lien que le voisin n'a pas encore ouvert n'émet rien, et
+    /// d'émission et ne partira pas, pas plus que ce qu'un crédit épuisé retient, alertes
+    /// comprises, un lien que le voisin n'a pas encore ouvert n'émet rien, et
     /// avec le journal en mémoire tout est perdu à la destruction du nœud.
     ///
     /// # Errors
@@ -504,6 +543,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// n'est pas plus tardif que celui de ce jeton.
     ///
     /// Ne signale ni une trame arrivée ni une écriture de l'hôte : rappeler `step` à ces moments.
+    /// Ne signale pas non plus un crédit rendu : avec
+    /// [`NodeBuilder::link_credit`](crate::NodeBuilder::link_credit), rappeler `step` à période
+    /// courte et bornée, sinon les trames restent en file.
     #[must_use]
     pub fn next_deadline(&self) -> Option<UnixMillis> {
         if self.stopped.is_some() {

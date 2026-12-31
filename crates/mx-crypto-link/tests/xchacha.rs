@@ -721,3 +721,13 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn poll_released_names_the_neighbor_in_mx_bytes() {
+    let mut a = Node::open(A, 1, &[1]);
+    a.send();
+    assert_eq!(a.link.poll_released(Millis(0)), None);
+    a.wire.0.borrow_mut().drained = 6 + 41;
+    assert_eq!(a.link.poll_released(Millis(0)), Some((B, ReleasedBytes(6))));
+    assert_eq!(a.link.poll_released(Millis(0)), None);
+}

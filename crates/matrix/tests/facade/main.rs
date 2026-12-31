@@ -4,6 +4,7 @@ mod attente;
 mod auto_restore;
 mod build;
 mod common;
+mod credit;
 mod cut;
 mod famine;
 mod flash_relay;

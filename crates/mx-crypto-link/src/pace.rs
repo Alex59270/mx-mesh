@@ -1,7 +1,5 @@
 use mx_core::Millis;
-use mx_ports::Transport;
-
-use crate::budget::ReleasedBytes;
+use mx_ports::{ReleasedBytes, Transport};
 
 /// Lien interne qui sait dire ce qu'il a fini d'écouler.
 ///

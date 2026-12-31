@@ -479,8 +479,8 @@ _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 **Format v1** :
 Format de l'opération et de l'enveloppe, gelé contre un budget de trame de 200 o (D-033, D-034,
 D-046, D-097) et maintenu en gel de travail (`v1-rc`) jusqu'au palier MVP T9a (D-130). Sa
-spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure du fil est une
-nouvelle version d'enveloppe (D-108).
+spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure de l'opération ou de
+l'enveloppe est une nouvelle version d'enveloppe (D-108) ; les trames ne sont pas figées (D-275).
 
 ## Lien et transport
 
@@ -737,7 +737,8 @@ _À éviter_ : backpressure, contrôle de congestion (réservé au réglage de Z
 
 **Crédit d'octets en vol** (`link_credit_frames`) :
 Plafond d'octets qu'un moteur peut maintenir simultanément dans la file d'émission d'un lien
-(`n × budget`, 4 trames par défaut), décrémenté à chaque `Action::Send` et rechargé par
+(`n × budget` ; 4 trames par défaut dans le moteur, coupé par défaut sous la façade `matrix`, qui
+l'active voisin par voisin), décrémenté à chaque `Action::Send` et rechargé par
 `Event::LinkReady` quand le transport achève la sérialisation ; `None` désactive la limite pour un
 transport sans `LinkReady` (D-193).
 _À éviter_ : fenêtre TCP, quota de lien

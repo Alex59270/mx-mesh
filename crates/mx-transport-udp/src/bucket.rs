@@ -3,14 +3,11 @@
 use std::num::NonZeroU64;
 
 use mx_core::Millis;
+use mx_ports::ReleasedBytes;
 
 /// Débit d'un lien annoncé par l'intégrateur, en bits par seconde.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BitsPerSecond(pub NonZeroU64);
-
-/// Octets de trames mx que le lien a fini d'écouler, sans en-têtes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ReleasedBytes(pub usize);
 
 /// Un bit par seconde pendant une milliseconde vaut un 8 000e d'octet.
 const UNITS_PER_BYTE: u128 = 8_000;

@@ -5,7 +5,7 @@ use mx_core::Millis;
 use mx_engine::{EngineConfig, FrameBudget};
 use serde::Deserialize;
 
-const FRAME_BYTES: core::ops::RangeInclusive<usize> = 200..=65_535;
+pub(crate) const FRAME_BYTES: core::ops::RangeInclusive<usize> = 200..=65_535;
 const RESEND_MIN_MS: core::ops::RangeInclusive<u64> = 100..=120_000;
 const RESEND_MAX_BACKOFF: core::ops::RangeInclusive<u64> = 1..=1_000;
 const UNVERIFIED_WAIT_FRAMES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
@@ -82,8 +82,8 @@ impl NodeConfig {
 
     pub(crate) fn engine(&self) -> EngineConfig {
         let mut engine = EngineConfig::default();
-        // Le port `Transport` ne signale jamais la fin d'une émission : un crédit ne serait
-        // jamais rendu.
+        // Coupé par défaut : sur un lien qui n'annonce pas ses octets, le crédit ne reviendrait
+        // jamais. `NodeBuilder::link_credit` l'active voisin par voisin.
         engine.link_credit_frames = None;
         // Une rafale d'objets nouveaux sur un lien étroit met une trame par nom inconnu en
         // attente ; au-delà de la file, la plus ancienne ne revient qu'à la réconciliation.
