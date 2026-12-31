@@ -9,6 +9,7 @@ use mx_ports::{
 };
 use mx_sync::{is_request, message_priority, message_session, send_window};
 
+use super::registry_link::Demand;
 use super::{
     op_meta, operation_item, Engine, EngineError, Ingestion, LinkId, Output, Refusal,
     DEFAULT_SYNC_RESEND_MAX_BACKOFF, DEFAULT_SYNC_RESEND_MIN,
@@ -601,24 +602,27 @@ impl<
     }
 
     /// Ouvre une session sans attendre la période, sauf si une requête attend encore en file. Si
-    /// l'hôte ne l'a pas demandé (`asked` faux), une requête partie et restée sans réponse est
-    /// renvoyée au lieu d'être remplacée, tant qu'il lui reste des renvois : un aller plus long
-    /// que l'écart entre deux relances ferait sinon remplacer chaque requête avant sa réponse.
+    /// l'hôte ne l'a pas demandé, une requête partie et restée sans réponse est renvoyée au lieu
+    /// d'être remplacée, tant qu'il lui reste des renvois : un aller plus long que l'écart entre
+    /// deux relances ferait sinon remplacer chaque requête avant sa réponse. Elle n'est pas
+    /// renvoyée si elle est partie après la réception qui demande la relance, dans une session à
+    /// laquelle le voisin a déjà répondu : sa réponse est attendue, le renvoi à l'échéance couvre
+    /// sa perte.
     pub(super) fn reopen_sync(
         &mut self,
         link: LinkId,
         now: UnixMillis,
-        asked: bool,
+        demand: Demand,
     ) -> Result<(), EngineError> {
-        let awaiting = self
-            .syncs
-            .links
-            .get_mut(&link)
-            .and_then(|s| s.awaiting.as_mut());
-        match awaiting {
-            Some(awaiting) if awaiting.sent.is_none() => Ok(()),
-            Some(awaiting) if !asked => {
-                if awaiting.resends >= MAX_RESENDS {
+        let sync = self.syncs.links.get_mut(&link);
+        let heard = sync.as_ref().is_some_and(|sync| sync.heard);
+        match (sync.and_then(|sync| sync.awaiting.as_mut()), demand) {
+            (Some(awaiting), _) if awaiting.sent.is_none() => Ok(()),
+            (Some(awaiting), Demand::Reception { returned }) => {
+                let sent_since_the_return = returned
+                    .zip(awaiting.sent)
+                    .is_some_and(|(returned, sent)| sent > returned);
+                if (heard && sent_since_the_return) || awaiting.resends >= MAX_RESENDS {
                     return Ok(());
                 }
                 let (request, floor) = awaiting.resend();

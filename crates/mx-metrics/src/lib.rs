@@ -88,9 +88,11 @@ impl Category {
 pub enum RejectReason {
     /// Trame illisible, non canonique ou trop grande.
     Frame,
-    /// Signature ou clé refusée.
+    /// Signature ou clé refusée sur une forme canonique.
     Signature,
-    /// Forme compressée non résolue ou plafond de résolution dépassé.
+    /// Forme compressée refusée : aucun candidat ne donne une signature valide, opération
+    /// reconstruite invalide ou plafond de résolution dépassé. Une référence sans candidat attend
+    /// et n'est pas un rejet.
     Resolution,
     /// Classe de donnée non traitée.
     Class,

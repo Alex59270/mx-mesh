@@ -28,6 +28,7 @@
 extern crate alloc;
 
 mod budget;
+mod cipher;
 mod credit;
 mod epoch;
 mod external;

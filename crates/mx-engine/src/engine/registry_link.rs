@@ -49,12 +49,24 @@ pub(super) struct RegistryLink {
     restore_due: Option<UnixMillis>,
     // Vrai si l'hôte est parmi les demandeurs de la relance pas encore faite.
     restore_asked: bool,
+    // Instant de la réception qui a fait attendre la relance ; `None` si aucune relance n'attend
+    // ou si l'hôte l'attendait déjà.
+    returned: Option<UnixMillis>,
     // Instant monotone de la dernière opération non refusée du voisin ; à défaut, de
     // l'ouverture du lien.
     heard: Millis,
     // Les deux derniers écarts d'au moins `RHYTHM_GAP` entre ses opérations, nuls tant qu'ils
     // manquent ; `None` avant sa première, l'attente depuis l'ouverture n'étant pas un écart.
     rhythm: Option<[Millis; 2]>,
+}
+
+/// Qui demande la relance d'un lien, au moment de la faire.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Demand {
+    /// L'hôte, seul ou avec une réception.
+    Host,
+    /// Une réception seule ; `returned` : son instant, si la relance a dû attendre.
+    Reception { returned: Option<UnixMillis> },
 }
 
 /// Trace d'un corps en file, sans en garder une seconde copie. Deux corps de même longueur et de
@@ -89,14 +101,16 @@ impl RegistryLink {
             restored: None,
             restore_due: None,
             restore_asked: false,
+            returned: None,
             heard: monotonic,
             rhythm: None,
         }
     }
 
-    /// Si la relance demandée doit être faite à `now`, la note et dit si l'hôte est parmi ses
-    /// demandeurs ; sinon arme son échéance, qui se compte au temps monotone, et rend `None`.
-    fn take_restore(&mut self, now: HostTime, asked: bool) -> Option<bool> {
+    /// Si la relance demandée doit être faite à `now`, la note et dit qui la demande ; sinon
+    /// arme son échéance, qui se compte au temps monotone, date la réception qui la demande s'il
+    /// n'y en avait aucune en attente, et rend `None`.
+    fn take_restore(&mut self, now: HostTime, asked: bool) -> Option<Demand> {
         self.restore_asked |= asked;
         let wait = self.restored.map_or(0, |last| {
             let elapsed = now.monotonic.0.saturating_sub(last.0);
@@ -105,8 +119,16 @@ impl RegistryLink {
         if wait == 0 {
             self.restored = Some(now.monotonic);
             self.restore_due = None;
-            Some(core::mem::take(&mut self.restore_asked))
+            let returned = self.returned.take();
+            Some(if core::mem::take(&mut self.restore_asked) {
+                Demand::Host
+            } else {
+                Demand::Reception { returned }
+            })
         } else {
+            if !asked && self.restore_due.is_none() {
+                self.returned = Some(now.unix);
+            }
             self.restore_due = Some(UnixMillis(now.unix.0.saturating_add(wait)));
             None
         }
@@ -181,6 +203,7 @@ impl RegistryLink {
         self.since = shifted(self.since, shift);
         self.resend_from = self.resend_from.map(|at| shifted(at, shift));
         self.restore_due = self.restore_due.map(|due| shifted(due, shift));
+        self.returned = self.returned.map(|at| shifted(at, shift));
     }
 
     fn may_reply(&self, now: UnixMillis, period: Millis) -> bool {
@@ -289,9 +312,12 @@ impl<
     /// des deux derniers écarts d'une seconde ou plus entre ses opérations. Elle fait ce que fait
     /// [`Event::LinkRestored`](super::Event::LinkRestored), sous la même borne d'une relance par
     /// seconde, sauf qu'une requête de réconciliation partie et restée sans réponse est renvoyée,
-    /// quatre renvois au plus, au lieu d'être remplacée. Messages de réconciliation, empreintes,
-    /// accusés et demandes ne comptent pas, pas plus qu'une trame dont une référence manque
-    /// encore. Coupée par défaut, à réserver aux liens IP ; le réglage survit à `LinkDown`.
+    /// quatre renvois au plus, au lieu d'être remplacée. Quand la borne a fait attendre la
+    /// relance, une requête partie après la réception qui l'a demandée, dans une session à
+    /// laquelle le voisin a déjà répondu, n'est pas renvoyée : seule son échéance la renvoie.
+    /// Messages de réconciliation, empreintes, accusés et demandes ne comptent pas, pas plus qu'une
+    /// trame dont une référence manque encore. Coupée par défaut, à réserver aux liens IP ; le
+    /// réglage survit à `LinkDown`.
     pub fn set_link_auto_restore(&mut self, link: LinkId, restore: bool) {
         if restore {
             self.auto_restores.insert(link);
@@ -359,7 +385,7 @@ impl<
         output: &mut Output,
     ) -> Result<(), EngineError> {
         let state = self.registry_links.get_mut(&link);
-        let Some(asked) = state.and_then(|state| state.take_restore(now, asked)) else {
+        let Some(demand) = state.and_then(|state| state.take_restore(now, asked)) else {
             return Ok(());
         };
         let (limit, delay) = (
@@ -376,7 +402,7 @@ impl<
             }
         } else {
             self.speak_fingerprint(link, now.unix, &mut output.actions);
-            self.reopen_sync(link, now.unix, asked)?;
+            self.reopen_sync(link, now.unix, demand)?;
         }
         self.drain_link(link, now.unix, output);
         self.refresh_emit_due(now.unix);

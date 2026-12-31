@@ -22,6 +22,7 @@ use mx_engine::EngineConfig;
 #[cfg(test)]
 mod file_noms;
 mod files;
+mod journal;
 mod purge;
 #[path = "../../../crates/mx-sim/examples/mesures_classe0/scenario.rs"]
 mod scenario;
@@ -307,6 +308,7 @@ fn main() {
             return tour::delays(&numbers);
         }
         Some("gardes") => return tour::held(),
+        Some("journal") => return journal::run(&args[1..]),
         Some("retrait") => return tour::removal(),
         _ => {}
     }
