@@ -204,10 +204,10 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// Écrit `epoch` à `path` : à part, forcé sur le disque, renommé, puis le dossier forcé.
-fn install(disk: &mut dyn Disk, path: &Path, epoch: Epoch) -> io::Result<()> {
+/// Écrit `content` à `path` : à part, forcé sur le disque, renommé, puis le dossier forcé.
+pub(crate) fn install(disk: &mut dyn Disk, path: &Path, content: &[u8]) -> io::Result<()> {
     let new = beside(path, ".new");
-    let file = disk.write(&new, encode(epoch).as_bytes())?;
+    let file = disk.write(&new, content)?;
     disk.sync(&file)?;
     disk.rename(&new, path)?;
     disk.sync_parent(path)
@@ -283,9 +283,11 @@ pub(crate) fn reset(path: &Path, journal_exists: bool) -> Result<(), EpochFileEr
             Err(EpochFileError::NothingToRecover { path: path_buf() })
         }
         Stored::Absent | Stored::Damaged => {
-            install(&mut SystemDisk, path, Epoch(0)).map_err(|error| EpochFileError::Io {
-                path: path_buf(),
-                kind: error.kind(),
+            install(&mut SystemDisk, path, encode(Epoch(0)).as_bytes()).map_err(|error| {
+                EpochFileError::Io {
+                    path: path_buf(),
+                    kind: error.kind(),
+                }
             })
         }
     }
@@ -302,7 +304,7 @@ impl EpochStore for FileEpochStore {
         if self.issued.is_some_and(|issued| next <= issued) {
             return Err(EpochError::NotWritten);
         }
-        install(self.disk.as_mut(), &self.path, next).map_err(|error| {
+        install(self.disk.as_mut(), &self.path, encode(next).as_bytes()).map_err(|error| {
             self.failure = Some(error.kind());
             EpochError::NotWritten
         })?;
