@@ -6076,13 +6076,14 @@ perdre. Un voisin qui écrit toutes les 30 s échappe souvent à la détection.
 ### L'hôte qui appelle dès le retour (`engins`, 2026-12-31)
 
 La relance seule, reportée d'une seconde derrière l'appel de l'hôte, renvoyait la requête que la
-session ouverte par cet appel venait de faire partir : les doublons retardaient la position courante.
-Depuis, elle ne renvoie pas une requête partie après la réception qui l'a demandée, dans une session
-à laquelle le voisin a déjà répondu.
+session ouverte par cet appel venait de faire partir : les doublons retardaient la position
+courante. Depuis, elle ne renvoie pas une requête partie après la réception qui l'a demandée, dans
+une session à laquelle le voisin a déjà répondu.
 
-Banc de l'exemple, temps simulé, fil à 384 kbit/s, latence de 20 ms, sans perte, coupure de 10 min,
-8 instants de coupure, médiane / pire. « avant » : la relance qui renvoie toujours la requête ; « sans
-relance » : variante jetable. Les octets varient d'environ 0,5 % d'un lancement à l'autre.
+Banc de l'exemple, temps simulé, fil à 384 kbit/s, latence de 20 ms, sans perte, coupure de
+10 min, 8 instants de coupure, médiane / pire. « avant » : la relance qui renvoie toujours la
+requête ; « sans relance » : variante jetable. Les octets varient d'environ 0,5 % d'un lancement à
+l'autre.
 
 | alertes | mesure | avant | sans relance | avec la règle |
 |---|---|---:|---:|---:|
