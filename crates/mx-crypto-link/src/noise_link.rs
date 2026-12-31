@@ -32,14 +32,16 @@ const HELD_SESSIONS: usize = 3;
 
 /// Ce que l'hôte doit apprendre de la session de lien.
 ///
-/// Une fermeture suit toujours l'ouverture ou le remplacement de la même session de lien.
+/// Une fermeture suit toujours l'ouverture, le remplacement ou le renouvellement de la même
+/// session de lien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LinkEvent {
     /// Le voisin a prouvé qu'il a eu les clés, et aucune session de lien n'était établie.
     Opened(SessionId),
-    /// De même, à la place d'une session de lien établie, qui n'émet plus. L'hôte le relaie comme
-    /// une fermeture suivie d'une ouverture : sinon son moteur peut ne rien émettre sous la
+    /// De même, à la place d'une session de lien établie, qui n'émet plus et qui était trop jeune
+    /// pour un renouvellement : le voisin a pu redémarrer. L'hôte le relaie comme une fermeture
+    /// suivie d'une ouverture : sinon son moteur peut ne rien émettre sous la
     /// nouvelle session de lien avant que le voisin ne l'abandonne.
     Replaced {
         previous: SessionId,
@@ -50,6 +52,16 @@ pub enum LinkEvent {
     },
     /// La session de lien est fermée et aucune n'est établie.
     Closed(SessionId),
+    /// Une session de lien remplace l'établie, assez âgée pour un renouvellement
+    /// ([`HandshakeTiming::renew_after`]). L'hôte ne le relaie ni en fermeture ni en ouverture :
+    /// il signale à son moteur le retour du lien. Un voisin qui redémarre aussi tard est annoncé
+    /// de la même façon.
+    Renewed {
+        previous: SessionId,
+        session: SessionId,
+        /// Comme dans [`Self::Replaced`].
+        age: DelayMillis,
+    },
 }
 
 /// La session de lien que détruit un remplacement : son identifiant et son établissement.
@@ -93,8 +105,9 @@ enum Next {
 /// afflux, la preuve attendant encore dans la file.
 ///
 /// Les trames ne partent que sous la session de lien établie, qui sert aussi pendant une nouvelle
-/// poignée de main. Au remplacement, des trames en route sous la session remplacée peuvent être
-/// perdues : le moteur les rattrape avec sa réconciliation.
+/// poignée de main, dont celle du renouvellement ([`HandshakeTiming::renew_after`]). La session
+/// remplacée reste lisible un temps borné ; les trames arrivées après sont perdues, et le moteur
+/// les rattrape avec sa réconciliation.
 ///
 /// **Deux manquements peuvent bloquer le lien sans erreur** (`docs/INTEGRATION.md`) : ne pas
 /// relayer un [`LinkEvent::Replaced`] en `LinkDown` puis `LinkUp`, et un lien interne qui ne
@@ -201,17 +214,19 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
 
     /// Le plus ancien événement pas encore retiré.
     ///
-    /// **L'hôte relaie TOUT remplacement à son moteur en `LinkDown` puis `LinkUp`, sinon le lien
-    /// peut se bloquer sans erreur** : au retrait d'un événement, les octets mx remis ou refusés
-    /// jusque-là ne seront plus rendus par [`release`](Self::release), le crédit du moteur
-    /// repartant au maximum à `LinkUp`. Pour la même raison le lien interne compte aussi ce qu'il
-    /// perd, comme le demande [`PacedTransport::released`].
+    /// **L'hôte relaie tout remplacement, hors renouvellement ([`LinkEvent::Renewed`]), à son
+    /// moteur en `LinkDown` puis `LinkUp`, sinon le lien peut se bloquer sans erreur** : au
+    /// retrait d'un événement, les octets mx remis ou refusés jusque-là ne seront plus rendus par
+    /// [`release`](Self::release), le crédit du moteur repartant au maximum à `LinkUp`. Un
+    /// renouvellement ne se relaie pas ainsi et les octets restent dus. Pour la même raison le
+    /// lien interne compte aussi ce qu'il perd, comme le demande [`PacedTransport::released`].
     ///
     /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne peut pas
     /// relayer un remplacement, la façade `matrix`, reste ainsi débloqué.
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
         let event = self.events.pop_front()?;
-        if !self.announcing {
+        // Le moteur ne repart pas d'un crédit plein à un renouvellement.
+        if !self.announcing && !matches!(event, LinkEvent::Renewed { .. }) {
             self.credit.forget();
         }
         Some(event)
@@ -247,14 +262,26 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
             match action {
                 Action::Send(message) => drop(self.hand(0, message)),
                 Action::Established(session) => {
-                    self.events.push_back(match replaced {
-                        Some((previous, since)) => LinkEvent::Replaced {
-                            previous,
-                            session,
-                            age: DelayMillis(now.0.saturating_sub(since.0)),
-                        },
+                    let event = match replaced {
+                        Some((previous, since)) => {
+                            let age = DelayMillis(now.0.saturating_sub(since.0));
+                            if self.handshake.is_renewal(age) {
+                                LinkEvent::Renewed {
+                                    previous,
+                                    session,
+                                    age,
+                                }
+                            } else {
+                                LinkEvent::Replaced {
+                                    previous,
+                                    session,
+                                    age,
+                                }
+                            }
+                        }
                         None => LinkEvent::Opened(session),
-                    });
+                    };
+                    self.events.push_back(event);
                 }
                 Action::Confirm => {
                     let empty = self.handshake.keys().map(|keys| keys.seal(&[]));
@@ -393,9 +420,9 @@ fn count(counter: &mut u64) {
 impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
     /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
-    /// événement retiré ([`poll_event`](Self::poll_event)). Ceux des trames que `send` a refusées
-    /// sans les remettre au lien interne sont rendus aussi, sauf refus antérieur au dernier
-    /// événement retiré. À appeler à chaque tour de boucle.
+    /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement. Ceux des
+    /// trames que `send` a refusées sans les remettre au lien interne sont rendus aussi, sauf
+    /// refus antérieur à un tel événement. À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         let drained = self.inner.released(now);
         ReleasedBytes(self.credit.release(drained.0))
@@ -487,7 +514,9 @@ impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
         }
         match self.events.front() {
             Some(LinkEvent::Opened(_)) => false,
-            Some(LinkEvent::Replaced { .. } | LinkEvent::Closed(_)) => true,
+            Some(LinkEvent::Replaced { .. } | LinkEvent::Renewed { .. } | LinkEvent::Closed(_)) => {
+                true
+            }
             None => self.session().is_some(),
         }
     }
@@ -500,6 +529,7 @@ impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
         let change = match NoiseLink::poll_event(self)? {
             LinkEvent::Opened(_) => LinkChange::Opened,
             LinkEvent::Replaced { .. } => LinkChange::Replaced,
+            LinkEvent::Renewed { .. } => LinkChange::Renewed,
             LinkEvent::Closed(_) => LinkChange::Closed,
         };
         Some((self.neighbor, change))

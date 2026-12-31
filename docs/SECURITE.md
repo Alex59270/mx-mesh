@@ -278,6 +278,10 @@ que mx fait, ce qui est reporté.
   (200 graines par cas, 12 pour 3 579 s) ; sous un brouillage qui fait échouer chaque tentative,
   les nœuds sont encore séparés après 48 h (108 essais sur 108). Un troisième message capturé et
   jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Renouvellement (D-268).** La session de lien est renouvelée toutes les 24 h (réglable). Sans
+  réponse du voisin, la clé en place sert sans limite de durée. La session remplacée reste lisible
+  10 s après la première trame de données de la nouvelle, 5 min au plus, et rien n'est émis sous
+  elle.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.

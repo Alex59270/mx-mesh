@@ -24,6 +24,8 @@ type AppResult<T> = Result<T, Box<dyn Error>>;
 
 #[path = "noise_engine/measures.rs"]
 mod measures;
+#[path = "noise_engine/renewal.rs"]
+mod renewal;
 #[path = "noise_engine/udp.rs"]
 mod udp;
 
@@ -165,7 +167,11 @@ struct Node<T: PacedTransport = Air> {
     relays: bool,
     /// Rendre le crédit par `poll_released`, comme la façade, et non par `release`.
     announces: bool,
+    /// Signaler au moteur le retour du lien à un renouvellement.
+    restores: bool,
     up: bool,
+    /// Les `LinkDown` donnés au moteur.
+    downs: usize,
     now: u64,
     /// Chaque événement du lien, avec son instant.
     events: Vec<(u64, LinkEvent)>,
@@ -199,7 +205,9 @@ impl<T: PacedTransport> Node<T> {
             neighbor: id(1 - side),
             relays,
             announces: false,
+            restores: true,
             up: false,
+            downs: 0,
             now: 0,
             events: Vec::new(),
             published: BTreeMap::new(),
@@ -243,6 +251,7 @@ impl<T: PacedTransport> Node<T> {
                 now: host(now),
             })?;
         } else if self.up {
+            self.downs += 1;
             self.handle(Event::LinkDown { link: LINK })?;
         }
         self.up = up;
@@ -258,6 +267,10 @@ impl<T: PacedTransport> Node<T> {
                 self.set_up(true, now)
             }
             LinkEvent::Closed(_) => self.set_up(false, now),
+            LinkEvent::Renewed { .. } if self.restores => self.handle(Event::LinkRestored {
+                link: LINK,
+                now: host(now),
+            }),
             _ => Ok(()),
         }
     }

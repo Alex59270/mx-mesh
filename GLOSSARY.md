@@ -284,7 +284,8 @@ _À éviter_ : réémission (réservée à la garde)
 **Relance de l'échange** :
 Réconciliation rouverte avec un voisin sans attendre la période, avec l'empreinte du registre, sans
 rien jeter de ce qui attend : sur demande de l'hôte ou, sur un lien IP, à la première opération
-reçue après un silence (D-260, D-269).
+reçue après un silence (D-260, D-269). La relance automatique peut aussi renvoyer la requête en
+cours au lieu d'en ouvrir une neuve.
 _À éviter_ : reconnexion, réouverture du lien
 
 **Filtre de relais** :
@@ -577,6 +578,12 @@ _À éviter_ : débit estimé (mesuré par la supervision des liens, tranche 11)
 révocation du voisin et renouvelée sans couper le lien (D-197).
 _À éviter_ : session seule (la réconciliation et Zenoh ont les leurs), connexion
 
+**Renouvellement de session de lien** :
+Remplacement d'une session de lien assez âgée par une neuve, prévu à l'avance pour changer de
+clés ; le moteur ne voit aucune coupure (D-268). Un voisin qui redémarre aussi tard passe pour un
+renouvellement.
+_À éviter_ : reconnexion, rotation (celle des clés partagées)
+
 **Session de lien non prouvée** :
 Session de lien ouverte à la demande du voisin pendant que notre propre demande attendait sa
 confirmation, et où aucune trame n'a encore été reçue. Elle est fermée si notre demande est
@@ -590,7 +597,7 @@ _À éviter_ : renouvellement (celui de D-197 est prévu à l'avance), coupure
 
 **Ancienne session de lien** :
 Session de lien remplacée, gardée un temps borné pour lire seulement les trames encore en route ;
-rien n'est plus émis sous elle (D-228).
+rien n'est plus émis sous elle (D-228, D-268).
 
 **Attestation de lien** :
 Signature, par la clé d'un nœud, de la clé dédiée au chiffrement d'un lien ; elle prouve au voisin
