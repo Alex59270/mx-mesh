@@ -227,6 +227,9 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// Mène la poignée de main : renvois, abandons et nouvelles demandes. `now` est un temps
     /// monotone, que le lien garde pour les trames lues jusqu'à l'appel suivant.
     ///
+    /// Sur un lien au compteur d'envoi épuisé, rien n'est mené ni effacé : il garde ses clés
+    /// jusqu'à sa destruction.
+    ///
     /// # Errors
     /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa pour une nouvelle demande :
     /// l'appel suivant réessaie. [`HandshakeError::Internal`] ne se produit pas. `Ok` ne dit ni
@@ -424,7 +427,7 @@ impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
 impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
     /// `Unreachable` sans session de lien établie, sans rien mettre en file. `Closed` une fois les
     /// compteurs de la session de lien épuisés : le lien n'émet ni ne lit plus rien, et l'hôte le
-    /// rouvre.
+    /// rouvre. Un lien ainsi épuisé garde ses clés jusqu'à sa destruction.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         let (len, max) = (frame.bytes.len(), self.budget.0);
         let refusal = if self.exhausted {

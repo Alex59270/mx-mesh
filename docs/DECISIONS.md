@@ -6803,7 +6803,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - aucune valeur perdue par la règle sur 8 784 essais comparés (simulés, essai jetable) ;
   - sous pertes, le rattrapage après un redémarrage reste plus lent que par un relais complet ;
   - pour D-255, l'ancienne session reste lisible 10 s après la première trame de données de la
-    nouvelle au lieu de s'arrêter à cette trame, toujours 5 min au plus avant elle, et les séries
+    nouvelle au lieu de s'arrêter à cette trame, 5 min au plus en tout, et les séries
     `long_series_after_a_given_up_request_on_a_*` rejouées avec cette règle redonnent ses chiffres.
 - **On y revient si** : une valeur se perd par la règle ou la relance ; le délai après redémarrage
   sous pertes gêne un usage ; un contrôle doit voir chaque redémarrage ; un lien réel désordonne de

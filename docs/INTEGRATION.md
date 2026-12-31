@@ -1649,6 +1649,10 @@ avec un `LinkDown` à chacun.
 L'ancienne session reste lisible 10 s (`previous_after_data`) après la première trame de données
 reçue sous la nouvelle, et 5 min au plus (`previous_kept`). Rien n'est émis sous elle.
 
+**Appelez `poll` régulièrement, même sans trafic** : l'effacement des clés en dépend. Celles d'une
+session remplacée sont effacées au plus tard au premier `poll` qui suit sa durée de garde ; un hôte
+qui n'appelle plus le lien sans le détruire les garde.
+
 **Limites** :
 
 - un voisin redémarré après 23 h 50 de session est annoncé `Renewed`, sans `LinkDown`. C'est

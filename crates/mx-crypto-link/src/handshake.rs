@@ -71,8 +71,9 @@ pub struct HandshakeTiming {
     /// remplace ; à zéro, il n'y a plus d'écart.
     pub doubt_reset: DelayMillis,
     /// Temps le plus long pendant lequel une session de lien remplacée reste lisible ; à zéro,
-    /// elle ne l'est pas. À garder au-dessus de la durée d'une demande faite après un abandon,
-    /// `attempts` fois `max_retry`.
+    /// elle ne l'est pas. Passé ce temps, ses clés de chiffrement sont effacées, au plus tard à
+    /// l'appel suivant de [`Handshake::poll`]. À garder au-dessus de la durée d'une demande faite
+    /// après un abandon, `attempts` fois `max_retry`.
     pub previous_kept: DelayMillis,
     /// Âge auquel le nœud au plus petit `NodeId` demande à renouveler la session de lien,
     /// l'autre 30 min plus tard. Ramené entre 1 h et 7 jours. Il fixe aussi ce qui passe pour un
