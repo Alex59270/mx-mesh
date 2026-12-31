@@ -6068,3 +6068,9 @@ Toutes les alertes et toute la trace arrivent dans les seize cas.
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
 
 Le moteur ne change pas, et le firmware de mesure n'embarque pas la façade.
+
+Refait après fusion des branches de `#670` et de `#474` : 446 928 o, à la base `5efffbb8` comme à la
+tête, dans le même arbre ; la pile est inchangée. `#670` annonce 447 264 o pour le même code : la
+Flash dépend du dossier des sources, dont le chemin entre dans le binaire. La même base construite
+dans deux autres dossiers donne 446 632 et 446 404 o. Les 447 264 o, mesurés dans un autre arbre,
+n'ont pas été reproduits ici à l'octet près. Ne comparer que des mesures faites au même endroit.
