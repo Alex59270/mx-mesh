@@ -52,11 +52,7 @@ impl<S: Store> TryResolver for EngineResolver<'_, S> {
 
     fn parent_candidates(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
         let mut candidates = self.store.ops_by_prefix(prefix)?;
-        for id in self.aside.matching(prefix) {
-            if !candidates.contains(&id) {
-                candidates.push(id);
-            }
-        }
+        self.aside.matching(prefix, &mut candidates);
         Ok(candidates)
     }
 }

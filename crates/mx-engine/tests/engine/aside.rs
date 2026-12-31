@@ -58,7 +58,7 @@ fn a_cut_parent_is_ranged_with_the_waiting_write_that_cites_it() {
         sorted(
             engine
                 .store()
-                .entity_ops(&crate::support::name(ENTITY))
+                .entity_ops(&name(ENTITY))
                 .expect("lecture")
         ),
         sorted(vec![valid, cut_id, above_id])

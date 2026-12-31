@@ -991,7 +991,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             peers: BTreeMap::new(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
-            aside: Aside::new(),
+            aside: Aside::default(),
             pending: Pending::new(
                 config.parents_wait_capacity,
                 config.unverified_wait_capacity,
@@ -3070,6 +3070,20 @@ impl<
         }
     }
 
+    /// Demande des parents `missing`, au plus [`MAX_REQUEST_REFS`].
+    fn parents_request(
+        &self,
+        missing: &[OpId],
+        priority: Priority,
+        link: LinkId,
+    ) -> Result<Option<ParentRequest>, EngineError> {
+        let missing = MissingData {
+            parents: missing.iter().map(OpId::prefix).collect(),
+            ..MissingData::default()
+        };
+        self.missing_request(&missing, priority, link)
+    }
+
     fn wait_for_references(
         &mut self,
         frame: &Frame,
@@ -3098,9 +3112,10 @@ impl<
     ) -> Result<Ingestion, EngineError> {
         let id = verified.id();
         let priority = verified.op().priority();
-        let request = self.parents_request(&missing, priority, origin)?;
-        if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
-            self.enqueue_request(emission);
+        if let Some(request) = self.parents_request(&missing, priority, origin)? {
+            if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
+                self.enqueue_request(emission);
+            }
         }
         Ok(Ingestion::AwaitingParents { id, missing })
     }
@@ -3219,9 +3234,9 @@ impl<
             return Ok(true);
         }
         for prefix in parents {
-            if self.store.ops_by_prefix(*prefix)?.is_empty()
-                && self.aside.matching(*prefix).next().is_none()
-            {
+            let mut candidates = self.store.ops_by_prefix(*prefix)?;
+            self.aside.matching(*prefix, &mut candidates);
+            if candidates.is_empty() {
                 return Ok(true);
             }
         }
@@ -3690,8 +3705,7 @@ fn parents_present<S: Store>(
     registry: &Registry,
     op: &VerifiedOp,
 ) -> Result<bool, EngineError> {
-    let still_cut = |kept: &VerifiedOp| cut_parents::is_cut(registry, kept.op());
-    let under = aside.under(store, op.op().parents(), still_cut)?;
+    let under = aside.under(store, registry, op.op().id(), op.op().parents())?;
     Ok(under.missing.is_empty())
 }
 

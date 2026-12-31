@@ -80,14 +80,17 @@ impl Pending {
 
     /// Vrai si une opération en attente, ou une trame non vérifiée, cite `id` comme parent.
     pub(crate) fn cites(&self, id: &OpId) -> bool {
-        let verified = self
-            .awaiting
-            .iter()
-            .any(|(_, entry)| entry.op.op().parents().contains(id));
-        verified
-            || self.unverified.iter().any(|(_, entry)| {
-                decode_frame(&entry.frame).is_ok_and(|body| body_cites(&body, id))
-            })
+        for (_, entry) in self.awaiting.iter() {
+            if entry.op.op().parents().contains(id) {
+                return true;
+            }
+        }
+        for (_, entry) in self.unverified.iter() {
+            if decode_frame(&entry.frame).is_ok_and(|body| body_cites(&body, id)) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Met une trame reçue en attente d'un jeton de vérification de son lien.
@@ -334,7 +337,7 @@ impl Pending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum InsertOutcome {
+enum InsertOutcome {
     Added,
     Duplicate,
     Evicted,
@@ -342,24 +345,24 @@ pub(crate) enum InsertOutcome {
 
 /// Tampon d'attente borné par ordre d'arrivée ; plein, il évince la plus ancienne entrée.
 #[derive(Debug, Clone)]
-pub(crate) struct Buffer<K, V> {
+struct Buffer<K, V> {
     capacity: NonZeroUsize,
     entries: VecDeque<(K, V)>,
 }
 
 impl<K: PartialEq + Clone, V> Buffer<K, V> {
-    pub(crate) fn new(capacity: NonZeroUsize) -> Self {
+    fn new(capacity: NonZeroUsize) -> Self {
         Self {
             capacity,
             entries: VecDeque::new(),
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.entries.len()
     }
 
-    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+    fn get(&self, key: &K) -> Option<&V> {
         self.entries
             .iter()
             .find_map(|(held, value)| (held == key).then_some(value))
@@ -380,7 +383,7 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
     /// Plein, évince la plus ancienne entrée du pair qui en détient le plus (`origin_of` donne le
     /// pair d'une entrée), l'entrée entrante comptée pour son pair ; à égalité, le pair
     /// entrant d'abord, sinon celui dont l'entrée est la plus ancienne.
-    pub(crate) fn insert_fair(
+    fn insert_fair(
         &mut self,
         key: K,
         value: V,
@@ -453,12 +456,12 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
         self.entries.remove(at)
     }
 
-    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+    fn remove(&mut self, key: &K) -> Option<V> {
         let at = self.entries.iter().position(|(held, _)| held == key)?;
         self.entries.remove(at).map(|(_, value)| value)
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(key, value)| (key, value))
     }
 
