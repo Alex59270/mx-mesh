@@ -145,10 +145,10 @@ impl Bench {
             outgoing: self.wires[vehicle][side].clone(),
             incoming: self.wires[vehicle][1 - side].clone(),
         };
-        Ok(Cuttable {
-            link: self.fleet.encrypt(vehicle, local, neighbor, wire_end)?,
-            cut: self.cut.clone(),
-        })
+        Ok(Cuttable::new(
+            self.fleet.encrypt(vehicle, local, neighbor, wire_end)?,
+            self.cut.clone(),
+        ))
     }
 
     fn fleet_node(

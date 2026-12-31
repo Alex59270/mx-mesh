@@ -6235,11 +6235,13 @@ Toutes les alertes et toute la trace arrivent dans les seize cas.
 Le moteur ne change pas, et le firmware de mesure n'embarque pas la façade.
 
 Refait après fusion des branches de `#670` et de `#474` : 446 928 o, à la base `5efffbb8` comme à la
-tête, dans le même arbre ; la pile est inchangée. `#670` annonce 447 264 o pour le même code : la
-Flash dépend du dossier des sources, dont le chemin entre dans le binaire. La même base construite
-dans deux autres dossiers donne 446 632 et 446 404 o. Les 447 264 o, mesurés dans un autre arbre,
-n'ont pas été reproduits ici à l'octet près. Ne comparer que des mesures faites au même endroit.
+tête, dans le même arbre ; la pile est inchangée. Un relevé antérieur de `#670` annonçait 447 264 o
+pour le même code : la Flash dépend du dossier des sources, dont le chemin entre dans le binaire. La
+même base construite dans deux autres dossiers donne 446 632 et 446 404 o. Les 447 264 o, mesurés
+dans un autre arbre, n'ont pas été reproduits ici à l'octet près. Ne comparer que des mesures faites
+au même endroit.
 
 Refait après la fusion de `#703` dans `main` : 447 196 o à la base `f68497a9` comme à la tête
 (`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas
-(220 408 o) inchangés.
+(220 408 o) inchangés. Le tableau de `#670` dit aujourd'hui 447 684 o ; son écart à ces 447 196 o
+n'est pas expliqué.

@@ -82,8 +82,8 @@ impl NodeConfig {
 
     pub(crate) fn engine(&self) -> EngineConfig {
         let mut engine = EngineConfig::default();
-        // Le port `Transport` ne signale jamais la fin d'une émission : un crédit ne serait
-        // jamais rendu.
+        // Coupé par défaut : sur un lien qui n'annonce pas ses octets, le crédit ne reviendrait
+        // jamais. `NodeBuilder::link_credit` l'active voisin par voisin.
         engine.link_credit_frames = None;
         // Une rafale d'objets nouveaux sur un lien étroit met une trame par nom inconnu en
         // attente ; au-delà de la file, la plus ancienne ne revient qu'à la réconciliation.

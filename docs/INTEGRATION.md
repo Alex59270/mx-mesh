@@ -906,11 +906,12 @@ garder.
 - Aucune vraie radio n'a été essayée.
 - Pas d'usage pour l'urgence.
 
-**Sur un lien lent, le rattrapage de la trace retarde la position courante et les alertes.** La
-façade n'utilise pas le crédit de lien et ne borne pas la file du lien : elle remet au transport
-ce que le moteur émet, le rattrapage remplit cette file, et tout ce qui part après lui attend
-derrière, les alertes `Flash` comprises. Le critère des 5 s sur la position, après une coupure de
-10 min, ne tient pas sous environ 384 kbit/s.
+**Sur un lien lent, le rattrapage de la trace retarde la position courante et les alertes.** Cet
+exemple n'active pas le crédit de lien (`link_credit`) : la file du lien y reste non bornée. La
+façade remet au transport ce que le moteur émet, le rattrapage remplit cette file, et tout ce qui
+part après lui attend derrière, les alertes `Flash` comprises. Le critère des 5 s sur la position,
+après une coupure de 10 min, ne tient pas sous environ 384 kbit/s. Le crédit est un remède, sur un
+lien qui annonce ses octets (§5, « Débit, budget et crédit »).
 
 Mesuré **en temps simulé, sans radio et sans perte** : deux engins, positions à 10 Hz, segments de
 5 s, liens chiffrés, 20 ms de latence, débit donné par lien et par sens, observé 150 s après le

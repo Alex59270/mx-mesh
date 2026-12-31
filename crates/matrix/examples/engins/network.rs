@@ -8,10 +8,12 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use matrix::mx_core::{EntityName, EntityPrefix, Hlc, NodeId, Operation, Priority, VerifiedOp};
+use matrix::mx_core::{
+    EntityName, EntityPrefix, Hlc, Millis, NodeId, Operation, Priority, VerifiedOp,
+};
 use matrix::mx_crypto::{open, seal, Ed25519Signer};
 use matrix::mx_registry::{self, Registry};
-use matrix::ports::{Destination, Frame, Signer as _, Transport, TransportError};
+use matrix::ports::{Destination, Frame, ReleasedBytes, Signer as _, Transport, TransportError};
 use mx_crypto_link::{Entropy, EntropyError, KeyId, LinkBudget, LinkPeers, Psk, XChaChaPskLink};
 use mx_transport_udp::DEFAULT_PAYLOAD;
 
@@ -173,6 +175,12 @@ impl<T> Links<T> {
 }
 
 impl<T: Transport> Transport for Links<T> {
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.links
+            .iter_mut()
+            .find_map(|(_, link)| link.poll_released(now))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         self.links
             .iter_mut()
@@ -193,16 +201,39 @@ impl<T: Transport> Transport for Links<T> {
     }
 }
 
-/// Une coupure provoquée par l'essai : tant qu'elle dure, rien ne part et rien n'arrive.
+/// Une coupure provoquée par l'essai : tant qu'elle dure, rien ne part et rien n'arrive. Les
+/// trames avalées sont annoncées comme écoulées, sinon un crédit de lien ne reviendrait pas.
 #[derive(Debug)]
 pub(crate) struct Cuttable<T> {
     pub(crate) link: T,
     pub(crate) cut: Rc<Cell<bool>>,
+    swallowed: Option<(NodeId, ReleasedBytes)>,
+}
+
+impl<T> Cuttable<T> {
+    pub(crate) fn new(link: T, cut: Rc<Cell<bool>>) -> Self {
+        Self {
+            link,
+            cut,
+            swallowed: None,
+        }
+    }
 }
 
 impl<T: Transport> Transport for Cuttable<T> {
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.swallowed
+            .take()
+            .or_else(|| self.link.poll_released(now))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         if self.cut.get() {
+            if let Destination::Peer(peer) = to {
+                let before = self.swallowed.map_or(0, |(_, bytes)| bytes.0);
+                let bytes = ReleasedBytes(before.saturating_add(frame.bytes.len()));
+                self.swallowed = Some((*peer, bytes));
+            }
             return Ok(());
         }
         self.link.send(to, frame)
@@ -220,7 +251,58 @@ impl<T: Transport> Transport for Cuttable<T> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::collections::VecDeque;
+
     use super::*;
+
+    /// Lien qui accepte tout et annonce ce que l'essai lui donne.
+    #[derive(Default)]
+    struct Announcing(VecDeque<(NodeId, ReleasedBytes)>);
+
+    impl Transport for Announcing {
+        fn poll_released(&mut self, _now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+            self.0.pop_front()
+        }
+
+        fn send(&mut self, _to: &Destination, _frame: Frame) -> Result<(), TransportError> {
+            Ok(())
+        }
+
+        fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+            None
+        }
+    }
+
+    fn announced(link: &mut impl Transport) -> Vec<(NodeId, usize)> {
+        std::iter::from_fn(|| link.poll_released(Millis(0)))
+            .map(|(peer, bytes)| (peer, bytes.0))
+            .collect()
+    }
+
+    #[test]
+    fn each_link_announces_until_none_is_left() {
+        let (a, b) = (NodeId([1; 32]), NodeId([2; 32]));
+        let link = |peer, bytes| Announcing(VecDeque::from([(peer, ReleasedBytes(bytes))]));
+        let mut links = Links::new(vec![(a, link(a, 3)), (b, link(b, 5))]);
+        assert_eq!(announced(&mut links), [(a, 3), (b, 5)]);
+    }
+
+    #[test]
+    fn a_cut_link_announces_what_it_swallows() -> AppResult<()> {
+        let peer = NodeId([1; 32]);
+        let cut = Rc::new(Cell::new(true));
+        let inner = Announcing(VecDeque::from([(peer, ReleasedBytes(7))]));
+        let mut link = Cuttable::new(inner, Rc::clone(&cut));
+        for len in [100, 20] {
+            let frame = Frame {
+                bytes: vec![0; len],
+            };
+            link.send(&Destination::Peer(peer), frame)?;
+        }
+        assert_eq!(announced(&mut link), [(peer, 120), (peer, 7)]);
+        assert_eq!(announced(&mut link), []);
+        Ok(())
+    }
 
     #[test]
     fn printing_the_fleet_shows_no_link_key() -> AppResult<()> {
