@@ -17,6 +17,7 @@ jobs:
       zenoh: ${{ steps.scope.outputs.zenoh }}
       taille: ${{ steps.scope.outputs.taille }}
       windows: ${{ steps.scope.outputs.windows }}
+      deps: ${{ steps.scope.outputs.deps }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +101,10 @@ jobs:
           save-if: ${{ github.event_name == 'pull_request' }}
       - run: cargo run -p xtask -- check-docs
       - run: cargo run -p xtask -- check-hygiene
+  alertes:
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.deps == 'true'
+    uses: ./.github/workflows/alertes.yml
   mesure-taille-classe0:
     needs: scope
     timeout-minutes: 15

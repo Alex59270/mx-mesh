@@ -1,0 +1,6 @@
+# Lu par scripts/alertes.sh, pour le `Cargo.lock` racine seulement. Alertes de sécurité
+# uniquement : ni licences, ni doublons.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0041", reason = "lz4_flex 0.10 est imposé par zenoh-transport 1.10.2 ; la feature transport_compression de Zenoh n'est pas activée" },
+]
