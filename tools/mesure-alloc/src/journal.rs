@@ -1,7 +1,6 @@
 //! Le journal à 10 000 et 100 000 opérations `state` : débit, octets écrits, réouverture et mémoire,
 //! sur `redb` et en mémoire. Une mesure par processus, pour que la mémoire lue soit la sienne.
 
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Instant;
 
@@ -87,9 +86,20 @@ fn fill(store: &mut impl Store, ops: &[VerifiedOp]) -> (f64, Vec<f64>) {
 }
 
 /// Taille du fichier, puis place qu'il occupe sur le support (un fichier peut avoir des trous).
-fn sizes(path: &Path) -> (u64, u64) {
+fn sizes(path: &Path) -> (u64, String) {
     let file = std::fs::metadata(path).expect("fichier");
-    (file.len(), file.blocks() * 512)
+    (file.len(), allocated(&file))
+}
+
+#[cfg(unix)]
+fn allocated(file: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    (file.blocks() * 512).to_string()
+}
+
+#[cfg(not(unix))]
+fn allocated(_: &std::fs::Metadata) -> String {
+    "inconnu".to_owned()
 }
 
 /// Remplit par lots de `batch` lignes et écrit chaque changement de taille du fichier ouvert, puis

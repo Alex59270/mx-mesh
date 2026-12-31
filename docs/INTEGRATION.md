@@ -1620,15 +1620,15 @@ restent `enabled: false` par défaut).
   - la mémoire du processus : tout le journal y est aussi (D-214) ;
   - la place libre sur le support.
 
-  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`, `state` de 100
-  o). Pour la taille du fichier d'un nœud en marche, comptez 600 o par opération et non une moyenne
-  : il faisait 35,7 Mo à 60 000 opérations, 71,3 Mo à 120 000 et 142,6 Mo à 240 000. La taille lue
-  après un arrêt est parfois bien plus petite : à 251 000 opérations, 74,6 Mo fermé, puis 149,2 Mo à
-  la première validation après réouverture. Sur `ext4`, les blocs occupés étaient d'environ 300 o
-  par opération à toutes les tailles relevées, le reste du fichier étant des trous que rien ne
-  réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la taille actuelle
-  du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal de 11 000), et
-  jusqu'à 1,5 Ko au pic de l'ouverture.
+  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`, `state` de
+  100 o). Pour la taille du fichier d'un nœud en marche, comptez 600 o par opération et non une
+  moyenne : il faisait 35,7 Mo à 60 000 opérations, 71,3 Mo à 120 000 et 142,6 Mo à 240 000. La
+  taille lue après un arrêt est parfois bien plus petite : à 251 000 opérations, 74,6 Mo fermé, puis
+  149,2 Mo à la première validation après réouverture. Sur `ext4`, les blocs occupés étaient
+  d'environ 300 o par opération à toutes les tailles relevées, le reste du fichier étant des trous
+  que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
+  taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
+  de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -1724,8 +1724,8 @@ restent `enabled: false` par défaut).
   une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`, `#544`). Le cache de `redb` est borné à 16 Mio.
   Tout le journal est aussi en mémoire (D-214) : 1,0 à 1,3 Ko par opération de 51 000 à 401 000,
   jusqu'à 1,5 Ko au pic de l'ouverture, et une réouverture de 0,8 s en médiane, 1,3 s au pire, à
-  100 000 `state` de 100 o (`docs/RESULTATS.md`, `#546`). Non mesuré
-  sur carte SD ni sur Raspberry Pi.
+  100 000 `state` de 100 o (`docs/RESULTATS.md`, `#546`). Non mesuré sur carte SD ni sur Raspberry
+  Pi.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
   `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame

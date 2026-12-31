@@ -5949,8 +5949,7 @@ deux réglages.
 ### Taille du fichier par paliers
 
 Le fichier ne grandit pas à proportion du journal : `redb` l'agrandit par paliers, et peut le
-réduire en se
-fermant. L'hôte d'un nœud en marche lit la taille du **fichier ouvert** (`file_size`).
+réduire en se fermant. L'hôte d'un nœud en marche lit la taille du **fichier ouvert** (`file_size`).
 « Occupé » : blocs alloués sur `ext4` ; le reste du fichier est fait de trous, non réservés.
 
 Aux tailles d'une passe par point (`mesure-alloc journal ecrire`, même PC, 2026-12-31, code livré de
