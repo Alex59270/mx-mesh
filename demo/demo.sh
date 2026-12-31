@@ -4,7 +4,10 @@ set -eu
 cd "$(dirname "$0")"
 
 PROJET=mx-demo
-SERVICES="a b c d e taky-a taky-d temoin-b temoin-c temoin-e"
+SERVEURS="taky-a taky-d temoin-b temoin-c temoin-e"
+SERVICES="a b c d e $SERVEURS"
+# Secondes laissées à chaque serveur pour écouter après son démarrage.
+ATTENTE=60
 
 dc() { docker compose -p "$PROJET" -f compose.yml "$@"; }
 dans() {
@@ -22,6 +25,13 @@ lancer() {
     [ -z "$(restes)" ] || { echo "déjà lancée ou mal arrêtée : sh demo/demo.sh arreter" >&2; exit 1; }
     dc build cles certificats
     dc up -d
+    # `up` rend la main avant que les serveurs écoutent.
+    for s in $SERVEURS; do
+        dans "$s" pret $ATTENTE || {
+            echo "ÉCHEC : $s n'écoute pas (attente de $ATTENTE s au plus)" >&2
+            exit 1
+        }
+    done
     echo "lancée ; vérifier : sh demo/demo.sh verifier"
 }
 
@@ -42,6 +52,10 @@ latitude() {
     printf '48.%05d' $(($(date +%s) % 100000))
 }
 
+millisecondes() {
+    echo $(($(date +%s%N) / 1000000))
+}
+
 # Compare les cinq nœuds ; $1 et $2 : objets posés sur taky-a et taky-d.
 comparer() {
     r=0
@@ -57,18 +71,24 @@ verifier() {
     delai=${1:-120}
     en_marche
     lat=$(latitude)
-    pose_a=$(dans taky-a poser equipe-a "$lat" 2.00000)
-    pose_d=$(dans taky-d poser equipe-d "$lat" 3.00000)
+    pose_a=$(dans taky-a poser equipe-a "$lat" 2.00000) || { en_marche; exit 1; }
+    pose_d=$(dans taky-d poser equipe-d "$lat" 3.00000) || { en_marche; exit 1; }
     echo "posés : $pose_a ; $pose_d"
-    debut=$(date +%s)
+    debut=$(millisecondes)
     while :; do
-        if lignes=$(comparer "$pose_a" "$pose_d"); then
-            echo "D'ACCORD : 5 nœuds sur 5 après $(($(date +%s) - debut)) s"
+        accord=
+        lignes=$(comparer "$pose_a" "$pose_d") && accord=1
+        ecoule=$(($(millisecondes) - debut))
+        # Après la comparaison : un service tué pendant l'attente est nommé, code 1.
+        en_marche
+        if [ -n "$accord" ] && [ $ecoule -le $((delai * 1000)) ]; then
+            echo "D'ACCORD : 5 nœuds sur 5 après $((ecoule / 1000)) s"
             return
         fi
-        [ $(($(date +%s) - debut)) -lt "$delai" ] || break
+        [ $ecoule -lt $((delai * 1000)) ] || break
         sleep 3
     done
+    [ -z "$accord" ] || lignes="accord après $((ecoule / 1000)) s, au-delà du délai"
     echo "$lignes" >&2
     echo "ÉCHEC : pas d'accord en $delai s" >&2
     exit 2

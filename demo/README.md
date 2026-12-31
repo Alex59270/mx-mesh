@@ -17,8 +17,9 @@ sans mx, ni exclusion d'un nœud n'est montrée ici.
 
 ## Lancer, vérifier, arrêter
 
-Il faut Linux amd64, Docker et Docker Compose, et un accès réseau pour la première construction
-(images de base, paquets Python, dépendances Rust). Depuis la racine du dépôt :
+Il faut Linux amd64, Docker et Docker Compose, le droit d'employer Docker (qui vaut un accès
+administrateur à la machine) et un accès réseau pour la première construction (images de base,
+paquets Python, dépendances Rust). Depuis la racine du dépôt :
 
 ```sh
 sh demo/demo.sh lancer        # construit les images, crée les clés, démarre les dix conteneurs
@@ -31,13 +32,16 @@ sh demo/demo.sh arreter       # efface conteneurs, réseaux, volumes et secrets
 `mx-demo-outils` et le cache de construction restent ; les retirer : `docker rmi mx-demo-noeud
 mx-demo-outils`.
 
+`lancer` rend la main quand les serveurs TAK et les témoins écoutent ; il sort en 1, en nommant le
+premier qui n'écoute pas, après 60 s d'attente au plus pour chacun.
+
 `verifier` prend le délai en secondes en argument (120 sans lui). Il sort :
 
 | Code | Sens |
 |---|---|
 | 0 | les cinq nœuds ont les objets posés, à la même position et à la même heure |
-| 1 | un service est arrêté (nommé) |
-| 2 | délai dépassé : chaque objet manquant ou différent est listé, nœud par nœud |
+| 1 | un service est arrêté, avant ou pendant l'attente (nommé), ou un objet n'a pas pu être posé |
+| 2 | pas d'accord dans le délai : chaque objet manquant ou différent est listé, nœud par nœud ; un accord atteint trop tard sort aussi en 2 |
 
 Pour `a` et `d`, le contrôle porte sur l'objet venu de l'autre serveur, lu sur leur `taky`. Que leur
 propre objet soit sorti se voit chez les autres nœuds.
@@ -64,12 +68,18 @@ dans le volume `mx-demo_admin`, qu'aucun nœud ne monte. La clé de l'autorité 
 sur disque. Qui a la main sur Docker lit ces volumes.
 
 Chaque lien a son réseau Docker, sans route vers l'extérieur : deux nœuds non voisins n'ont aucun
-chemin direct. Chaque serveur TAK n'est joignable que de son nœud. Aucun port n'est publié. Les
-conteneurs tournent sans privilège (utilisateur 10001, aucune capacité).
+chemin direct. La passerelle de chaque réseau mène toutefois à la machine hôte : un conteneur peut
+joindre ce qu'elle écoute sur toutes ses adresses. Chaque serveur TAK n'est joignable que de son
+nœud. Aucun port n'est publié. Les conteneurs tournent sans privilège (utilisateur 10001, aucune
+capacité).
 
 Le projet Compose se nomme `mx-demo` et prend les sous-réseaux `10.214.1.0/24` à `10.214.4.0/24` et
 `10.214.11.0/24` à `10.214.15.0/24`. Si l'un est déjà pris, `lancer` échoue : faire `arreter`, puis
 libérer le sous-réseau.
+
+La construction n'envoie à Docker que ce que `.dockerignore` nomme. Un fichier non suivi par git
+sous `crates/` ou `xtask/` en fait partie, sauf les clés, certificats, `.env`, `.redb` et `.epoch` :
+il entre dans l'étape de construction, pas dans les images finales.
 
 ## Versions et licences
 

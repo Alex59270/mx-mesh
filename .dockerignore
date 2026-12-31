@@ -8,7 +8,11 @@
 !demo/temoin.py
 !demo/requirements.txt
 **/target
-**/*.key
-**/*.pem
-**/.env*
-**/*.redb*
+# Secrets et états d'essai, quelle que soit la casse.
+**/*.[kK][eE][yY]
+**/*.[pP][eE][mM]
+**/*.[pP]12
+**/*.[pP][fF][xX]
+**/.[eE][nN][vV]*
+**/*.[rR][eE][dD][bB]*
+**/*.[eE][pP][oO][cC][hH]

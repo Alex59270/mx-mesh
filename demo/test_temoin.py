@@ -1,5 +1,7 @@
 """Essais du témoin : `python3 -m unittest discover -s demo`."""
 
+import socket
+import threading
 import unittest
 
 import temoin
@@ -40,6 +42,27 @@ class Flux(unittest.TestCase):
     def test_message_de_service_ignore(self):
         brut = temoin.evenement("mx-a", A).replace(b'type="a-f-G-U-C"', b'type="t-x-takp-q"')
         self.assertEqual(temoin.Flux().lire(brut), [])
+
+class Ecoute(unittest.TestCase):
+    def port_libre(self):
+        with socket.create_server(("127.0.0.1", 0)) as prise:
+            return prise.getsockname()[1]
+
+    def test_serveur_qui_ecoute_en_retard(self):
+        port, ouverts = self.port_libre(), []
+        retard = threading.Timer(
+            0.5, lambda: ouverts.append(socket.create_server(("127.0.0.1", port)))
+        )
+        retard.start()
+        try:
+            self.assertTrue(temoin.ecoute_prete(port, 10))
+        finally:
+            retard.join()
+            for prise in ouverts:
+                prise.close()
+
+    def test_attente_bornee(self):
+        self.assertFalse(temoin.ecoute_prete(self.port_libre(), 0.5))
 
 
 if __name__ == "__main__":

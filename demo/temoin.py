@@ -141,6 +141,19 @@ def recevoir(liaison, duree, fini=lambda vu: False):
     return vu
 
 
+def ecoute_prete(port, duree):
+    """Vrai dès qu'une connexion au port local est acceptée ; faux après `duree` secondes."""
+    limite = time.monotonic() + duree
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            return True
+        except OSError:
+            if time.monotonic() >= limite:
+                return False
+            time.sleep(0.2)
+
+
 def arguments_attendus(textes):
     """`uid=lat,lon,heure` pour chaque objet attendu."""
     attendu = {}
@@ -155,6 +168,9 @@ def main(commande, *args):
     nom = os.environ.get("TEMOIN_NOM", "")
     if commande == "servir":
         servir(dossier)
+    elif commande == "pret":
+        # pret DUREE : code 0 dès que le serveur de ce conteneur écoute, 1 après DUREE secondes.
+        sys.exit(0 if ecoute_prete(PORT, float(args[0])) else 1)
     elif commande == "poser":
         # poser UID LAT LON : écrit sur la sortie l'objet attendu ailleurs.
         uid, lat, lon = args
