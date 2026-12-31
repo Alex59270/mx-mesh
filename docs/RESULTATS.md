@@ -6245,3 +6245,41 @@ Refait après la fusion de `#703` dans `main` : 447 196 o à la base `f68497a9` 
 (`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas
 (220 408 o) inchangés. Le tableau de `#670` dit aujourd'hui 447 684 o ; son écart à ces 447 196 o
 n'est pas expliqué.
+
+## Démonstration : la même coupure avec et sans mx (#608)
+
+### Montages et déroulé
+
+Deux serveurs `taky`, un par site, et entre les deux sites **le même réseau Docker dans les trois
+cas** (`lien-cd`, `10.214.3.0/24`), coupé par `netem` (100 % de pertes aux deux bouts).
+
+| Cas | Entre les deux sites | Pourquoi ce montage est réaliste |
+|---|---|---|
+| S1, diffusion simple | une passerelle par site envoie à l'autre chaque position, une fois, en datagramme UDP ; aucune mémoire, aucun renvoi | c'est la diffusion de positions CoT sur UDP : ce qui est perdu attend l'envoi suivant de son auteur |
+| S2, relais honnête | un petit relais relié aux deux `taky` en TLS ; il garde la dernière version de chaque objet (heure CoT la plus récente), sonde chaque serveur toutes les 5 s, se reconnecte après 12 s de silence et renvoie à chaque côté ce qui lui manque | c'est ce qu'un intégrateur écrirait : `taky` rend ses objets à la connexion, il suffit de se reconnecter et de fusionner |
+| M, mx | la chaîne `a – b – c – d – e` de la démonstration | l'état actuel du dépôt |
+
+mx traverse trois liens et deux relais d'un `taky` à l'autre, les cas sans mx un seul lien. S1 passe en
+clair et sans authentification ; S2 en TLS ; mx en trames scellées.
+
+Un tour joue les trois cas dans un ordre tiré au hasard, avec la même durée de coupure (90 à 119 s,
+tirée par tour) ; chaque passage part d'une pile neuve. Avant la coupure, un objet de chaque site et un
+repère commun sont posés et l'accord des deux `taky` attendu. Instants comptés depuis la coupure :
++10 s un objet `a1` sur le site a et `d1` sur le site d ; +20 s le repère modifié sur a ; +30 s le même
+repère modifié sur d (la dernière modification) ; +40 s un objet de chaque site, `r-a` et `r-d`, **renvoyés**
+60 s après le retour du lien. La fin du passage est 180 s après le retour.
+
+### Attendu, écrit avant la première mesure
+
+Les nombres d'objets manquants comptent les couples (site, objet) faux ou absents.
+
+| Mesure | S1 | S2 | M |
+|---|---|---|---|
+| Manquants 55 s après le retour (avant le renvoi) | 5 | 0 | 0 à 3 : mx peut ne pas avoir fini |
+| Manquants 180 s après le retour | 3 : `a1`, `d1`, le repère | 0 | 0 |
+| Retour à un état commun (`a1`, `d1`, repère) | jamais | 10 s au plus | médiane de 20 à 60 s, 90 s au plus : **moins bon que S2** |
+| Repère final identique sur les deux sites | non | oui, celui de d | oui, celui de d |
+| Octets sur `lien-cd` | les plus bas | plus que S1 | plus que S1 |
+
+Contre S2 sur les octets, le pari est faible : mx plus bas sur le seul `lien-cd` (le relais sonde
+toutes les 5 s), plus haut en comptant ses quatre liens.
