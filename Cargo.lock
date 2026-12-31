@@ -1485,6 +1485,7 @@ dependencies = [
  "mx-crypto-link",
  "mx-custody",
  "mx-engine",
+ "mx-metrics",
  "mx-ports",
  "mx-registry",
  "mx-store-mem",
