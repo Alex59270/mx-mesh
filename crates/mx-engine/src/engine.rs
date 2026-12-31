@@ -3310,7 +3310,6 @@ impl<
             op_meta(&verified, encoded_len)
         });
         // Plus rien ne refuse `verified` : les retirées qui la portent entrent avant elle.
-        let rereads = !ranged.is_empty();
         self.range(ranged)?;
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
@@ -3383,14 +3382,7 @@ impl<
                     self.merged.clear_unstored(&copy);
                 }
                 if merging {
-                    // La valeur publiée se juge sur la lignée, que les retirées rangées complètent.
-                    let update = if rereads {
-                        let access = self.access.as_deref();
-                        self.merged
-                            .reread(&self.store, &self.registry, access, &entity)?
-                    } else {
-                        self.merge_inserted(&entity, core::slice::from_ref(&copy))?
-                    };
+                    let update = self.merge_inserted(&entity, core::slice::from_ref(&copy))?;
                     actions.extend(update.map(Action::Publish));
                 }
                 if is_registry {

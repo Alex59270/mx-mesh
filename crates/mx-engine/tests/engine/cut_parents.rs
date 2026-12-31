@@ -116,13 +116,13 @@ pub(crate) fn revoke_at<S: Store>(
     seed: [u8; 32],
     horizon: u64,
     hlc: u64,
-) {
+) -> Output {
     let op = revocation_op(&key(seed), horizon, hlc, Vec::new());
-    receive(engine, &op, ADMIN_SEED);
+    receive(engine, &op, ADMIN_SEED)
 }
 
-pub(crate) fn revoke<S: Store>(engine: &mut TestEngine<S>) {
-    revoke_at(engine, CAPTURED, HORIZON, 2_000);
+pub(crate) fn revoke<S: Store>(engine: &mut TestEngine<S>) -> Output {
+    revoke_at(engine, CAPTURED, HORIZON, 2_000)
 }
 
 pub(crate) fn write<S: Store>(engine: &mut TestEngine<S>) -> OpId {
