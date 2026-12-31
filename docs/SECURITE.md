@@ -298,5 +298,5 @@ que mx fait, ce qui est reporté.
   seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
   d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
 - **Reporté.** Quotas et purge, après le MVP (D-054, D-221).
-- **Statut.** Risque accepté pour le MVP (D-221).
-
+- **Statut.** Risque accepté pour le MVP pour les `state` et `_mx` (D-221). La part des `obs` de
+  noms toujours neufs est ouverte, suivie par `#583` (`docs/LIMITES.md` L-35).

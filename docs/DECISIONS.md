@@ -5589,7 +5589,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   mémoire par jour, 850 Mo après 35 jours (calculé). *Correction du 2026-12-30 (#546) : mesuré
   depuis (`docs/RESULTATS.md`), 867 o par opération pour le journal en mémoire et 1 129 o pour le
   journal `redb` rouvert, soit, à ce rythme, 25 à 33 Mo par jour et 0,87 à 1,14 Go après 35 jours
-  (calculé) ; sur disque, environ 10 Mo par jour.*
+  (calculé) ; sur disque, 9 à 13 Mo par jour (calculé), le fichier grandissant par paliers, de 297 à
+  464 o par opération selon la taille relevée.*
 - **Décision** : la tranche 7a livre sans purge ; la taille du journal figure dans les métriques,
   sans nouveau blocage. La purge est notée pour après le MVP.
 - **Alternative écartée** : la purge dans T7a (il faut d'abord décider qui déclare un nœud mort et

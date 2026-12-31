@@ -5945,6 +5945,26 @@ deux réglages.
 - Tas par opération à 101 000, journal `redb` rouvert avec 16 Mio : 1 129 o. Journal en mémoire à
   100 000 : 867 o.
 
+### Taille du fichier par paliers
+
+Le fichier ne grandit pas à proportion du journal : `redb` l'agrandit par paliers. Une passe par
+taille (`mesure-alloc journal ecrire`, `8ffcb348`, même PC, 2026-12-31) ; chaque fichier porte
+N + 1 000 opérations.
+
+| opérations | fichier (Mo) | octets par opération |
+|---:|---:|---:|
+| 11 000 | 4,46 | 405 |
+| 51 000 | 17,83 | 350 |
+| 101 000 | 35,66 | 353 |
+| 151 000 | 70,03 | 464 |
+| 201 000 | 71,31 | 355 |
+| 251 000 | 74,60 | 297 |
+| 301 000 | 139,77 | 464 |
+| 401 000 | 142,61 | 356 |
+
+Entre 251 000 et 301 000 opérations, le fichier passe de 75 à 140 Mo. Seules ces tailles ont été
+relevées : un rapport plus haut entre deux d'entre elles, ou au-delà, n'est pas exclu.
+
 ### Première série
 
 Cinq passes d'écriture, faite alors que des essais du dépôt tournaient à côté pendant une partie de

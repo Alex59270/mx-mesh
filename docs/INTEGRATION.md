@@ -1620,7 +1620,10 @@ restent `enabled: false` par défaut).
   - la mémoire du processus : tout le journal y est aussi (D-214) ;
   - la place libre sur le support.
 
-  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`).
+  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`, `state` de
+  100 o). Sur disque, comptez au moins 470 o par opération et non une moyenne : le fichier faisait
+  35,7 Mo à 101 000 opérations, 74,6 Mo à 251 000 et 139,8 Mo à 301 000. Un palier pouvant presque
+  le doubler d'un coup, gardez libre au moins la taille actuelle du fichier.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -1709,14 +1712,14 @@ restent `enabled: false` par défaut).
   ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
   ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
   fichier ordinaire rend `RedbOpenError::LockNotAFile`.
-- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
-  0,51 à 0,53 s ; chaque validation du journal (`commit`) en fait deux sur le disque, quel que soit
-  le nombre de lignes : une ligne seule, médiane 5,0 à 5,4 ms contre 2,6 à 2,9 ms avec une seule.
-  `matrix::Node` valide au plus une fois par pas, et aucune fois quand seules des `obs` non `Flash`
-  attendent depuis moins de 30 s : 40 Ko écrits pour une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`,
-  `#544`). Le cache de `redb` est borné à 16 Mio. Tout le journal est aussi en mémoire (D-214) :
-  environ 1,1 Ko par opération, et une réouverture de 0,8 s à 100 000 `state` de 100 o
-  (`docs/RESULTATS.md`, `#546`). Non mesuré sur carte SD ni sur Raspberry Pi.
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : chaque validation du journal (`commit`)
+  en fait deux sur le disque, quel que soit le nombre de lignes : une ligne seule, médiane 5,0 à
+  5,4 ms contre 2,6 à 2,9 ms avec une seule. `matrix::Node` valide au plus une fois par pas, et
+  aucune fois quand seules des `obs` non `Flash` attendent depuis moins de 30 s : 40 Ko écrits pour
+  une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`, `#544`). Le cache de `redb` est borné à 16 Mio.
+  Tout le journal est aussi en mémoire (D-214) : environ 1,1 Ko par opération, et une réouverture de
+  0,8 s en médiane, 1,3 s au pire, à 100 000 `state` de 100 o (`docs/RESULTATS.md`, `#546`). Non
+  mesuré sur carte SD ni sur Raspberry Pi.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
   `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame
