@@ -49,7 +49,7 @@ use crate::parents::{
 use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
 pub(crate) use aside::{body_cites, Aside};
-use cut_parents::{Blocks, Retained};
+use cut_parents::{Blocks, Retained, MAX_CUT_PARENTS};
 use registry_link::RegistryLink;
 use sync::{ResendDelays, SyncSchedule};
 
@@ -637,7 +637,7 @@ pub enum Ingestion {
     /// rend [`Self::Inserted`].
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
-    /// Écriture retirée qu'une écriture en attente cite : gardée en mémoire, dans une réserve
+    /// Écriture retirée qu'une écriture en attente cite : gardée en mémoire, dans une antichambre
     /// bornée, sans valeur publiée. Elle n'entre au journal qu'avec une écriture qui en descend.
     KeptAside(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
@@ -3266,7 +3266,7 @@ impl<
         let priority = verified.op().priority();
         // `extends_heads` : `verified` a des parents, tous des têtes, et aucune opération tenue n'en
         // partage alors un. `cut_parent` : le contrôle des parents en trouve un retiré.
-        let mut ranged = Vec::new();
+        let mut to_store = Vec::new();
         let (extends_heads, cut_parent) = if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -3301,7 +3301,7 @@ impl<
                             max,
                         }));
                     }
-                    ranged = aside;
+                    to_store = aside;
                     (extends_heads, cut_parent)
                 }
             }
@@ -3325,7 +3325,7 @@ impl<
             op_meta(&verified, encoded_len)
         });
         // Plus rien ne refuse `verified` : les retirées qui la portent entrent avant elle.
-        self.range(ranged)?;
+        self.store_cut(to_store)?;
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
@@ -3514,9 +3514,6 @@ impl<
                 aside: Vec::new(),
             });
         }
-        if self.aside.is_empty() {
-            return Ok(ParentCheck::Missing(missing));
-        }
         self.check_aside(op, missing)
     }
 
@@ -3691,7 +3688,7 @@ enum ParentCheck {
     Missing(Vec<OpId>),
     Foreign(OpId),
     TooManyCut,
-    /// Tous au journal, ou dans la réserve avec leurs ancêtres ; `cut_parent` : l'un au moins
+    /// Tous au journal, ou dans l'antichambre avec leurs ancêtres ; `cut_parent` : l'un au moins
     /// est retiré. `aside` : les retirées à ranger d'abord, chacune après ses parents.
     Held {
         cut_parent: bool,
@@ -3705,8 +3702,21 @@ fn parents_present<S: Store>(
     registry: &Registry,
     op: &VerifiedOp,
 ) -> Result<bool, EngineError> {
+    let mut kept = false;
+    for parent in op.op().parents() {
+        if store.get(parent)?.is_none() {
+            if aside.get(parent).is_none() {
+                return Ok(false);
+            }
+            kept = true;
+        }
+    }
+    if !kept {
+        return Ok(true);
+    }
+    // Trop de retirées : elle est à rouvrir, pour son refus.
     let under = aside.under(store, registry, op.op().id(), op.op().parents())?;
-    Ok(under.missing.is_empty())
+    Ok(under.cut > MAX_CUT_PARENTS || under.missing.is_empty())
 }
 
 fn share_parent_or_double_root(op_a: &Operation, op_b: &Operation) -> bool {

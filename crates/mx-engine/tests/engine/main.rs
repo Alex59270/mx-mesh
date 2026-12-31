@@ -2,6 +2,7 @@ mod acl;
 mod admin_threshold;
 mod admission;
 mod aside;
+mod aside_bounds;
 mod auto_restore;
 mod backpressure;
 mod blocked_erasure;

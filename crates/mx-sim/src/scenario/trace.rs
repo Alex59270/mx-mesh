@@ -808,6 +808,10 @@ mod tests {
                 json!({"outcome": "already_present", "op": hex_of(0x0f)}),
             ),
             (
+                Ingestion::KeptAside(op),
+                json!({"outcome": "kept_aside", "op": hex_of(0x0f)}),
+            ),
+            (
                 Ingestion::AwaitingParents {
                     id: op,
                     missing: vec![OpId([1; 32])],

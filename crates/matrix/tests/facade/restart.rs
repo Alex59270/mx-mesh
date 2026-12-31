@@ -592,7 +592,7 @@ fn a_node_cut_before_the_commit_keeps_neither_the_cut_write_nor_its_child() {
 }
 
 #[test]
-fn a_ranged_cut_write_is_on_disk_with_its_child_and_never_published_after_a_restart() {
+fn a_stored_cut_write_is_on_disk_with_its_child_and_never_published_after_a_restart() {
     let scratch = Scratch::new();
     let (mut receiver, cut, above) = a_cut_parent_received_and_not_yet_committed(&scratch);
     receiver.0.commit().expect("validation");

@@ -78,19 +78,33 @@ impl Pending {
         }
     }
 
-    /// Vrai si une opération en attente, ou une trame non vérifiée, cite `id` comme parent.
-    pub(crate) fn cites(&self, id: &OpId) -> bool {
+    /// Pour chaque identifiant, le rang de la plus ancienne attente qui le cite comme parent :
+    /// les opérations vérifiées dans leur ordre d'arrivée, puis les trames non vérifiées.
+    /// `usize::MAX` : aucune.
+    pub(crate) fn cited_ranks(&self, ids: &[OpId]) -> Vec<usize> {
+        let mut ranks = Vec::new();
+        ranks.resize(ids.len(), usize::MAX);
+        let mut rank = 0usize;
         for (_, entry) in self.awaiting.iter() {
-            if entry.op.op().parents().contains(id) {
-                return true;
+            let parents = entry.op.op().parents();
+            for (id, found) in ids.iter().zip(&mut ranks) {
+                if parents.contains(id) {
+                    *found = rank.min(*found);
+                }
             }
+            rank = rank.saturating_add(1);
         }
         for (_, entry) in self.unverified.iter() {
-            if decode_frame(&entry.frame).is_ok_and(|body| body_cites(&body, id)) {
-                return true;
+            if let Ok(body) = decode_frame(&entry.frame) {
+                for (id, found) in ids.iter().zip(&mut ranks) {
+                    if body_cites(&body, id) {
+                        *found = rank.min(*found);
+                    }
+                }
             }
+            rank = rank.saturating_add(1);
         }
-        false
+        ranks
     }
 
     /// Met une trame reçue en attente d'un jeton de vérification de son lien.

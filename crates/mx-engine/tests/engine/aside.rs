@@ -57,7 +57,7 @@ fn published(output: &Output) -> usize {
 }
 
 #[test]
-fn a_cut_parent_is_ranged_with_the_waiting_write_that_cites_it() {
+fn a_cut_parent_is_stored_with_the_waiting_write_that_cites_it() {
     let mut engine = node();
     let valid = put(&mut engine, HONEST, 10, &[]);
     revoke(&mut engine);
@@ -147,7 +147,7 @@ fn requested(output: &Output) -> Vec<Vec<ParentPrefix>> {
 }
 
 #[test]
-fn a_cut_write_that_nothing_cites_is_refused_and_ranged_nowhere() {
+fn a_cut_write_that_nothing_cites_is_refused_and_stored_nowhere() {
     let (mut engine, valid) = informed();
     let (cut, _) = write_at(CAPTURED, 100, &[valid]);
 
@@ -165,7 +165,7 @@ fn a_cut_write_that_nothing_cites_is_refused_and_ranged_nowhere() {
 }
 
 #[test]
-fn twelve_cut_writes_are_kept_and_ranged_with_the_write_that_stands_on_them() {
+fn twelve_cut_writes_are_kept_and_stored_with_the_write_that_stands_on_them() {
     let (mut engine, valid) = informed();
     let chain = cut_chain(valid, 12, 100);
     let (above, above_id) = write_at(HONEST, 900, &[chain[11].1]);
@@ -180,19 +180,20 @@ fn twelve_cut_writes_are_kept_and_ranged_with_the_write_that_stands_on_them() {
 }
 
 #[test]
-fn a_thirteenth_cut_write_evicts_the_first_and_nothing_is_ranged() {
+fn a_thirteenth_cut_write_of_one_chain_has_no_place_and_nothing_is_stored() {
     let (mut engine, valid) = informed();
     let chain = cut_chain(valid, 13, 100);
     let (above, _) = write_at(HONEST, 900, &[chain[12].1]);
 
     let seen = top_down(&mut engine, &above, &chain);
 
-    assert_eq!(kept_count(&seen), 13);
-    // Elle attend toujours : la réserve n'a jamais tenu toute la chaîne.
+    // Les douze plus hautes restent ; la plus basse n'a pas de place.
+    assert_eq!(kept_count(&seen), 12);
     assert!(
-        !seen
-            .iter()
-            .any(|ingestion| matches!(ingestion, Ingestion::Refused(_))),
+        matches!(
+            seen.last(),
+            Some(Ingestion::Refused(Refusal::Unauthorized { .. }))
+        ),
         "{seen:?}"
     );
     assert_eq!(journal(&engine), vec![valid]);
@@ -272,7 +273,7 @@ fn fill(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) {
 }
 
 #[test]
-fn a_full_reserve_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
+fn a_full_aside_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
     let (mut engine, valid) = informed();
     let other = LinkId(8);
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
@@ -326,7 +327,7 @@ fn a_waiting_write_costs_no_more_journal_reads_while_nothing_is_kept_aside() {
 
     receive(&mut engine, &waiting, ENROLLED);
 
-    // Les deux lectures du parent, comme avant la réserve.
+    // Les deux lectures du parent, comme avant l'antichambre.
     assert_eq!(reads.totals(), (2, 0, 0));
 }
 
@@ -384,7 +385,7 @@ fn informed_class_0() -> (TestEngine, OpId) {
 }
 
 #[test]
-fn a_class_0_node_ranges_twelve_cut_writes() {
+fn a_class_0_node_stores_twelve_cut_writes() {
     let (mut engine, valid) = informed_class_0();
     let chain = cut_chain(valid, 12, 100);
     let (above, above_id) = write_at(ENROLLED, 900, &[chain[11].1]);
@@ -417,7 +418,7 @@ fn an_observation_is_never_kept_aside() {
 }
 
 #[test]
-fn a_cut_parent_of_another_entity_is_not_ranged() {
+fn a_cut_parent_of_another_entity_is_not_stored() {
     let (mut engine, valid) = informed();
     let value = set(b"o");
     let other = state_at(
@@ -477,7 +478,7 @@ fn a_write_refused_after_its_checks_leaves_no_cut_write_in_the_journal() {
 }
 
 #[test]
-fn the_heads_are_counted_as_if_the_cut_write_were_already_ranged() {
+fn the_heads_are_counted_as_if_the_cut_write_were_already_stored() {
     let mut engine = single_headed();
     let valid = put(&mut engine, HONEST, 10, &[]);
     revoke(&mut engine);
@@ -494,7 +495,7 @@ fn the_heads_are_counted_as_if_the_cut_write_were_already_ranged() {
 }
 
 #[test]
-fn ranging_a_cut_write_raises_no_alert_relays_nothing_of_it_and_leaves_the_clock() {
+fn storing_a_cut_write_raises_no_alert_relays_nothing_of_it_and_leaves_the_clock() {
     let mut engine = node();
     let valid = put(&mut engine, HONEST, 10, &[]);
     // Une sœur de la retirée, du même auteur, arrivée avant la révocation.
@@ -626,7 +627,7 @@ fn a_child_cut_while_it_waits_leaves_no_cut_write_in_the_journal() {
 }
 
 #[test]
-fn a_child_older_than_the_horizon_of_its_author_is_ranged_with_its_cut_parent() {
+fn a_child_older_than_the_horizon_of_its_author_is_stored_with_its_cut_parent() {
     let (engine, ids, _) = child_author_revoked_at(BASE + 950);
 
     assert_eq!(journal(&engine), sorted(ids.to_vec()));
@@ -784,21 +785,21 @@ fn published_values_match_a_rebuild(entity: &str) -> usize {
 }
 
 #[test]
-fn a_register_ranged_with_cut_parents_publishes_what_a_rebuild_gives() {
+fn a_register_stored_with_cut_parents_publishes_what_a_rebuild_gives() {
     assert!(published_values_match_a_rebuild(ENTITY) > 100);
 }
 
 #[test]
-fn a_set_ranged_with_cut_parents_publishes_what_a_rebuild_gives() {
+fn a_set_stored_with_cut_parents_publishes_what_a_rebuild_gives() {
     assert!(published_values_match_a_rebuild("/t1/c42/state/set-track/7f3a") > 100);
 }
 
 #[test]
-fn a_map_ranged_with_cut_parents_publishes_what_a_rebuild_gives() {
+fn a_map_stored_with_cut_parents_publishes_what_a_rebuild_gives() {
     assert!(published_values_match_a_rebuild("/t1/c42/state/map-track/7f3a") > 100);
 }
 
 #[test]
-fn a_map_of_sets_ranged_with_cut_parents_publishes_what_a_rebuild_gives() {
+fn a_map_of_sets_stored_with_cut_parents_publishes_what_a_rebuild_gives() {
     assert!(published_values_match_a_rebuild("/t1/c42/state/mapset-track/7f3a") > 100);
 }

@@ -947,6 +947,12 @@ soit alors l'HLC de l'opération : jamais appliquée, et jamais citée par un n�
 révocation (D-028, D-234). Sans rapport avec « retirer » un élément ou une clé, qui est une mutation.
 _À éviter_ : écriture supprimée, écriture révoquée
 
+**Antichambre** (`Aside`, `KeptAside`) :
+Places bornées en mémoire, distinctes des tampons d'attente, où une écriture retirée citée reste
+gardée à part : elle n'a pas de valeur publiée et n'entre au journal qu'avec une écriture qui en
+descend (D-234).
+_À éviter_ : réserve (désigne ici l'étiquette de trame et le débit), tampon d'attente, quarantaine
+
 **Écriture bloquée** (`WriteBlocked`) :
 Opération `state` séparée des écritures non retirées les plus proches par plus de 12 écritures
 retirées distinctes, ou qui descend d'une écriture bloquée. Elle n'est plus citée ni mise en file

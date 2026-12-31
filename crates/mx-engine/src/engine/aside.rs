@@ -1,5 +1,5 @@
-//! Écritures retirées gardées à part : reçues parce qu'une écriture en attente les cite, elles
-//! n'entrent au journal qu'avec elle.
+//! L'antichambre : les écritures retirées gardées à part. Reçues parce qu'une écriture en attente
+//! les cite, elles n'entrent au journal qu'avec elle.
 
 use alloc::vec::Vec;
 
@@ -14,13 +14,16 @@ use super::cut_parents::{is_cut, MAX_CUT_PARENTS};
 use super::{Engine, EngineError, Ingestion, LinkId, ParentCheck, Refusal, Uncommitted};
 use crate::frame::FrameBody;
 use crate::parents::ParentRequestEmission;
+use crate::pending::Pending;
 
-/// Places de la réserve, partagées entre les voisins.
-const PLACES: usize = 12;
+/// Places de l'antichambre, partagées entre les voisins : une chaîne que le nœud range doit y
+/// tenir entière.
+const PLACES: usize = MAX_CUT_PARENTS;
 
-/// Réserve bornée des retirées, distincte des tampons d'attente, dans l'ordre d'arrivée, avec le
-/// voisin qui les a données : pleine, elle évince la plus ancienne du voisin qui en détient le
-/// plus.
+/// Antichambre bornée, distincte des tampons d'attente, dans l'ordre d'arrivée, avec le voisin
+/// qui a donné chaque retirée. Pleine, elle ôte d'abord ce qu'aucune attente n'atteint ; sinon,
+/// chez le voisin qui en détient le plus, ce qui sert l'attente la plus récente, la dernière
+/// arrivée d'abord : la plus ancienne attente finit sa chaîne avant les suivantes.
 #[derive(Debug, Default)]
 pub(crate) struct Aside(Vec<(LinkId, VerifiedOp)>);
 
@@ -29,61 +32,70 @@ pub(crate) struct Aside(Vec<(LinkId, VerifiedOp)>);
 pub(crate) struct Under {
     /// Retirées à ranger, chacune après ses parents.
     pub(crate) chain: Vec<OpId>,
-    /// Parents ni au journal ni dans la réserve.
+    /// Parents ni au journal ni dans l'antichambre.
     pub(crate) missing: Vec<OpId>,
     /// Une écriture citée, au journal ou gardée, qui n'est pas de l'entité.
     pub(crate) foreign: Option<OpId>,
-    /// Retirées traversées, au journal ou gardées, chacune comptée une fois.
+    /// Retirées traversées, au journal ou gardées, chacune comptée une fois. Au-delà de
+    /// [`MAX_CUT_PARENTS`], la descente s'est arrêtée et les autres champs sont incomplets.
     pub(crate) cut: usize,
 }
 
 impl Aside {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub(crate) fn get(&self, id: &OpId) -> Option<&VerifiedOp> {
         self.0.iter().map(|(_, op)| op).find(|op| op.id() == *id)
     }
 
-    /// Sans effet si `op` y est déjà.
+    /// Faux si `op` n'a pas de place : elle n'est alors pas gardée.
+    // Une seule copie en Flash.
     #[inline(never)]
-    pub(crate) fn keep(&mut self, op: VerifiedOp, from: LinkId) {
-        if self.get(&op.id()).is_some() {
-            return;
-        }
-        if self.0.len() >= PLACES {
-            self.evict_for(from);
+    pub(crate) fn keep(&mut self, op: VerifiedOp, from: LinkId, waiting: &Pending) -> bool {
+        let id = op.id();
+        if self.get(&id).is_some() {
+            return true;
         }
         self.0.push((from, op));
+        if self.0.len() <= PLACES {
+            return true;
+        }
+        let out = self.victim(from, waiting);
+        out.is_none_or(|at| self.0.remove(at).1.id() != id)
     }
 
-    /// Ôte la plus ancienne retirée du voisin qui en détient le plus, `incoming` comptant celle
-    /// qui arrive ; à égalité, lui d'abord.
-    fn evict_for(&mut self, incoming: LinkId) {
-        let load = |peer: LinkId| {
-            let mut count = usize::from(peer == incoming);
-            for (link, _) in &self.0 {
-                count = count.saturating_add(usize::from(*link == peer));
+    /// La retirée à ôter, celle qui arrive de `incoming` comprise.
+    fn victim(&self, incoming: LinkId, waiting: &Pending) -> Option<usize> {
+        let ids: Vec<OpId> = self.0.iter().map(|(_, op)| op.id()).collect();
+        // Le rang de la plus ancienne attente que chaque retirée sert, à travers les autres.
+        let mut ranks = waiting.cited_ranks(&ids);
+        for _ in &ids {
+            for (at, (_, op)) in self.0.iter().enumerate() {
+                let rank = ranks.get(at).copied().unwrap_or(usize::MAX);
+                for parent in op.op().parents() {
+                    let below = ids.iter().position(|id| id == parent);
+                    if let Some(below) = below.and_then(|below| ranks.get_mut(below)) {
+                        *below = rank.min(*below);
+                    }
+                }
             }
-            count
+        }
+        let load = |peer: LinkId| self.0.iter().filter(|(link, _)| *link == peer).count();
+        let heaviest = self.0.iter().map(|(link, _)| load(*link)).max()?;
+        // À égalité, le voisin qui donne d'abord, s'il détenait déjà une place ; sinon celui de la
+        // plus ancienne retirée.
+        let mine = load(incoming) == heaviest && heaviest > 1;
+        let peer = if mine {
+            incoming
+        } else {
+            self.0.iter().find(|(link, _)| load(*link) == heaviest)?.0
         };
-        let mut heaviest = load(incoming);
-        for (link, _) in &self.0 {
-            heaviest = heaviest.max(load(*link));
-        }
-        let holds = self.0.iter().any(|(link, _)| *link == incoming);
-        let mine = holds && load(incoming) == heaviest;
-        let at = self.0.iter().position(|(link, _)| {
-            if mine {
-                *link == incoming
-            } else {
-                load(*link) == heaviest
-            }
-        });
-        if let Some(at) = at {
-            self.0.remove(at);
-        }
+        let unreached = ranks.contains(&usize::MAX);
+        self.0
+            .iter()
+            .zip(&ranks)
+            .enumerate()
+            .filter(|(_, ((link, _), _))| unreached || *link == peer)
+            .max_by_key(|(_, (_, rank))| **rank)
+            .map(|(at, _)| at)
     }
 
     pub(crate) fn take(&mut self, id: &OpId) -> Option<VerifiedOp> {
@@ -114,12 +126,14 @@ impl Aside {
         }
     }
 
-    /// Descend de `parents`, cités par une écriture de `entity`, à travers la réserve jusqu'au
-    /// journal. Une retirée qui ne l'est plus compte comme manquante.
+    /// Descend de `parents`, cités par une écriture de `entity`, à travers l'antichambre jusqu'au
+    /// journal. Une retirée qui ne l'est plus compte comme manquante. S'arrête à la première
+    /// retirée de trop.
     ///
     /// # Errors
     ///
     /// Une lecture du journal en échec.
+    // Une seule copie en Flash pour ses trois appelants.
     #[inline(never)]
     pub(crate) fn under<S: Store>(
         &self,
@@ -162,6 +176,9 @@ impl Aside {
                 continue;
             }
             under.cut = under.cut.saturating_add(1);
+            if under.cut > MAX_CUT_PARENTS {
+                break;
+            }
             if kept.is_some() {
                 stack.push((id, true));
             }
@@ -209,7 +226,8 @@ impl<
 {
     /// Garde à part `verified`, refusée pour `refusal`, si c'est un `state` retiré, au contenu
     /// valide, qu'une écriture en attente, une trame non vérifiée ou une autre retirée gardée
-    /// cite. Sinon rend le refus.
+    /// cite, et que l'antichambre a une place pour elle. Sinon rend le refus.
+    // Hors du cadre de pile de `ingest`.
     #[inline(never)]
     pub(super) fn keep_aside(
         &mut self,
@@ -224,7 +242,7 @@ impl<
             && op.id().cell() != RESERVED_CELL
             && self.is_cut_write(op)
             && self.store.get(&id)?.is_none()
-            && (self.pending.cites(&id) || self.aside.cites(&id))
+            && (self.pending.cited_ranks(&[id]) != [usize::MAX] || self.aside.cites(&id))
             && validate_payload(op.id(), op.payload()).is_ok();
         if !wanted {
             return Ok(Ingestion::Refused(refusal));
@@ -232,7 +250,9 @@ impl<
         let parents = op.parents().to_vec();
         let entity = op.id().clone();
         let priority = op.priority();
-        self.aside.keep(verified, origin);
+        if !self.aside.keep(verified, origin, &self.pending) {
+            return Ok(Ingestion::Refused(refusal));
+        }
         // Redemandé à chaque réception : la relance de l'écriture en attente ne demande que son
         // parent direct.
         let under = self
@@ -257,37 +277,43 @@ impl<
         Ok(())
     }
 
-    /// Juge les parents de `op`, dont `missing` ne sont pas au journal, d'après la réserve.
+    /// Juge les parents de `op`, dont `missing` ne sont pas au journal, d'après l'antichambre.
+    // Hors du cadre de pile de `ingest`.
     #[inline(never)]
     pub(super) fn check_aside(
         &self,
         op: &Operation,
         missing: Vec<OpId>,
     ) -> Result<ParentCheck, EngineError> {
+        // Un parent direct absent des deux : elle l'attend, sans descendre.
+        if !missing.iter().all(|id| self.aside.get(id).is_some()) {
+            return Ok(ParentCheck::Missing(missing));
+        }
         let under = self
             .aside
             .under(&self.store, &self.registry, op.id(), op.parents())?;
+        // Un voisin peut avoir donné plus de retirées qu'un nœud n'en redonne.
+        if under.cut > MAX_CUT_PARENTS {
+            return Ok(ParentCheck::TooManyCut);
+        }
         if !under.missing.is_empty() {
             return Ok(ParentCheck::Missing(missing));
         }
-        if let Some(foreign) = under.foreign {
-            return Ok(ParentCheck::Foreign(foreign));
-        }
-        // Un voisin peut avoir donné plus de retirées qu'un nœud n'en redonne.
-        Ok(if under.cut > MAX_CUT_PARENTS {
-            ParentCheck::TooManyCut
-        } else {
-            ParentCheck::Held {
+        Ok(match under.foreign {
+            Some(foreign) => ParentCheck::Foreign(foreign),
+            None => ParentCheck::Held {
                 cut_parent: true,
                 aside: under.chain,
-            }
+            },
         })
     }
 
-    /// Range au journal les retirées `chain`, prises à la réserve. Ni garde, ni relais, ni
-    /// fusion, ni alerte, ni horloge.
+    /// Range au journal les retirées `chain`, prises à l'antichambre. Ni garde, ni relais, ni
+    /// fusion, ni alerte, ni horloge. Une erreur de stockage au milieu laisse au journal des
+    /// retirées sans enfant, que la façade ne valide pas et qu'une nouvelle livraison complète.
+    // Hors du cadre de pile de `ingest`.
     #[inline(never)]
-    pub(super) fn range(&mut self, chain: Vec<OpId>) -> Result<(), EngineError> {
+    pub(super) fn store_cut(&mut self, chain: Vec<OpId>) -> Result<(), EngineError> {
         for id in chain {
             let Some(cut) = self.aside.take(&id) else {
                 continue;
