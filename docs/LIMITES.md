@@ -75,7 +75,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 | L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 | L-43 | Après une révocation connue, des écritures locales et des réceptions relisent l'historique de leur entité | faible | nouvelle (`#521`, 2026-12-30) ; **acceptée** | 6 |
-| L-44 | Des chaînes d'écritures retirées reçues en même temps de plusieurs voisins peuvent n'entrer ni les unes ni les autres si elles dépassent l'antichambre | moyenne | nouvelle (`#521`, 2026-12-31) ; **acceptée** | 6 |
+| L-44 | Des chaînes d'écritures retirées reçues en même temps de plusieurs voisins peuvent ne pas entrer si elles dépassent l'antichambre | moyenne | nouvelle (`#521`, 2026-12-31) ; **acceptée** | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -1212,20 +1212,28 @@ même nombre, les états fusionnés gardés en mémoire.
 **Constat.** Les écritures retirées en attente de rangement partagent les places de l'antichambre
 entre tous les voisins : 12 en mode feuille, 96 sinon. Le mode feuille (`leaf`) est le défaut de la
 classe 0 et se règle dans toute classe : la limite suit le mode, pas la classe. Une chaîne n'est
-rangée que si elle y tient entière le temps de sa réception. Quand plusieurs voisins en donnent en
-même temps, chacun ne sachant répondre que pour la sienne, et que leur somme dépasse les places, il
-arrive qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une chaîne de 12.
+rangée que si elle y tient entière le temps de sa réception. Hors mode feuille, huit voisins y
+tiennent chacun une chaîne de 12.
 
-**Simulé** (essai jetable) : en mode feuille, avec les réglages de la classe 0, deux voisins de 7
-retirées chacun, simultanés, en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une
-heure. La simulation redonne les écritures en attente en phase, toutes les 2 min.
+**Règle en mode feuille.** Quand plusieurs voisins donnent en même temps et que la place manque,
+l'antichambre en sert un à la fois. Elle ôte d'abord ce qu'aucune attente n'atteint, puis ce qui
+vient d'un autre voisin que celui servi, puis ce qui sert l'attente la plus récente. Le tour s'ouvre
+à la première retirée gardée, avant que la place ne manque, et passe au voisin suivant quand le
+servi ne détient plus rien, ou après 60 s de temps monotone.
 
-Tant qu'aucun voisin n'occupe plus de 12 places, une retirée momentanément non atteinte par une
-attente peut encore être ôtée.
+**Ce qui reste sans garantie.**
 
-**Conséquence.** Les écritures qui citent ces chaînes restent hors du journal. Un décalage entre les
-voisins ou la forme compressée suffisent souvent, sans garantie. Une chaîne incomplète occupe ses
-places jusqu'à ce que son attente soit abandonnée.
+- Une chaîne qui ne se complète pas garde le tour et ses places jusqu'à 60 s, même si le lien de
+  son voisin est fermé.
+- Les chaînes refusées n'entrent que si elles sont redonnées : le tour ne redemande rien.
+- Le tour ne sépare pas deux chaînes reçues sur le même lien.
+- Rien ne borne le temps au bout duquel une chaîne donnée entre.
+
+Hors mode feuille, et tant qu'aucun voisin n'occupe plus de 12 places, une retirée momentanément
+non atteinte par une attente peut encore être ôtée ; en mode feuille, elle part toujours la
+première.
+
+**Conséquence.** Les écritures qui citent une chaîne non entrée restent hors du journal.
 
 **Traitement.** Acceptée par le mainteneur le 2026-12-31.
 

@@ -337,7 +337,8 @@ pub struct EngineConfig {
     /// `false` par défaut, `true` dans [`EngineConfig::class_0`].
     ///
     /// Il fixe aussi les places de l'antichambre ([`Ingestion::KeptAside`]) : 12 en mode feuille,
-    /// 96 sinon.
+    /// 96 sinon. En mode feuille, quand la place manque, elle sert un voisin à la fois, 60 s au
+    /// plus.
     pub leaf: bool,
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
     /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
