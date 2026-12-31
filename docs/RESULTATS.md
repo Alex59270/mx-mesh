@@ -6160,7 +6160,8 @@ La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. 
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
 ## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
 
-`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien n'est
+`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien
+n'est
 mesuré sur un lien réel.
 
 ### Alerte écrite 0,5 s avant la fin d'une coupure

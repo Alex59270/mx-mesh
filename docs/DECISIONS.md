@@ -6880,7 +6880,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - l'appel `LinkRestored` de l'hôte ne change pas (il ouvre déjà une session neuve).
 - **Alternatives écartées** (chiffres de l'étude, simulés) : une session neuve après la réponse de
   la requête renvoyée (même effet sur IP, rien sur un aller long, jusqu'à +12 % d'octets sous voisin
-  hostile) ; remplacer toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas une
+  hostile) ; remplacer toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas
+une
   alerte écrite plus de 8 s avant le retour ; reste ouvert pour les pertes).
 - **Conséquences** :
   - une réponse à la requête remplacée est ignorée ;
