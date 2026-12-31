@@ -1516,7 +1516,9 @@ deux fois compte deux fois.
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
   tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
   renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
-  noms, D-138). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
+  noms, D-138). Exception : une écriture `state` retirée est redonnée, sur demande seulement, à
+  un voisin de même registre, si une écriture servie en descend, et jamais par une feuille
+  (D-234). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
   jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement (D-028, D-138). Depuis la
   tranche 5b, le contrôle d'accès par préfixe (`AccessPolicy`) est branché en mode *fail-closed*
   (voir « Contrôle d'accès par préfixe » ci-dessous, D-174) : une clé enrôlée ne peut plus

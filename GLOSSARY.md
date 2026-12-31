@@ -290,7 +290,9 @@ _À éviter_ : reconnexion, réouverture du lien
 
 **Filtre de relais** :
 Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
-plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
+plus renvoyée (réponse à une demande de parents ou de noms). Exception : une écriture `state`
+retirée est redonnée, sur demande seulement, à un voisin de même registre, si une écriture servie
+en descend, et jamais par une feuille (D-234). Les opérations du registre sous
 `_mx` sont toujours renvoyées, et un nœud relaie à ses autres liens celles qu'il vient
 d'insérer ; un nœud feuille ne relaie rien à la réception (D-028, D-138, D-165, D-195, D-270).
 _À éviter_ : liste noire

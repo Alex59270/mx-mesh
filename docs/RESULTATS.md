@@ -4910,6 +4910,9 @@ S3 (`S3-compromission-revocation`) : `c` écrit avant et après l'horizon de sa 
 à 200 s pour un horizon à 60 s. `b` est coupé de 70 à 300 s. Convergence jugée entre les quatre
 nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
 
+Les chiffres et le défaut décrits ici datent d'avant `#521` : voir « Redonner une écriture retirée
+(#521, R2) ».
+
 | médiane / p99 | S3 | sans l'écriture honnête posée sur une écriture retirée |
 |---|---:|---:|
 | graines convergées | **13/30** | 30/30 |

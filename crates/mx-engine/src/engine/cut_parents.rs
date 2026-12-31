@@ -844,7 +844,7 @@ impl<
 
     /// L'écriture `id` du journal, retirée, quand le voisin de `to` peut la recevoir : il a le
     /// même registre que ce nœud à l'instant de répondre, une écriture que ce nœud servirait en
-    /// descend, et ce nœud n'est pas une feuille.
+    /// descend à travers des écritures retirées seulement, et ce nœud n'est pas une feuille.
     pub(super) fn given_back(
         &mut self,
         to: LinkId,

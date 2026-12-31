@@ -311,10 +311,7 @@ fn s3_a_cut_off_node_gets_an_honest_write_made_on_top_of_a_withdrawn_one() {
 
 #[test]
 fn s3_converges_on_30_seeds() {
-    thirty_runs(S3, |seed, run| {
-        check_withdrawal(seed, &run);
-        check_converged(seed, &run);
-    });
+    thirty_runs(S3, |seed, run| check_converged(seed, &run));
 }
 
 /// Cinq écritures de `a` sur `shared` après la révocation, en plus de celle posée avant.

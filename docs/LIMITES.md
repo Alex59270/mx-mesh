@@ -1189,9 +1189,10 @@ connaît aucune révocation n'est pas concerné.
 **Conséquence.** Le coût suit la longueur de l'historique. Des réceptions le relisent aussi : un
 ajout bloqué, une suppression qui en efface un, la première écriture d'une entité absente de l'état
 retenu. Pendant un recalcul, ou jusqu'au redémarrage quand la liste des bloquées déborde, tout ajout
-et toute suppression d'un ensemble ou d'un dictionnaire le relisent. Ces cas-là ne sont pas mesurés
-en temps. Sur un registre, hors de ces cas, la première réception passe de 60 à 108 µs à 60 à
-124 µs, et les suivantes restent entre 58 et 66 µs.
+et toute suppression d'un ensemble ou d'un dictionnaire le relisent. La réponse à une demande
+d'écriture retirée le relit aussi, une fois par entité et par événement. Ces cas-là ne sont pas
+mesurés en temps. Sur un registre, hors de ces cas, la première réception passe de 60 à 108 µs à
+60 à 124 µs, et les suivantes restent entre 58 et 66 µs.
 
 **Traitement.** Acceptée par le mainteneur le 2026-12-30. Un hôte qui écrit plus de 1 024 entités à
 tour de rôle peut relever `state_cache_capacity`, au prix de la mémoire ; ce réglage borne aussi, au

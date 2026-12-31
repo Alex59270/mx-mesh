@@ -6,7 +6,7 @@ use mx_core::{NodeId, OpId, Operation, Priority, UnixMillis};
 use mx_engine::{
     decode_frame, encode_frame_body, encode_parents_request_frame,
     encode_registry_fingerprint_frame, Action, EngineConfig, Event, FrameBody, LinkId,
-    ParentsRequest, ReleasedBytes,
+    ParentsRequest, ReleasedBytes, MAX_REQUEST_REFS,
 };
 use mx_ports::{Frame, LocalWrite, Store};
 use mx_registry::RegistryFingerprint;
@@ -128,36 +128,41 @@ fn sent<S: Store>(actions: &[Action], held: &S) -> Vec<Operation> {
         .collect()
 }
 
+/// Vide la file des réponses du lien : tics, puis crédit rendu.
+fn drain<S: Store>(engine: &mut TestEngine<S>, actions: &mut Vec<Action>) {
+    let mut turns = 0;
+    while engine.next_deadline() == Some(NOW) {
+        let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tic");
+        actions.extend(tick.actions);
+        turns += 1;
+        assert!(turns < 8, "les réponses attendues ne se vident pas");
+    }
+    // Sans crédit rendu, la file du lien cesse de sortir.
+    let bytes: usize = actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send { frame, .. } => Some(frame.bytes.len()),
+            _ => None,
+        })
+        .sum();
+    let ready = Event::LinkReady {
+        link: FROM,
+        bytes: ReleasedBytes(bytes),
+        now: host(NOW),
+    };
+    actions.extend(engine.handle(ready).expect("crédit").actions);
+}
+
 /// Celles de `asked` que le nœud envoie quand le voisin les demande.
 fn given<S: Store>(engine: &mut TestEngine<S>, asked: &[Written]) -> Vec<OpId> {
     let mut actions = Vec::new();
-    // La file des réponses d'un lien n'en garde pas plus par demande.
-    for some in asked.chunks(EngineConfig::default().parents_answer_capacity.get()) {
+    // Une demande porte `MAX_REQUEST_REFS` références au plus.
+    for some in asked.chunks(MAX_REQUEST_REFS) {
         let prefixes = some.iter().map(|(_, id)| id.prefix()).collect();
         let request = ParentsRequest::new(prefixes, Vec::new()).expect("demande valide");
         let frame = encode_parents_request_frame(&request, 400).expect("tient");
         actions.extend(deliver(engine, FROM, frame));
-        let mut turns = 0;
-        while engine.next_deadline() == Some(NOW) {
-            let tick = engine.handle(Event::Tick { now: host(NOW) }).expect("tic");
-            actions.extend(tick.actions);
-            turns += 1;
-            assert!(turns < 8, "les réponses attendues ne se vident pas");
-        }
-        // Sans crédit rendu, la file du lien cesse de sortir.
-        let bytes: usize = actions
-            .iter()
-            .filter_map(|action| match action {
-                Action::Send { frame, .. } => Some(frame.bytes.len()),
-                _ => None,
-            })
-            .sum();
-        let ready = Event::LinkReady {
-            link: FROM,
-            bytes: ReleasedBytes(bytes),
-            now: host(NOW),
-        };
-        actions.extend(engine.handle(ready).expect("crédit").actions);
+        drain(engine, &mut actions);
     }
     let sent = sent(&actions, engine.store());
     let mut given: Vec<OpId> = asked
@@ -315,7 +320,8 @@ fn receive_together(engine: &mut TestEngine, items: Vec<FrameBody>) -> Vec<Opera
         bytes.extend(len.to_be_bytes());
         bytes.extend(body);
     }
-    let actions = deliver(engine, FROM, Frame { bytes });
+    let mut actions = deliver(engine, FROM, Frame { bytes });
+    drain(engine, &mut actions);
     sent(&actions, engine.store())
 }
 
@@ -324,32 +330,37 @@ fn asking(written: &Written) -> FrameBody {
     FrameBody::ParentsRequest(request)
 }
 
+// Les deux demandes visent deux retirées distinctes : la file des réponses n'en garde qu'une
+// d'une même écriture.
 #[test]
 fn a_valid_write_of_the_same_frame_counts_for_the_next_request() {
     let mut engine = node();
     let (_, valid) = write(&mut engine, HONEST, 10, &[]);
-    let cut = write(&mut engine, CAPTURED, 100, &[valid]);
+    let first = write(&mut engine, CAPTURED, 100, &[valid]);
+    let second = write(&mut engine, CAPTURED, 101, &[first.1]);
     open_link(&mut engine, FROM);
     revoke(&mut engine);
     hear(&mut engine, None);
-    let above = state_at(HONEST, ENTITY, BASE + 900, vec![cut.1], set(b"x"));
+    let above = state_at(HONEST, ENTITY, BASE + 900, vec![second.1], set(b"x"));
 
     let sent = receive_together(
         &mut engine,
         vec![
-            asking(&cut),
+            asking(&first),
             FrameBody::Envelope(sealed(&above, HONEST)),
-            asking(&cut),
+            asking(&second),
         ],
     );
 
-    assert!(sent.contains(&cut.0), "{sent:?}");
+    // Rien avant l'écriture du dessus, donnée après.
+    assert!(!sent.contains(&first.0), "{sent:?}");
+    assert!(sent.contains(&second.0), "{sent:?}");
 }
 
 #[test]
 fn a_revocation_of_the_same_frame_counts_for_the_next_request() {
     let mut engine = node();
-    let (cut, _) = scene(&mut engine, 1);
+    let (cut, _) = scene(&mut engine, 2);
     hear(&mut engine, None);
     let second = revocation_op(&key(HONEST), HORIZON, 3_000, Vec::new());
     // Le voisin annonce le registre qui en résulte.
@@ -364,16 +375,13 @@ fn a_revocation_of_the_same_frame_counts_for_the_next_request() {
             asking(&cut[0]),
             FrameBody::Envelope(sealed(&second, ADMIN_SEED)),
             FrameBody::RegistryFingerprint(after),
-            asking(&cut[0]),
+            asking(&cut[1]),
         ],
     );
 
     // Donnée avant, pas après : plus aucune écriture servie n'en descend.
-    assert_eq!(
-        sent.iter().filter(|op| **op == cut[0].0).count(),
-        1,
-        "{sent:?}"
-    );
+    assert!(sent.contains(&cut[0].0), "{sent:?}");
+    assert!(!sent.contains(&cut[1].0), "{sent:?}");
 }
 
 #[test]
