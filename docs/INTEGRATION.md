@@ -1824,13 +1824,13 @@ Après une révocation, une écriture honnête placée derrière plus de 12 écr
 descend d'une écriture bloquée, est bloquée : le nœud ne la cite plus et ne la met plus en file
 d'envoi ; ce qui y était déjà peut partir. Le moteur rend `Action::WriteBlocked { entity, op,
 author }`, et la façade `matrix` le remet dans `Notice::Action`. L'avis revient une fois après
-chaque redémarrage, même si l'écriture a déjà été refaite : vous pouvez le recevoir deux fois.
+chaque redémarrage, même si l'écriture a déjà été refaite : vous pouvez le recevoir plusieurs fois.
 Ignorez celui d'un `op` que vous avez déjà traité.
 
 Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
-ou dictionnaire, puis refaites l'écriture s'il le faut. Une écriture plus récente peut avoir
-remplacé la valeur, et une suppression plus récente effacé un ajout. Le nœud ne la refait pas
-lui-même. Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
+ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
+l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
 
 ### Ce qu'elle ne fait pas
 
