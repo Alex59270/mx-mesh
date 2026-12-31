@@ -6163,6 +6163,7 @@ n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas l
 
 `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine. Le pic avec
 12 écritures retirées reçues vient d'un firmware de mesure qui n'est pas dans le dépôt.
+Colonne R1 mesurée sur `d8347112`.
 
 | classe 0 | base `2b9a1b2c` | R1 | écart |
 |---|---:|---:|---:|
