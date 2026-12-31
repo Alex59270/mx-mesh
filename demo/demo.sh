@@ -138,11 +138,11 @@ meme_cote() {
 # Pendant la coupure : chaque nœud a les objets posés de son côté, et aucun de l'autre.
 separes() {
     r=0
-    for n in a b c d e; do
-        if meme_cote $n a; then voulu_a=$pose_a; else voulu_a="!${pose_a%%=*}"; fi
-        if meme_cote $n d; then voulu_d=$pose_d; else voulu_d="!${pose_d%%=*}"; fi
-        case $n in a | d) s=taky-$n ;; *) s=temoin-$n ;; esac
-        dans $s controler $n "$voulu_a" "$voulu_d" || r=1
+    for noeud in a b c d e; do
+        if meme_cote $noeud a; then voulu_a=$pose_a; else voulu_a="!${pose_a%%=*}"; fi
+        if meme_cote $noeud d; then voulu_d=$pose_d; else voulu_d="!${pose_d%%=*}"; fi
+        case $noeud in a | d) service=taky-$noeud ;; *) service=temoin-$noeud ;; esac
+        dans $service controler $noeud "$voulu_a" "$voulu_d" || r=1
     done
     return $r
 }
@@ -218,12 +218,12 @@ scenario() {
 
 # mesurer_retour [PASSAGES] [CAS] : du lien rétabli à l'accord des cinq nœuds.
 mesurer_retour() {
-    n=${1:-10}
+    passages=${1:-10}
     cas "${2:-lien}"
     tmp=$(mktemp -d)
     proteger
     i=1
-    while [ $i -le "$n" ]; do
+    while [ $i -le "$passages" ]; do
         # Durée au hasard : sinon le retour tombe toujours au même point du cycle des nœuds.
         coupure "${2:-lien}" $((90 + $(od -An -N2 -tu2 /dev/urandom) % 30)) 180 >"$tmp/sortie"
         s=$(awk -v ms="$ecoule" 'BEGIN { printf "%.1f", ms / 1000 }')
