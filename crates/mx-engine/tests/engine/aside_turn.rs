@@ -52,25 +52,25 @@ struct Pile {
 
 impl Pile {
     fn new(valid: OpId, len: u64, offset: u64, from: LinkId) -> Self {
-        let chain = cut_chain(valid, len, offset);
-        let top = chain.last().expect("non vide").1;
-        let (above, above_id) = write_at(HONEST, offset + 500, &[top]);
-        let cuts = chain.into_iter().rev().map(|(op, _)| op).collect();
-        Self {
-            from,
-            above,
-            above_id,
-            cuts,
-        }
+        Self::standing_on(valid, len, offset, from, Vec::new())
     }
 
     /// Une chaîne que rien ne complète : l'écriture posée dessus attend aussi un parent que
     /// personne n'envoie.
     fn endless(valid: OpId, len: u64, offset: u64, from: LinkId) -> Self {
-        let chain = cut_chain(valid, len, offset);
-        let top = chain.last().expect("non vide").1;
         let (_, never) = write_at(CAPTURED, offset + 600, &[valid]);
-        let mut parents = vec![top, never];
+        Self::standing_on(valid, len, offset, from, vec![never])
+    }
+
+    fn standing_on(
+        valid: OpId,
+        len: u64,
+        offset: u64,
+        from: LinkId,
+        mut parents: Vec<OpId>,
+    ) -> Self {
+        let chain = cut_chain(valid, len, offset);
+        parents.push(chain.last().expect("non vide").1);
         parents.sort();
         let (above, above_id) = write_at(HONEST, offset + 500, &parents);
         let cuts = chain.into_iter().rev().map(|(op, _)| op).collect();
@@ -281,4 +281,36 @@ fn a_served_neighbor_emptied_just_before_the_places_run_out_loses_its_turn() {
         .collect();
 
     assert_eq!(seen.last(), Some(&Ingestion::Inserted(younger.above_id)));
+}
+
+/// Deux voisins qui redonnent toutes les deux minutes, toujours dans le même ordre : le premier a
+/// une chaîne plus longue que les places, qui n'entre jamais.
+fn second_pass_of_two_neighbors(len: u64) -> (Vec<OpId>, Vec<OpId>, OpId) {
+    let (mut engine, valid) = cramped();
+    let long = Pile::new(valid, 13, 100, FROM);
+    let other = Pile::new(valid, len, 200, SECOND);
+    let pass = |engine: &mut TestEngine, after| {
+        let mut entered = together(engine, &[&long], after);
+        entered.extend(together(engine, &[&other], after));
+        entered
+    };
+    let first = pass(&mut engine, 0);
+    let second = pass(&mut engine, 120_000);
+    (first, second, other.above_id)
+}
+
+#[test]
+fn a_neighbor_that_gives_after_a_longer_chain_gets_the_next_turn() {
+    let (first, second, above) = second_pass_of_two_neighbors(7);
+
+    assert_eq!(first, []);
+    assert_eq!(second, [above]);
+}
+
+#[test]
+fn a_single_cut_write_given_after_a_longer_chain_gets_the_next_turn() {
+    let (first, second, above) = second_pass_of_two_neighbors(1);
+
+    assert_eq!(first, []);
+    assert_eq!(second, [above]);
 }

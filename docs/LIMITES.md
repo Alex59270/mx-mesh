@@ -1218,13 +1218,16 @@ tiennent chacun une chaîne de 12.
 **Règle en mode feuille.** Quand plusieurs voisins donnent en même temps et que la place manque,
 l'antichambre en sert un à la fois. Elle ôte d'abord ce qu'aucune attente n'atteint, puis ce qui
 vient d'un autre voisin que celui servi, puis ce qui sert l'attente la plus récente. Le tour s'ouvre
-à la première retirée gardée, avant que la place ne manque, et passe au voisin suivant quand le
-servi ne détient plus rien, ou après 60 s de temps monotone.
+à la première retirée gardée, avant que la place ne manque. Le servi garde la main 60 s de temps
+monotone, et la perd dès qu'il ne détient plus rien. Elle passe ensuite au suivant, à tour de rôle
+parmi ceux qui détiennent une retirée ou en donnent une ; faute d'un autre, le servi la garde et la
+cède au premier autre qui donne. Le changement se constate à la réception d'une retirée pas encore
+gardée.
 
 **Ce qui reste sans garantie.**
 
-- Une chaîne qui ne se complète pas garde le tour et ses places jusqu'à 60 s, même si le lien de
-  son voisin est fermé.
+- Une chaîne qui ne se complète pas garde ses places tant qu'aucun autre voisin ne les prend ; son
+  voisin garde la main 60 s, même si son lien est fermé.
 - Les chaînes refusées n'entrent que si elles sont redonnées : le tour ne redemande rien.
 - Le tour ne sépare pas deux chaînes reçues sur le même lien.
 - Rien ne borne le temps au bout duquel une chaîne donnée entre.

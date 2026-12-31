@@ -23,7 +23,7 @@ const PLACES: usize = MAX_CUT_PARENTS.saturating_mul(8);
 /// Places en mode feuille (`EngineConfig::leaf`, réglable dans toute classe) : une seule chaîne.
 const LEAF_PLACES: usize = MAX_CUT_PARENTS;
 
-/// Temps monotone au bout duquel, en mode feuille, le voisin servi passe la main.
+/// Temps monotone pendant lequel, en mode feuille, le voisin servi garde la main.
 const TURN: Millis = Millis(60_000);
 
 /// Antichambre bornée ([`PLACES`], ou [`LEAF_PLACES`] en mode feuille), distincte des tampons
@@ -38,9 +38,11 @@ const TURN: Millis = Millis(60_000);
 /// En mode feuille, elle sert un voisin à la fois : ce qu'aucune attente n'atteint part d'abord,
 /// puis ce qui vient d'un autre voisin, puis ce qui sert l'attente la plus récente, la dernière
 /// arrivée d'abord. Le tour s'ouvre à la première retirée gardée, avant que la place ne manque.
-/// Le voisin servi change quand il ne détient plus rien, ou après [`TURN`] ; le suivant est pris
-/// à tour de rôle, dans l'ordre des liens. Le changement se constate à la réception suivante
-/// d'une retirée.
+/// Le voisin servi garde la main [`TURN`], et la perd dès qu'il ne détient plus rien. Elle passe
+/// ensuite au suivant, à tour de rôle parmi ceux qui détiennent une retirée ou en donnent une ;
+/// faute d'un autre, le servi la garde et la cède au premier autre qui donne. Le changement se
+/// constate à la réception d'une retirée pas encore gardée. Rien de cela ne borne le temps au bout
+/// duquel une chaîne entre.
 #[derive(Debug, Default)]
 pub(crate) struct Aside {
     kept: Vec<(LinkId, VerifiedOp)>,
@@ -67,27 +69,35 @@ impl Aside {
         self.kept.iter().map(|(_, op)| op).find(|op| op.id() == *id)
     }
 
-    /// Faux si `op` n'a pas de place : elle n'est alors pas gardée. `leaf` porte le temps
+    /// Faux si `op` n'a pas de place : elle n'est alors pas gardée. `leaf_now` porte le temps
     /// monotone en mode feuille, et fixe les places et le choix de la retirée à ôter.
     pub(crate) fn keep(
         &mut self,
         op: VerifiedOp,
         from: LinkId,
         waiting: &Pending,
-        leaf: Option<Millis>,
+        leaf_now: Option<Millis>,
     ) -> bool {
         let id = op.id();
         if self.get(&id).is_some() {
             return true;
         }
         // Avant de garder `op` : un voisin servi qui n'a plus rien perd son tour, même s'il redonne.
-        let served = leaf.map(|now| self.serve(from, now));
+        let served = leaf_now.map(|now| self.serve(from, now));
         self.kept.push((from, op));
-        let places = if leaf.is_some() { LEAF_PLACES } else { PLACES };
+        let places = if leaf_now.is_some() {
+            LEAF_PLACES
+        } else {
+            PLACES
+        };
         if self.kept.len() <= places {
             return true;
         }
-        let out = self.victim(from, waiting, served);
+        let ranks = self.ranks(waiting);
+        let out = match served {
+            Some(served) => self.victim_of_turn(&ranks, served),
+            None => self.victim(&ranks, from),
+        };
         out.is_none_or(|at| self.kept.remove(at).1.id() != id)
     }
 
@@ -103,15 +113,19 @@ impl Aside {
         let links = || self.kept.iter().map(|(link, _)| *link).chain([incoming]);
         let next = links().filter(|link| Some(*link) > last).min();
         let peer = next.or_else(|| links().min()).unwrap_or(incoming);
-        self.turn = Some((peer, now));
+        // Repris faute d'un autre, il garde son échéance : le premier autre qui donne passe devant.
+        let since = match self.turn {
+            Some((served, since)) if served == peer && holds(peer) => since,
+            _ => now,
+        };
+        self.turn = Some((peer, since));
         peer
     }
 
-    /// La retirée à ôter, celle qui arrive de `incoming` comprise. `served` : le voisin servi en
-    /// mode feuille.
-    fn victim(&self, incoming: LinkId, waiting: &Pending, served: Option<LinkId>) -> Option<usize> {
+    /// Le rang de la plus ancienne attente que chaque retirée sert, à travers les autres ;
+    /// `usize::MAX` pour celle qu'aucune n'atteint.
+    fn ranks(&self, waiting: &Pending) -> Vec<usize> {
         let ids: Vec<OpId> = self.kept.iter().map(|(_, op)| op.id()).collect();
-        // Le rang de la plus ancienne attente que chaque retirée sert, à travers les autres.
         let mut ranks = waiting.cited_ranks(&ids);
         // De la plus ancienne attente à la plus récente : chaque retirée transmet son rang à ses
         // parents une seule fois.
@@ -135,13 +149,18 @@ impl Aside {
                 }
             }
         }
-        if let Some(served) = served {
-            return (self.kept.iter().zip(&ranks).enumerate())
-                .max_by_key(|(_, ((link, _), rank))| {
-                    (**rank == usize::MAX, *link != served, **rank)
-                })
-                .map(|(at, _)| at);
-        }
+        ranks
+    }
+
+    /// La retirée à ôter en mode feuille, celle qui arrive comprise.
+    fn victim_of_turn(&self, ranks: &[usize], served: LinkId) -> Option<usize> {
+        (self.kept.iter().zip(ranks).enumerate())
+            .max_by_key(|(_, ((link, _), rank))| (**rank == usize::MAX, *link != served, **rank))
+            .map(|(at, _)| at)
+    }
+
+    /// La retirée à ôter hors mode feuille, celle qui arrive de `incoming` comprise.
+    fn victim(&self, ranks: &[usize], incoming: LinkId) -> Option<usize> {
         let load = |peer: LinkId| self.kept.iter().filter(|(link, _)| *link == peer).count();
         let heaviest = self.kept.iter().map(|(link, _)| load(*link)).max()?;
         // À égalité, le voisin qui donne d'abord, s'il détenait déjà une place ; sinon celui de la
@@ -159,7 +178,7 @@ impl Aside {
         let unreached = heaviest <= MAX_CUT_PARENTS && ranks.contains(&usize::MAX);
         self.kept
             .iter()
-            .zip(&ranks)
+            .zip(ranks)
             .enumerate()
             .filter(|(_, ((link, _), _))| unreached || *link == peer)
             .max_by_key(|(_, (_, rank))| **rank)
@@ -318,8 +337,8 @@ impl<
         let parents = op.parents().to_vec();
         let entity = op.id().clone();
         let priority = op.priority();
-        let leaf = self.config.leaf.then(|| self.guard.monotonic());
-        if !self.aside.keep(verified, origin, &self.pending, leaf) {
+        let leaf_now = self.config.leaf.then(|| self.guard.monotonic());
+        if !self.aside.keep(verified, origin, &self.pending, leaf_now) {
             return Ok(Ingestion::Refused(refusal));
         }
         // Redemandé à chaque réception : la relance de l'écriture en attente ne demande que son

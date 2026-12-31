@@ -429,7 +429,8 @@ rustflags = [
   l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
   l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
   quelle que soit la classe. En mode feuille, quand la place manque, elle garde d'abord les
-  écritures d'un seul voisin, 60 s au plus, puis d'un autre (`docs/LIMITES.md` L-44).
+  écritures d'un seul voisin : il garde la main 60 s, puis la cède au premier autre qui donne. Ce
+  n'est pas une borne sur le temps au bout duquel une chaîne entre (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
