@@ -6172,3 +6172,21 @@ Colonne R1 mesurée sur `d8347112`.
 | pic de pile, `20x12`, 12 écritures retirées reçues (o) | 22 524 | 22 572 | +48 |
 
 La Flash dépasse de 2 584 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
+
+## Redonner une écriture retirée (#521, R2)
+
+S3 (`S3-compromission-revocation.toml`, 30 graines, 10 % de pertes) : les 30 graines convergent,
+contre 11 avant ; avec cinq écritures de plus après la révocation, les 30 aussi, sans écriture
+manquante sur un nœud honnête. Les séries sans perte ne sont pas faites.
+
+Classe 0 : `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine.
+Base `c086963a`, R2 à `a1c656b1`. Ces passes ne font répondre à aucune demande : la pile du
+chemin qui redonne n'est pas mesurée.
+
+| classe 0 | base | R2 | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 452 852 | 454 684 | +1 832 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 484 | 22 500 | +16 |
+| pic de pile, essai de profondeur (o) | 19 428 | 19 436 | +8 |
+
+La Flash dépasse de 4 684 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
