@@ -8,8 +8,7 @@ use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::link_restored::{
-    after, clock, deadline, engine, kinds, open, receive, restore, send, tick, tick_skewed,
-    write,
+    after, clock, deadline, engine, kinds, open, receive, restore, send, tick, tick_skewed, write,
     TestEngine, LINK, PEER_SEED,
 };
 use crate::support::{name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC};
@@ -727,7 +726,10 @@ fn the_instant_of_the_return_follows_a_clock_correction() {
     assert_eq!(requests(&receive(&mut engine, reply, 4_600)).len(), 1);
     // L'heure confirmée recule de 2 s : tout instant armé recule d'autant.
     engine.confirm_wall_clock(clock(2_700, 4_700));
-    assert_eq!(kinds(&tick_skewed(&mut engine, 3_000, 5_000)), ["empreinte"]);
+    assert_eq!(
+        kinds(&tick_skewed(&mut engine, 3_000, 5_000)),
+        ["empreinte"]
+    );
 }
 
 #[test]
