@@ -941,9 +941,10 @@ l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
 
 **Écriture retirée** (`is_cut_write`) :
-Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation : jamais
-appliquée, et jamais citée par un nœud qui connaît la révocation (D-028, D-234). Sans rapport avec
-« retirer » un élément ou une clé, qui est une mutation.
+Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation, ou d'une clé enrôlée par
+une clé d'administration révoquée avant cet enrôlement, sans autre enrôlement qui compte, quel que
+soit alors l'HLC de l'opération : jamais appliquée, et jamais citée par un nœud qui connaît la
+révocation (D-028, D-234). Sans rapport avec « retirer » un élément ou une clé, qui est une mutation.
 _À éviter_ : écriture supprimée, écriture révoquée
 
 **Écriture bloquée** (`WriteBlocked`) :

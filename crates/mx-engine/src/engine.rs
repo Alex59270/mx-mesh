@@ -3241,30 +3241,27 @@ impl<
         let author = verified.op().author();
         let class = verified.op().class();
         let priority = verified.op().priority();
-        // Vrai si `verified` a des parents, tous des têtes : aucune opération tenue n'en partage alors un.
-        let mut extends_heads = false;
-        // Vrai si le contrôle des parents en trouve un retiré.
-        let mut cut_parent = false;
-        if class == DataClass::State
+        // `extends_heads` : `verified` a des parents, tous des têtes, et aucune opération tenue n'en
+        // partage alors un. `cut_parent` : le contrôle des parents en trouve un retiré.
+        let (extends_heads, cut_parent) = if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
         {
-            match self.parent_blocker(&verified, &mut cut_parent)? {
-                Some(ParentBlocker::Missing(missing)) => {
+            match self.check_parents(&verified)? {
+                ParentCheck::Missing(missing) => {
                     return self.wait_for_parents(verified, missing, origin, now);
                 }
-                Some(ParentBlocker::Foreign(parent)) => {
+                ParentCheck::Foreign(parent) => {
                     return Ok(Ingestion::Refused(Refusal::ForeignParent {
                         parent,
                         entity,
                     }));
                 }
-                None => {
+                ParentCheck::Held { cut_parent } => {
                     let HeadsAfter {
                         authored: heads,
-                        extends_heads: extends,
+                        extends_heads,
                     } = self.heads_after_insertion(&verified)?;
-                    extends_heads = extends;
                     let max = self.config.max_heads_per_author;
                     if heads > max.get() {
                         if !extends_heads {
@@ -3277,9 +3274,12 @@ impl<
                             max,
                         }));
                     }
+                    (extends_heads, cut_parent)
                 }
             }
-        }
+        } else {
+            (false, false)
+        };
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(
@@ -3430,6 +3430,9 @@ impl<
         }
         let id = held.id();
         for other_id in self.store.entity_ops(entity)? {
+            if other_id == id {
+                continue;
+            }
             let Some(other) = self.store.get(&other_id)? else {
                 continue;
             };
@@ -3444,9 +3447,8 @@ impl<
                 continue;
             }
             let (first, second) = match id.cmp(&other_id) {
-                Ordering::Less => (held, &other),
                 Ordering::Greater => (&other, held),
-                Ordering::Equal => continue,
+                _ => (held, &other),
             };
             let proof = EquivocationProof::new(
                 first.op().clone(),
@@ -3463,26 +3465,23 @@ impl<
         Ok(())
     }
 
-    fn parent_blocker(
-        &self,
-        verified: &VerifiedOp,
-        cut_parent: &mut bool,
-    ) -> Result<Option<ParentBlocker>, EngineError> {
+    fn check_parents(&self, verified: &VerifiedOp) -> Result<ParentCheck, EngineError> {
         let op = verified.op();
         let mut missing = Vec::new();
+        let mut cut_parent = false;
         for parent in op.parents() {
             match self.store.get(parent)? {
                 None => missing.push(*parent),
                 Some(found) if found.op().id() != op.id() => {
-                    return Ok(Some(ParentBlocker::Foreign(*parent)));
+                    return Ok(ParentCheck::Foreign(*parent));
                 }
-                Some(found) => *cut_parent |= self.is_cut_write(found.op()),
+                Some(found) => cut_parent |= self.is_cut_write(found.op()),
             }
         }
         if missing.is_empty() {
-            Ok(None)
+            Ok(ParentCheck::Held { cut_parent })
         } else {
-            Ok(Some(ParentBlocker::Missing(missing)))
+            Ok(ParentCheck::Missing(missing))
         }
     }
 
@@ -3637,9 +3636,13 @@ struct HeadsAfter {
     extends_heads: bool,
 }
 
-enum ParentBlocker {
+enum ParentCheck {
     Missing(Vec<OpId>),
     Foreign(OpId),
+    /// Tous au journal ; `cut_parent` : l'un au moins est retiré.
+    Held {
+        cut_parent: bool,
+    },
 }
 
 fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {

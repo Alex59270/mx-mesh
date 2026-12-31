@@ -1190,9 +1190,9 @@ et toute suppression d'un ensemble ou d'un dictionnaire le relisent. Ces cas-là
 en temps. Sur un registre, hors de ces cas, la première réception passe de 60 à 108 µs à 60 à
 124 µs, et les suivantes restent entre 58 et 66 µs.
 
-**Traitement.** Acceptée. Un hôte qui écrit plus de 1 024 entités à tour de rôle peut relever
-`state_cache_capacity`, au prix de la mémoire ; ce réglage borne aussi, au même nombre, les états
-fusionnés gardés en mémoire.
+**Traitement.** Acceptée par le mainteneur le 2026-12-30. Un hôte qui écrit plus de 1 024 entités à
+tour de rôle peut relever `state_cache_capacity`, au prix de la mémoire ; ce réglage borne aussi, au
+même nombre, les états fusionnés gardés en mémoire.
 
 ## Ce qui résiste
 

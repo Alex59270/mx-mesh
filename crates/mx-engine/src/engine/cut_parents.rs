@@ -17,11 +17,6 @@ use crate::merge::{Effect, Target};
 /// Nombre d'écritures retirées au-delà duquel une écriture est bloquée.
 const MAX_CUT_PARENTS: usize = 12;
 
-/// Vrai si une entité qui porte `cut` écritures retirées peut en porter une bloquée.
-fn may_block(cut: usize) -> bool {
-    cut > MAX_CUT_PARENTS
-}
-
 /// Compte les écritures retirées d'une entité pendant qu'un recalcul les lit.
 #[derive(Debug)]
 pub(crate) struct CutCount {
@@ -71,8 +66,9 @@ impl CutCount {
         }
     }
 
+    /// Vrai si l'entité, d'après les écritures retirées vues, peut en porter une bloquée.
     pub(crate) fn may_block(&self) -> bool {
-        may_block(self.cut)
+        self.cut > MAX_CUT_PARENTS
     }
 }
 
@@ -115,6 +111,18 @@ impl Blocks {
 
     fn find(&self, entity: &EntityName) -> Result<usize, usize> {
         self.blocked.binary_search_by(|(name, _)| name.cmp(entity))
+    }
+
+    /// Met en attente l'avis de `op`, bloquée sur `entity`, s'il ne l'a pas été depuis le
+    /// démarrage.
+    fn report(&mut self, entity: &EntityName, op: &VerifiedOp) {
+        if self.reported.insert(op.id()) {
+            self.notices.push(Action::WriteBlocked {
+                entity: entity.clone(),
+                op: op.id(),
+                author: op.op().author(),
+            });
+        }
     }
 
     fn listed(&self, entity: &EntityName) -> Option<&Ids> {
@@ -328,10 +336,10 @@ impl Retained {
     }
 }
 
-/// Vrai si plus de [`MAX_CUT_PARENTS`] écritures retirées distinctes séparent une écriture de
-/// parents `parents` des écritures non retirées les plus proches. `cut_parents` rend les parents
-/// d'une écriture retirée, et `None` pour une autre.
-fn too_far<P: AsRef<[OpId]>, E>(
+/// Remonte de `parents` à travers les écritures retirées, chacune comptée une fois.
+/// `cut_parents` rend les parents d'une écriture retirée, et `None` pour une autre, où la remontée
+/// s'arrête. Vrai, sans aller plus loin, dès que plus de [`MAX_CUT_PARENTS`] sont retirées.
+fn climb<P: AsRef<[OpId]>, E>(
     parents: &[OpId],
     mut cut_parents: impl FnMut(&OpId) -> Result<Option<P>, E>,
 ) -> Result<bool, E> {
@@ -351,6 +359,18 @@ fn too_far<P: AsRef<[OpId]>, E>(
         stack.extend_from_slice(above.as_ref());
     }
     Ok(false)
+}
+
+/// Les parents de l'écriture `id` du journal, si elle est retirée.
+fn cut_parents_of<S: Store>(
+    store: &S,
+    registry: &Registry,
+    id: &OpId,
+) -> Result<Option<Vec<OpId>>, StoreError> {
+    let held = store.get(id)?;
+    Ok(held
+        .filter(|held| is_cut(registry, held.op()))
+        .map(|held| held.op().parents().to_vec()))
 }
 
 #[derive(Debug)]
@@ -400,13 +420,14 @@ impl Lineage {
                     .map(|node| &node.parents),
             )
         };
-        too_far(&node.parents, cut).unwrap_or_else(|never| match never {})
+        climb(&node.parents, cut).unwrap_or_else(|never| match never {})
     }
 
     /// Les écritures trop loin des écritures non retirées, et toutes leurs descendantes.
     fn blocked(&self) -> BTreeSet<OpId> {
         let mut blocked = BTreeSet::new();
-        if !may_block(self.0.iter().filter(|(_, node)| node.cut).count()) {
+        let mut cut = self.0.iter().filter(|(_, node)| node.cut);
+        if cut.nth(MAX_CUT_PARENTS).is_none() {
             return blocked;
         }
         // Chaque écriture est jugée après ses parents : elle passe une fois sur la pile pour les y
@@ -511,14 +532,10 @@ fn blocked_over<S: Store>(
         if citable.contains(id) {
             return Ok(None);
         }
-        let held = store.get(id)?;
-        Ok::<_, StoreError>(
-            held.filter(|held| is_cut(registry, held.op()))
-                .map(|held| held.op().parents().to_vec()),
-        )
+        cut_parents_of(store, registry, id)
     };
     Ok(parents.iter().any(|parent| blocked.contains(parent))
-        || (!is_cut(registry, op) && too_far(parents, cut_parents)?))
+        || (!is_cut(registry, op) && climb(parents, cut_parents)?))
 }
 
 /// Tient `blocked` et `citable` à jour après l'insertion de `op`, dont aucune écriture au journal
@@ -540,22 +557,13 @@ fn follow<S: Store>(
         return Ok(());
     }
     // Les écritures à citer dont `op` descend sortent : elle les atteint directement, ou à travers
-    // des écritures retirées.
-    let mut seen = BTreeSet::new();
-    let mut stack = parents.to_vec();
-    while let Some(id) = stack.pop() {
-        if !seen.insert(id) {
-            continue;
+    // des écritures retirées. `op` n'étant pas bloquée, la remontée va à son terme.
+    climb(parents, |id| {
+        if citable.remove(id) {
+            return Ok(None);
         }
-        if citable.remove(&id) {
-            continue;
-        }
-        if let Some(held) = store.get(&id)? {
-            if is_cut(registry, held.op()) {
-                stack.extend_from_slice(held.op().parents());
-            }
-        }
-    }
+        cut_parents_of(store, registry, id)
+    })?;
     citable.insert(op.id());
     Ok(())
 }
@@ -612,13 +620,7 @@ impl<
                 }
                 let limit = self.blocked_limit();
                 self.blocks.set_blocked(entity, blocked, limit);
-                if self.blocks.reported.insert(id) {
-                    self.blocks.notices.push(Action::WriteBlocked {
-                        entity: entity.clone(),
-                        op: id,
-                        author: op.op().author(),
-                    });
-                }
+                self.blocks.report(entity, op);
             }
             Ok(false) if !self.blocks.incomplete => {}
             Ok(false) | Err(_) => {
@@ -631,28 +633,14 @@ impl<
     /// traverse que les écritures retirées.
     fn judge(&self, entity: &EntityName, parents: &[OpId]) -> Result<bool, StoreError> {
         let known = self.blocks.listed(entity);
-        let mut cut = BTreeSet::new();
-        let mut stack = parents.to_vec();
-        while let Some(id) = stack.pop() {
-            if cut.contains(&id) {
-                continue;
+        // `Err(None)` : une bloquée connue, qui arrête la remontée.
+        let judged = climb(parents, |id| {
+            if known.is_some_and(|known| known.contains(id)) {
+                return Err(None);
             }
-            if known.is_some_and(|known| known.contains(&id)) {
-                return Ok(true);
-            }
-            let Some(held) = self.store.get(&id)? else {
-                continue;
-            };
-            if !is_cut(&self.registry, held.op()) {
-                continue;
-            }
-            cut.insert(id);
-            if cut.len() > MAX_CUT_PARENTS {
-                return Ok(true);
-            }
-            stack.extend_from_slice(held.op().parents());
-        }
-        Ok(false)
+            cut_parents_of(&self.store, &self.registry, id).map_err(Some)
+        });
+        judged.or_else(|stop| stop.map_or(Ok(true), Err))
     }
 
     /// Note à annoncer les entités de `author`, sans lire leur historique.
@@ -775,14 +763,7 @@ impl<
                     continue;
                 }
                 current.push(id);
-                if !self.blocks.reported.insert(id) {
-                    continue;
-                }
-                self.blocks.notices.push(Action::WriteBlocked {
-                    entity: entity.clone(),
-                    op: id,
-                    author: held.op().author(),
-                });
+                self.blocks.report(&entity, &held);
             }
             let limit = self.blocked_limit();
             self.blocks.set_blocked(&entity, current, limit);
