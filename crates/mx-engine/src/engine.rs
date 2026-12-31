@@ -2891,7 +2891,11 @@ impl<
                 if !seen.insert(id) {
                     continue;
                 }
-                let Some(held) = self.relayable(&id)? else {
+                let held = match self.relayable(&id)? {
+                    Some(held) => Some(held),
+                    None => self.given_back(to, &id)?,
+                };
+                let Some(held) = held else {
                     continue;
                 };
                 if let Some(body) = encode_reply_body(&held.to_envelope(), budget) {

@@ -27,6 +27,8 @@ const CLOSE_SENDS: u8 = 3;
 /// voisin se fait entendre.
 #[derive(Debug)]
 pub(super) struct RegistryLink {
+    // Dernière empreinte reçue du voisin ; `None` tant qu'il n'en a dit aucune.
+    heard_registry: Option<RegistryFingerprint>,
     // Dernière empreinte émise, annonce ou réponse ; à défaut, l'ouverture du lien.
     since: UnixMillis,
     // Faux tant que seules celle de l'ouverture du lien et ses relances sont parties.
@@ -91,6 +93,7 @@ impl QueuedBody {
 impl RegistryLink {
     pub(super) fn new(now: UnixMillis, monotonic: Millis) -> Self {
         Self {
+            heard_registry: None,
             since: now,
             spoken: false,
             resend_from: None,
@@ -105,6 +108,11 @@ impl RegistryLink {
             heard: monotonic,
             rhythm: None,
         }
+    }
+
+    /// Vrai si la dernière empreinte reçue du voisin est `fingerprint`.
+    pub(super) fn said(&self, fingerprint: RegistryFingerprint) -> bool {
+        self.heard_registry == Some(fingerprint)
     }
 
     /// Si la relance demandée doit être faite à `now`, la note et dit qui la demande ; sinon
@@ -281,6 +289,9 @@ impl<
         actions: &mut Vec<Action>,
     ) -> Result<(), EngineError> {
         let differs = self.registry.fingerprint() != *fingerprint;
+        if let Some(state) = self.registry_links.get_mut(&from) {
+            state.heard_registry = Some(*fingerprint);
+        }
         if self.bootstraps.contains_key(&from) {
             return self.release_bootstrap(from, differs);
         }

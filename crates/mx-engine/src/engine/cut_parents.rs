@@ -11,7 +11,7 @@ use mx_crdt::Mutation;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store, StoreError};
 use mx_registry::Registry;
 
-use super::{Action, Engine, RESERVED_CELL};
+use super::{Action, Engine, EngineError, LinkId, RESERVED_CELL};
 use crate::merge::{Effect, Target};
 
 /// Nombre d'écritures retirées au-delà duquel une écriture est bloquée.
@@ -233,6 +233,9 @@ pub(super) struct Retained {
     ids: usize,
     tick: u64,
     max_entities: usize,
+    /// Les écritures retirées à redonner des entités demandées depuis le début de l'événement,
+    /// oubliées à chaque insertion et à chaque changement du registre.
+    given: Vec<(EntityName, Ids)>,
     /// La dernière entité servie dont les listes dépassent à elles seules la borne, jusqu'à la fin
     /// de l'événement.
     oversized: Option<(EntityName, Known)>,
@@ -242,6 +245,7 @@ impl Retained {
     pub(super) fn new(capacity: Option<NonZeroUsize>) -> Self {
         Self {
             entities: Vec::new(),
+            given: Vec::new(),
             ids: 0,
             tick: 0,
             max_entities: capacity.map_or(DEFAULT_RETAINED_ENTITIES, NonZeroUsize::get),
@@ -252,11 +256,13 @@ impl Retained {
     /// À appeler à chaque changement du registre.
     pub(super) fn forget(&mut self) {
         self.entities.clear();
+        self.given.clear();
         self.ids = 0;
         self.oversized = None;
     }
 
     pub(super) fn end_event(&mut self) {
+        self.given = Vec::new();
         self.oversized = None;
     }
 
@@ -451,6 +457,18 @@ impl Lineage {
             judged.insert(id);
         }
         blocked
+    }
+
+    /// Les écritures retirées qu'atteint `from` à travers des écritures retirées seulement.
+    fn cut_below(&self, from: &[OpId], reached: &mut BTreeSet<OpId>) {
+        let mut stack = from.to_vec();
+        while let Some(id) = stack.pop() {
+            if let Some(node) = self.get(&id).filter(|node| node.cut) {
+                if reached.insert(id) {
+                    stack.extend_from_slice(&node.parents);
+                }
+            }
+        }
     }
 
     /// Les écritures ni retirées ni bloquées dont aucune autre du même genre ne descend.
@@ -806,6 +824,7 @@ impl<
     /// À appeler dès qu'une écriture est entrée au journal. Une entité dont la suite ne peut pas
     /// être tenue, journal illisible compris, est oubliée.
     pub(super) fn note_inserted(&mut self, op: &VerifiedOp) {
+        self.retained.given.clear();
         let entity = op.op().id();
         let Some(mut known) = self.retained.take(entity) else {
             return;
@@ -821,6 +840,68 @@ impl<
         } else {
             self.retained.drop_entity(entity);
         }
+    }
+
+    /// L'écriture `id` du journal, retirée, quand le voisin de `to` peut la recevoir : il a le
+    /// même registre que ce nœud à l'instant de répondre, une écriture que ce nœud servirait en
+    /// descend, et ce nœud n'est pas une feuille.
+    pub(super) fn given_back(
+        &mut self,
+        to: LinkId,
+        id: &OpId,
+    ) -> Result<Option<VerifiedOp>, EngineError> {
+        if self.config.leaf || !self.knows_revocations() {
+            return Ok(None);
+        }
+        let ours = self.registry.fingerprint();
+        if !self
+            .registry_links
+            .get(&to)
+            .is_some_and(|link| link.said(ours))
+        {
+            return Ok(None);
+        }
+        let Some(held) = self.store.get(id)? else {
+            return Ok(None);
+        };
+        let entity = held.op().id();
+        if !has_lineage(entity) || !is_cut(&self.registry, held.op()) {
+            return Ok(None);
+        }
+        let at = match self
+            .retained
+            .given
+            .iter()
+            .position(|(name, _)| name == entity)
+        {
+            Some(at) => at,
+            None => {
+                let given = self.cut_under_a_served_write(entity)?;
+                self.retained.given.push((entity.clone(), given));
+                self.retained.given.len().saturating_sub(1)
+            }
+        };
+        let given = self.retained.given.get(at);
+        Ok(given
+            .is_some_and(|(_, given)| given.contains(id))
+            .then_some(held))
+    }
+
+    /// Les écritures retirées de `entity` sous une écriture non retirée que ce nœud sert.
+    fn cut_under_a_served_write(&mut self, entity: &EntityName) -> Result<Ids, EngineError> {
+        let lineage = Lineage::read(&self.store, &self.registry, self.store.entity_ops(entity)?)?;
+        let mut reached = BTreeSet::new();
+        for (id, node) in &lineage.0 {
+            let over_cut = !node.cut
+                && node
+                    .parents
+                    .iter()
+                    .any(|parent| lineage.get(parent).is_some_and(|parent| parent.cut));
+            if over_cut && self.relayable(id)?.is_some() {
+                lineage.cut_below(&node.parents, &mut reached);
+            }
+        }
+        Ok(Ids::exact(reached.into_iter().collect()))
     }
 
     /// Parents d'une écriture locale sur `entity`, un `state` hors de `_mx` : les écritures ni
