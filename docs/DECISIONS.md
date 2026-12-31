@@ -6612,7 +6612,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-260 : l'échange repart dès que le lien revient, sur demande de l'hôte ou à la première opération reçue après un silence
 
 - **Statut** : acceptée (2026-12-30, `#670`) ; avance une petite part de D-053, qui reste en tranche
-  11
+  11 ; amendée par D-269
 - **Contexte** : après une coupure, un nœud attend l'échange périodique, jusqu'à 30 s. Mesuré sur
   une machine, sans perte, coupure de 5 s : 23,3 à 23,5 s (4 essais). Un second `LinkUp` relance
   l'échange, mais vide la file d'envoi, l'amorçage et les réponses en attente du lien.
@@ -6808,3 +6808,53 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : une valeur se perd par la règle ou la relance ; le délai après redémarrage
   sous pertes gêne un usage ; un contrôle doit voir chaque redémarrage ; un lien réel désordonne de
   plus de 10 s ; avant un changement de format.
+
+## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
+
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
+- **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
+  une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
+  et laisse 267 essais sur 4 320 sans reprise.
+- **Décision** :
+  - la relance automatique demande un silence d'au moins 3 s et d'au moins deux fois le plus grand
+    des deux derniers écarts d'une seconde ou plus entre les opérations du voisin (tant qu'aucun
+    n'est connu : 3 s). L'attente depuis l'ouverture du lien n'est pas un écart ;
+  - une trame qui ne peut pas être vérifiée, faute d'une référence (nom, parent) ou de son auteur,
+    ne compte pas comme entendue. Une opération vérifiée dont des parents manquent compte ;
+  - la relance automatique ne remplace pas une requête partie restée sans réponse : elle la
+    renvoie, dans les quatre renvois de D-266. Une exception, quand la borne d'une par seconde l'a
+    reportée : une requête partie après la réception qui l'a demandée, dans une session à laquelle
+    le voisin a déjà répondu, n'est pas renvoyée et suit sa seule échéance. L'appel de l'hôte, lui,
+    ne change pas ;
+  - le reste de D-260 ne change pas.
+- **Alternatives écartées** (chiffres simulés d'un essai jetable) : le seuil fixe de 3 s (jusqu'à
+  +154 % d'octets, 267 essais sur 4 320 sans reprise) ; le renvoi de la requête sans tenir compte du
+  rythme (jusqu'à +109 % d'octets) ; aucune relance automatique.
+- **Conséquences** :
+  - un voisin qui écrit à rythme régulier ne relance plus rien une fois un écart connu ;
+  - limites acceptées : le gain est plus faible sous pertes ; un voisin qui écrit toutes les 30 s en
+    profite peu ; pour une coupure unique, la médiane du délai de reprise est plus lente que sans
+    relance dans quelques cas (6 sur 144 à l'essai préalable, 4 sur le code retenu) ;
+  - pour deux coupures rapprochées, l'écart de la première sert encore de référence : la médiane est
+    plus lente que sans relance dans 10 cas sur 48 (exemple : 6,0 s sans, 18,1 s avec, pour un
+    maximum plus bas) ;
+  - la requête renvoyée porte l'empreinte `Flash` du moment où elle a été faite : une alerte `Flash`
+    écrite ensuite, pendant la coupure, peut attendre l'échange périodique. Essai jetable, simulé,
+    60 phases : après 5 s de coupure, médiane 0,7 s et maximum 29,2 s (`main` 14,9 et 29,7) ; après
+    20 s, 14,4 et 29,2 s. Aucune phase n'est plus lente que sur `main`. L'essai
+    `an_alert_written_after_the_lost_request_waits_for_the_periodic_exchange`
+    (`cargo test -p mx-engine --test engine an_alert_written`) fixe ce comportement ;
+  - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, une par seconde au
+    plus et par lien ; en régime établi une toutes les 5 s, 720 par heure au plus. À l'ouverture
+    d'un lien, elles peuvent être plus rapprochées (à 3, 6 puis 11 s) ;
+  - l'exception évite des doublons à l'hôte qui appelle dès le retour : à 384 kbit/s après 10 min,
+    âge médian de la position de 4,0 s au lieu de 5,2 (simulé) ; au-delà d'un aller d'environ
+    0,5 s, la requête part avant la réception et le doublon reste ;
+  - sous 5 à 10 % de pertes, sans appel, le rattrapage médian de la trace après 10 min est plus
+    lent de 0,3 à 0,7 s, pour un pire égal ou meilleur (simulé) ;
+  - aucun format de trame ne change ; pour la mémoire, la pile et la Flash en classe 0, voir les
+    mesures de `docs/RESULTATS.md`.
+- **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
+  `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
+  livre l'état des liens.
