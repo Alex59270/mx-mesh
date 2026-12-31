@@ -1233,7 +1233,8 @@ Hors mode feuille, et tant qu'aucun voisin n'occupe plus de 12 places, une retir
 non atteinte par une attente peut encore être ôtée ; en mode feuille, elle part toujours la
 première.
 
-**Conséquence.** Les écritures qui citent une chaîne non entrée restent hors du journal.
+**Conséquence.** Les écritures qui citent une chaîne non entrée restent hors du journal. Chiffres
+simulés : `docs/RESULTATS.md`.
 
 **Traitement.** Acceptée par le mainteneur le 2026-12-31.
 

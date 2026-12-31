@@ -6380,3 +6380,28 @@ registre qui les demande par préfixe. Tampon d'attente : réglages de la classe
 La Flash dépasse de 3 180 o le seuil d'alerte (D-250), non bloquant. Sur `d081b90d`, les mêmes
 demandes ne font rien redonner ; les écarts de ce tableau sont ceux de la réception et du
 redonner, `#694` étant déjà dans la base. La pile reste sous 24 576 o dans toutes les passes.
+
+### Mode feuille : un voisin servi à la fois (#521)
+
+**Simulé** : un seul nœud receveur, voisins joués par un banc jetable, hors dépôt, aux réglages de
+la classe 0 (12 places, débit par voisin mis à part), sans voisin hostile. Chaque voisin ne répond
+que pour ses chaînes. Base `05bbda87`.
+
+| cas où toutes les chaînes entrent | avant | après |
+|---|---:|---:|
+| grille : 2, 3, 4 ou 8 voisins, chaînes de 7 ou 12 (une heure au plus) | 61 sur 96 | 92 sur 96 |
+| cas tirés au hasard (30 minutes au plus) | 116 sur 149 | 148 sur 149 |
+
+Aucun cas qui entrait n'a cessé d'entrer. Hors mode feuille, la règle ne change pas.
+
+**Mesuré** sur émulateur Renode (pas de carte), même machine, mêmes chemins ; la passe qui reçoit
+les retirées est un firmware de mesure qui n'est pas dans le dépôt.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 454 160 | 454 984 | +824 |
+| pic de pile, `20x12` sans écriture retirée (o, plafond 24 576) | 22 500 | 22 548 | +48 |
+| pic de pile en recevant 12 retirées, `20x12` (o) | 21 520 | 21 576 | +56 |
+
+La Flash dépasse de 4 984 o le seuil d'alerte (D-250), non bloquant ; la base le dépassait déjà de
+4 160 o.
