@@ -1759,8 +1759,40 @@ restent `enabled: false` par défaut).
 ## 10. Cycle de vie
 
 - **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
-  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
-  contact avec un voisin, mx réconcilie les journaux.
+  que le §7 dit écartées ou ignorées. Au premier contact avec un voisin, mx réconcilie les
+  journaux.
+- **Réaffichage** : rien n'est publié avant le premier `step`, qui rend à l'adaptateur toutes les
+  valeurs du journal (§6, « Au redémarrage, tout est republié »). Traitez `publish` comme
+  idempotent, et ne gardez pas d'un arrêt à l'autre un affichage que ce premier `step` ne confirme
+  pas : une valeur écartée entre-temps n'y est pas, sans `Retract`.
+- **La garde est perdue** (D-223) : l'état « sécurisé » obtenu avant l'arrêt (`is_secured`) n'est
+  pas conservé. Les opérations restent au journal et se propagent par la réconciliation. Le nœud
+  de `matrix::Node` ne demande aucune garde (§5).
+- **Erreurs de démarrage** : le nœud ne démarre pas, et aucune n'est réparée d'office.
+  `RedbStore::open` échoue sur un journal déjà ouvert, d'un autre théâtre ou nœud, d'une version
+  inconnue, abîmé (voir ci-dessous) ou que le support ne laisse pas lire ou écrire ;
+  `error.is_damaged()` dit si la remise à zéro s'applique. Les échecs de `build()` sont au §5.
+- **Disque plein** : en marche, le nœud s'arrête (§7, « Panne du stockage »). Au démarrage,
+  l'ouverture peut échouer par `RedbOpenError::Io` ou `Redb`, `is_damaged()` faux : rendez de la
+  place, puis recommencez. Ne remettez pas le journal à zéro pour cela.
+- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et mx
+  n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
+  périodiquement :
+  - le nombre d'opérations, `node.store().len()` (`RedbStore` comme `MemStore`) ;
+  - la taille du fichier, `node.store().file_size()` (`RedbStore` seulement) : `redb` la fait
+    grandir par paliers, et elle ne baisse pas forcément après un retrait ;
+  - la mémoire du processus : tout le journal y est aussi (D-214) ;
+  - la place libre sur le support.
+
+  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`, `state` de
+  100 o). Pour la taille du fichier d'un nœud en marche, comptez 600 o par opération et non une
+  moyenne : il faisait 35,7 Mo à 60 000 opérations, 71,3 Mo à 120 000 et 142,6 Mo à 240 000. La
+  taille lue après un arrêt est parfois bien plus petite : à 251 000 opérations, 74,6 Mo fermé, puis
+  149,2 Mo à la première validation après réouverture. Sur `ext4`, les blocs occupés étaient
+  d'environ 300 o par opération à toutes les tailles relevées, le reste du fichier étant des trous
+  que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
+  taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
+  de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -1849,12 +1881,15 @@ restent `enabled: false` par défaut).
   ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
   ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
   fichier ordinaire rend `RedbOpenError::LockNotAFile`.
-- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
-  0,51 à 0,53 s ; chaque validation du journal (`commit`) en fait deux sur le disque, quel que soit
-  le nombre de lignes : une ligne seule, médiane 5,0 à 5,4 ms contre 2,6 à 2,9 ms avec une seule.
-  `matrix::Node` valide au plus une fois par pas, et aucune fois quand seules des `obs` non `Flash`
-  attendent depuis moins de 30 s : 40 Ko écrits pour une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`,
-  `#544`). Non mesuré sur carte SD.
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : chaque validation du journal (`commit`)
+  en fait deux sur le disque, quel que soit le nombre de lignes : une ligne seule, médiane 5,0 à
+  5,4 ms contre 2,6 à 2,9 ms avec une seule. `matrix::Node` valide au plus une fois par pas, et
+  aucune fois quand seules des `obs` non `Flash` attendent depuis moins de 30 s : 40 Ko écrits pour
+  une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`, `#544`). Le cache de `redb` est borné à 16 Mio.
+  Tout le journal est aussi en mémoire (D-214) : 1,0 à 1,3 Ko par opération de 51 000 à 401 000,
+  jusqu'à 1,5 Ko au pic de l'ouverture, et une réouverture de 0,8 s en médiane, 1,3 s au pire, à
+  100 000 `state` de 100 o (`docs/RESULTATS.md`, `#546`). Non mesuré sur carte SD ni sur Raspberry
+  Pi.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
   `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame
@@ -1862,7 +1897,12 @@ restent `enabled: false` par défaut).
   envoyée, et aucun voisin ne la reçoit, alors que l'hôte l'a vue. De même, après une validation en
   panne, « aucune trame ne part » n'est vrai que dans un tour où un `state` ou un `_mx` attend :
   sinon les `obs` sont émises avant la validation.
-  L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du contrat de `redb`.
+  **Aucune vraie coupure de courant n'a été essayée.** Ce qui l'a été (`#545`) : un support simulé
+  qui perd les écritures non forcées (`mx-store-redb`), un processus tué pendant qu'il écrit sur un
+  vrai disque, ce qui laisse intact le cache du système (`mx-store-redb`), et un nœud détruit sans
+  `shutdown` par la façade (`matrix`). Le support simulé ne couvre pas l'entrée du dossier
+  (création et renommage du fichier). Au-delà, la garantie vient du contrat de `redb` et de ce que
+  votre système et votre support font d'une écriture forcée.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
 

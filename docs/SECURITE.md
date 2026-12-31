@@ -291,3 +291,16 @@ que mx fait, ce qui est reporté.
   garde (L-38).
 - **Statut.** Poignée de main et trames de données livrées (`#472`), essayées en simulation et sur
   des sockets UDP locales, ni sur radio ni sur petite carte.
+
+## M-16 : journal sans borne de quantité (L-35 ; D-054, D-221)
+
+- **Menace.** Un nœud autorisé, fautif ou capturé, écrit des `state`, des `_mx` ou des `obs` sous
+  des noms toujours neufs (`#583`) jusqu'à remplir la mémoire ou le disque de ses pairs, qui
+  s'arrêtent alors (D-220 pour le disque). La révocation de sa clé arrête ses écritures
+  suivantes, mais n'enlève pas du journal ses `state`.
+- **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
+  seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
+  d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
+- **Reporté.** Quotas et purge, après le MVP (D-054, D-221).
+- **Statut.** Risque accepté pour le MVP pour les `state` et `_mx` (D-221). La part des `obs` de
+  noms toujours neufs est ouverte, suivie par `#583` (`docs/LIMITES.md` L-35).
