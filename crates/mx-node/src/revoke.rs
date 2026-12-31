@@ -5,12 +5,15 @@
     expect(dead_code, reason = "aucune commande du programme ne l'appelle encore")
 )]
 
+use std::io;
 use std::path::{Path, PathBuf};
 
-use matrix::mx_core::{Hlc, PublicKey};
+use matrix::mx_core::{Envelope, Hlc, PublicKey};
 use matrix::mx_registry::{RegistryError, DEFAULT_ADMIN_THRESHOLD};
 use serde::{Deserialize, Serialize};
 
+use crate::cause::Cause;
+use crate::epoch::{install, Disk, SystemDisk};
 use crate::files::{self, FileError, TEXT_LIMIT};
 use crate::hex;
 use crate::rights::{right_of, signed_op, OperationFault, OperationRank, Right, Rights, VERSION};
@@ -68,6 +71,10 @@ pub(crate) enum RevokeError {
         hex::encode(&.key.0)
     )]
     NotEnrolled { path: PathBuf, key: PublicKey },
+    #[error("{path:?} : cet administrateur a déjà signé : rien n'est ajouté")]
+    AlreadySigned { path: PathBuf },
+    #[error("{path:?} : écriture impossible ({cause})")]
+    NotWritten { path: PathBuf, cause: Cause },
 }
 
 /// Ce que porte un fichier d'exclusion accepté.
@@ -199,6 +206,63 @@ fn lines(path: &Path, rights: &Rights) -> Result<Vec<String>, RevokeError> {
 /// Une variante de [`RevokeError`] : le fichier est alors refusé en entier.
 pub(crate) fn read(path: &Path, rights: &Rights) -> Result<Revocation, RevokeError> {
     checked(path, rights, &lines(path, rights)?)
+}
+
+/// Ajoute la signature `envelope` au fichier `path`, créé s'il n'existe pas, et rend ce qu'il
+/// porte alors. Le fichier est réécrit en entier, sans ses commentaires, lisible par son seul
+/// propriétaire sous Unix ; un lien symbolique est remplacé par un fichier, sa cible inchangée.
+/// Deux ajouts faits en même temps au même fichier ne sont pas protégés. `Ok` ne dit pas qu'il
+/// porte assez de signatures.
+///
+/// # Errors
+///
+/// Une variante de [`RevokeError`] : le fichier reste comme il était, sauf avec
+/// [`RevokeError::NotWritten`], après lequel il peut aussi porter la signature, en entier.
+pub(crate) fn sign(
+    path: &Path,
+    rights: &Rights,
+    envelope: &Envelope,
+) -> Result<Revocation, RevokeError> {
+    sign_with(&mut SystemDisk, path, rights, envelope)
+}
+
+fn sign_with(
+    disk: &mut dyn Disk,
+    path: &Path,
+    rights: &Rights,
+    envelope: &Envelope,
+) -> Result<Revocation, RevokeError> {
+    let mut operations = match lines(path, rights) {
+        Err(RevokeError::File(FileError::Read {
+            kind: io::ErrorKind::NotFound,
+            ..
+        })) => Vec::new(),
+        lines => lines?,
+    };
+    operations.push(hex::encode(&envelope.encode()));
+    let revocation = checked(path, rights, &operations).map_err(|refused| match refused {
+        RevokeError::Line { rank, fault, .. }
+            if rank.0 == operations.len() && matches!(*fault, LineFault::SameAdmin(_)) =>
+        {
+            RevokeError::AlreadySigned {
+                path: path.to_owned(),
+            }
+        }
+        refused => refused,
+    })?;
+    let file = RevocationFile {
+        version: VERSION,
+        theatre: rights.theatre().to_owned(),
+        operations,
+    };
+    toml::to_string_pretty(&file)
+        .map_err(io::Error::other)
+        .and_then(|text| install(disk, path, text.as_bytes()))
+        .map_err(|error| RevokeError::NotWritten {
+            path: path.to_owned(),
+            cause: Cause(error.kind()),
+        })?;
+    Ok(revocation)
 }
 
 #[cfg(test)]

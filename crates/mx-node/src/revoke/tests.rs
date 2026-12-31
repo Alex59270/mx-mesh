@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use matrix::mx_core::{EntityName, Envelope, Operation, Priority};
@@ -8,6 +9,8 @@ use matrix::ports::Signer;
 use proptest::prelude::*;
 
 use super::*;
+use crate::cause::Cause;
+use crate::epoch::{Disk, SystemDisk};
 use crate::hex;
 
 /// Graines des trois administrateurs, du nœud exclu et d'un autre nœud.
@@ -263,6 +266,143 @@ fn one_signature_is_enough_below_three_administration_keys() {
             (signed, missing),
             "{admins} clés, {signed} signatures"
         );
+    }
+}
+
+fn signature(author: u8) -> Envelope {
+    revoked("t1", LOST, 7, author)
+}
+
+#[test]
+fn each_signature_is_added_and_read_back() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    let first = sign(&path, &rights, &signature(1)).expect("première");
+    assert_eq!((first.signatures(), first.missing()), (1, 1));
+    let second = sign(&path, &rights, &signature(2)).expect("seconde");
+    assert_eq!((second.signatures(), second.missing()), (2, 0));
+    let written = fs::read_to_string(&path).expect("lecture");
+    let expected = format!(
+        "version = 1\ntheatre = \"t1\"\noperations = [\n    \"{}\",\n    \"{}\",\n]\n",
+        line(1),
+        line(2)
+    );
+    assert_eq!(written, expected);
+    let again = read(&path, &rights).expect("relecture");
+    assert_eq!(again.target(), key(LOST));
+    assert_eq!(again.horizon(), Hlc::from_raw(7));
+    assert_eq!(again.signatures(), 2);
+}
+
+#[test]
+fn a_refused_signature_leaves_the_file_as_it_was() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    sign(&path, &rights, &signature(1)).expect("première");
+    let before = fs::read(&path).expect("lecture");
+    let refused = sign(&path, &rights, &signature(1)).expect_err("refus");
+    assert_eq!(
+        refused.to_string(),
+        format!("{path:?} : cet administrateur a déjà signé : rien n'est ajouté")
+    );
+    let refused = sign(&path, &rights, &revoked("t1", LOST, 8, 2)).expect_err("refus");
+    assert!(
+        refused.to_string().contains("opération 2 : elle vise"),
+        "{refused}"
+    );
+    assert_eq!(fs::read(&path).expect("lecture"), before);
+    let absent = dir.0.join("absent.toml");
+    sign(&absent, &rights, &signature(9)).expect_err("refus");
+    assert!(!absent.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_written_is_for_its_owner_and_replaces_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let target = dir.0.join("target.toml");
+    let path = dir.0.join("lost.toml");
+    fs::write(&target, file_text(&[line(1)])).expect("écriture");
+    std::os::unix::fs::symlink(&target, &path).expect("lien");
+    sign(&path, &rights, &signature(2)).expect("seconde");
+    let metadata = fs::symlink_metadata(&path).expect("fichier");
+    assert!(metadata.is_file());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    let kept = fs::read_to_string(&target).expect("cible");
+    assert_eq!(kept, file_text(&[line(1)]));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_replaced() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let refused = sign(&dir.0, &rights, &signature(1)).expect_err("refus");
+    assert!(
+        matches!(refused, RevokeError::File(FileError::NotAFile { .. })),
+        "{refused:?}"
+    );
+}
+
+/// Le vrai disque, coupé à l'étape `cut` : l'écriture s'arrête à la moitié du contenu.
+#[derive(Debug)]
+struct Cut(&'static str);
+
+impl Cut {
+    fn at(&self, step: &str) -> io::Result<()> {
+        if self.0 == step {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        Ok(())
+    }
+}
+
+impl Disk for Cut {
+    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+        if self.0 == "write" {
+            SystemDisk.write(path, &content[..content.len() / 2])?;
+        }
+        self.at("write")?;
+        SystemDisk.write(path, content)
+    }
+
+    fn sync(&mut self, file: &File) -> io::Result<()> {
+        self.at("sync")?;
+        SystemDisk.sync(file)
+    }
+
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.at("rename")?;
+        SystemDisk.rename(from, to)
+    }
+
+    fn sync_parent(&mut self, path: &Path) -> io::Result<()> {
+        self.at("syncdir")?;
+        SystemDisk.sync_parent(path)
+    }
+}
+
+#[test]
+fn a_write_cut_short_leaves_a_whole_file() {
+    // La dernière étape suit le renommage : le nouveau fichier est alors en place, entier.
+    for (step, signatures) in [("write", 1), ("sync", 1), ("rename", 1), ("syncdir", 2)] {
+        let dir = scratch();
+        let rights = rights(&dir, 3);
+        let path = dir.0.join("lost.toml");
+        sign(&path, &rights, &signature(1)).expect("première");
+        let refused = sign_with(&mut Cut(step), &path, &rights, &signature(2)).expect_err(step);
+        let cause = Cause(io::ErrorKind::StorageFull);
+        let expected = RevokeError::NotWritten {
+            path: path.clone(),
+            cause,
+        };
+        assert_eq!(refused, expected, "{step}");
+        let left = read(&path, &rights).expect(step);
+        assert_eq!(left.signatures(), signatures, "{step}");
+        sign(&path, &rights, &signature(3)).expect(step);
     }
 }
 
