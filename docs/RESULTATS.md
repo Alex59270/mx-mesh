@@ -6245,8 +6245,9 @@ Sur 1, 3 et 8 entités, à 0 et 10 % de pertes, durée 16 800 s :
 perte, elles ne manquent qu'à `b`, le nœud coupé (720 manques). À 10 % de pertes, piles de 60 (1 191
 manques), des nœuds restés connectés les perdent aussi : `admin` en manque dans 28 graines (les 24
 dans 15 graines ; 464 manques), `relais` dans 10 (16 manques), et `b` en reçoit dans les graines 13
-et 22, où la pile est arrivée incomplète (8 et 6 retirées sous la première écriture de `a`). Piles
-de 20 à 10 % : `b` les perd toutes, et `admin` en manque 3 dans une graine.
+et 22, où la pile est arrivée incomplète : sous la première écriture de `a`, deux entités restent
+sous la limite en graine 13 (8 et 11 retirées), une en graine 22 (6). Piles de 20 à 10 % : `b` les
+perd toutes, et `admin` en manque 3 dans une graine.
 
 **Lenteur.** Sous la limite, l'accord peut être très long sur un lien à 2,4 kbit/s (délai depuis la
 reprise de `b`, médiane / maximum, secondes) :
@@ -6390,6 +6391,7 @@ registre qui les demande par préfixe. Tampon d'attente : réglages de la classe
 | Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 446 456 | 453 180 | +6 724 |
 | pic de pile, essai sans passe (o, plafond 24 576) | `20x12` | 22 444 | 22 500 | +56 |
 | pic de pile de la passe qui reçoit les retirées (o) | `8x20` | 20 028 | 20 092 | +64 |
+| pic de pile de la réception seule (o) | `12x20` et `20x12` | 20 028 | 21 584 | +1 556 |
 | pic de pile de l'essai entier avec cette passe (o) | `8x20` | 22 076 | 22 140 | +64 |
 | pic de pile en redonnant 12 retirées (o) | `8x20` | sans objet | 15 736 | |
 
@@ -6397,8 +6399,8 @@ La Flash dépasse le seuil d'alerte (D-250), non bloquant. Sa valeur dépend du 
 le même code `be9ea9a1`, construit dans trois dossiers, donne 453 180, 453 848 et 454 544 o. L'écart
 avec R2 (454 688 o, même code du moteur, 4 688 o au-dessus du seuil contre 3 180 ici) est de cet
 ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts de ce tableau sont ceux
-de la réception et du redonner, `#694` étant déjà dans la base. Les valeurs de pile ne viennent que
-de passes allées au bout, et dans celles-là la pile reste sous 24 576 o.
+de la réception et du redonner, `#694` étant déjà dans la base. L'essai entier avec cette passe
+n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous 24 576 o.
 
 ### Mode feuille : un voisin servi à la fois (#521)
 
