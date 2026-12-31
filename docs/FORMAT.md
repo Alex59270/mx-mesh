@@ -3,9 +3,10 @@
 > Statut : **normatif, format v1 gelé** (D-034, D-097). Référence : le tag `format-v1`, posé sur
 > le commit de fusion du gel (PR #142) ; le gel ne modifie aucun octet sur le fil.
 > Les versions d'opération et d'enveloppe valent 1 et sont figées : toute modification de
-> l'opération ou de l'enveloppe est une nouvelle version d'enveloppe, que le décodeur v1 refuse
-> (§3, D-108) ; les trames (§11) ne sont pas figées (D-275). Ce document décrit ce que fait le code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut
-> à signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
+> l'opération ou de l'enveloppe est une nouvelle version d'enveloppe, que le décodeur v1 refuse (§3,
+> D-108) ; les trames (§11) ne sont pas figées (D-275). Ce document décrit ce que fait le code
+> fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut à signaler, pas une
+> licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
 > Les `D-NNN` renvoient à [DECISIONS.md](DECISIONS.md), les `L-n` à [LIMITES.md](LIMITES.md).
 > Les exemples hexadécimaux de l'annexe A sont relus par un test
 > (`crates/mx-crypto/tests/format_md.rs`).
