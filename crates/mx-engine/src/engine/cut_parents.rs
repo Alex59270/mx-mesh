@@ -339,7 +339,7 @@ impl Retained {
 /// Remonte de `parents` à travers les écritures retirées, chacune comptée une fois.
 /// `cut_parents` rend les parents d'une écriture retirée, et `None` pour une autre, où la remontée
 /// s'arrête. Vrai, sans aller plus loin, dès que plus de [`MAX_CUT_PARENTS`] sont retirées.
-fn climb<P: AsRef<[OpId]>, E>(
+pub(super) fn climb<P: AsRef<[OpId]>, E>(
     parents: &[OpId],
     mut cut_parents: impl FnMut(&OpId) -> Result<Option<P>, E>,
 ) -> Result<bool, E> {
@@ -362,7 +362,7 @@ fn climb<P: AsRef<[OpId]>, E>(
 }
 
 /// Les parents de l'écriture `id` du journal, si elle est retirée.
-fn cut_parents_of<S: Store>(
+pub(super) fn cut_parents_of<S: Store>(
     store: &S,
     registry: &Registry,
     id: &OpId,
@@ -490,7 +490,7 @@ fn has_lineage(entity: &EntityName) -> bool {
 
 /// Vrai si une révocation retire `op`, un `state` hors de `_mx`. Une règle d'accès ou une
 /// expiration seule ne retire pas.
-fn is_cut(registry: &Registry, op: &Operation) -> bool {
+pub(super) fn is_cut(registry: &Registry, op: &Operation) -> bool {
     registry.is_cut_by_revocation(&op.author(), op.hlc())
 }
 

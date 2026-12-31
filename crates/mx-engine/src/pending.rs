@@ -7,7 +7,8 @@ use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
 use crate::clock_guard::shifted;
-use crate::engine::{FailoverAfter, LinkId, RetryLimit};
+use crate::engine::{body_cites, FailoverAfter, LinkId, RetryLimit};
+use crate::frame::decode_frame;
 use crate::parents::{other_open_link, ParentRequest, ParentRequestEmission};
 
 #[derive(Debug)]
@@ -75,6 +76,18 @@ impl Pending {
         for (_, entry) in self.unverified.iter_mut() {
             entry.retry.due = shifted(entry.retry.due, shift);
         }
+    }
+
+    /// Vrai si une opération en attente, ou une trame non vérifiée, cite `id` comme parent.
+    pub(crate) fn cites(&self, id: &OpId) -> bool {
+        let verified = self
+            .awaiting
+            .iter()
+            .any(|(_, entry)| entry.op.op().parents().contains(id));
+        verified
+            || self.unverified.iter().any(|(_, entry)| {
+                decode_frame(&entry.frame).is_ok_and(|body| body_cites(&body, id))
+            })
     }
 
     /// Met une trame reçue en attente d'un jeton de vérification de son lien.
@@ -321,7 +334,7 @@ impl Pending {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InsertOutcome {
+pub(crate) enum InsertOutcome {
     Added,
     Duplicate,
     Evicted,
@@ -329,24 +342,24 @@ enum InsertOutcome {
 
 /// Tampon d'attente borné par ordre d'arrivée ; plein, il évince la plus ancienne entrée.
 #[derive(Debug, Clone)]
-struct Buffer<K, V> {
+pub(crate) struct Buffer<K, V> {
     capacity: NonZeroUsize,
     entries: VecDeque<(K, V)>,
 }
 
 impl<K: PartialEq + Clone, V> Buffer<K, V> {
-    fn new(capacity: NonZeroUsize) -> Self {
+    pub(crate) fn new(capacity: NonZeroUsize) -> Self {
         Self {
             capacity,
             entries: VecDeque::new(),
         }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 
-    fn get(&self, key: &K) -> Option<&V> {
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
         self.entries
             .iter()
             .find_map(|(held, value)| (held == key).then_some(value))
@@ -367,7 +380,12 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
     /// Plein, évince la plus ancienne entrée du pair qui en détient le plus (`origin_of` donne le
     /// pair d'une entrée), l'entrée entrante comptée pour son pair ; à égalité, le pair
     /// entrant d'abord, sinon celui dont l'entrée est la plus ancienne.
-    fn insert_fair(&mut self, key: K, value: V, origin_of: fn(&V) -> LinkId) -> InsertOutcome {
+    pub(crate) fn insert_fair(
+        &mut self,
+        key: K,
+        value: V,
+        origin_of: fn(&V) -> LinkId,
+    ) -> InsertOutcome {
         let incoming = origin_of(&value);
         self.insert_evicting(key, value, |entries| {
             let mut loads: BTreeMap<LinkId, usize> = BTreeMap::new();
@@ -435,12 +453,12 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
         self.entries.remove(at)
     }
 
-    fn remove(&mut self, key: &K) -> Option<V> {
+    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
         let at = self.entries.iter().position(|(held, _)| held == key)?;
         self.entries.remove(at).map(|(_, value)| value)
     }
 
-    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.entries.iter().map(|(key, value)| (key, value))
     }
 

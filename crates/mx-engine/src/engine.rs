@@ -48,10 +48,12 @@ use crate::parents::{
 };
 use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
+pub(crate) use aside::{body_cites, Aside};
 use cut_parents::{Blocks, Retained};
 use registry_link::RegistryLink;
 use sync::{ResendDelays, SyncSchedule};
 
+mod aside;
 mod cut_parents;
 pub(crate) use cut_parents::CutCount;
 mod registry_link;
@@ -635,6 +637,9 @@ pub enum Ingestion {
     /// rend [`Self::Inserted`].
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
+    /// Écriture retirée qu'une écriture en attente cite : gardée en mémoire, dans une réserve
+    /// bornée, sans valeur publiée. Elle n'entre au journal qu'avec une écriture qui en descend.
+    KeptAside(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
     /// parents ont été demandés au lien d'origine.
     AwaitingParents {
@@ -689,6 +694,8 @@ pub enum Refusal {
         heads: usize,
         max: MaxHeadsPerAuthor,
     },
+    #[error("plus d'écritures retirées sous {id:?} que ce que le nœud range")]
+    TooManyCutParents { id: OpId },
     #[error("mutation refusée : {0}")]
     Mutation(#[from] MutationError),
     #[error("forme compressée refusée : {0}")]
@@ -817,6 +824,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
+    aside: Aside,
     answer_queues: LinkTable<AnswerQueue>,
     answer_used: LinkTable<usize>,
     emit_due: Option<UnixMillis>,
@@ -983,6 +991,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             peers: BTreeMap::new(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
+            aside: Aside::new(),
             pending: Pending::new(
                 config.parents_wait_capacity,
                 config.unverified_wait_capacity,
@@ -1066,6 +1075,7 @@ impl<
             custody: self.custody,
             clock: self.clock,
             pending: self.pending,
+            aside: self.aside,
             answer_queues: self.answer_queues,
             answer_used: self.answer_used,
             emit_due: self.emit_due,
@@ -2947,7 +2957,7 @@ impl<
         let inserted = output
             .ingestions
             .iter()
-            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)));
+            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_) | Ingestion::KeptAside(_)));
         if !inserted && !names_learned && self.reopen_blocked.is_empty() {
             return Ok(());
         }
@@ -2971,7 +2981,7 @@ impl<
         for _ in 0..=self.pending.unverified_len() {
             while let Some(ready) = self
                 .pending
-                .take_ready_op(|op| parents_present(&self.store, op))?
+                .take_ready_op(|op| parents_present(&self.store, &self.aside, &self.registry, op))?
             {
                 let ingestion = self.ingest(ready.op, ready.origin, now, &mut output.actions)?;
                 let re_parked = matches!(ingestion, Ingestion::AwaitingParents { .. });
@@ -3088,11 +3098,7 @@ impl<
     ) -> Result<Ingestion, EngineError> {
         let id = verified.id();
         let priority = verified.op().priority();
-        let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
-        let request = ParentRequest {
-            bytes: encode_parents_request_body(&request, self.budget_of(origin))?,
-            priority,
-        };
+        let request = self.parents_request(&missing, priority, origin)?;
         if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
             self.enqueue_request(emission);
         }
@@ -3126,7 +3132,7 @@ impl<
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }
         };
-        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
+        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store, &self.aside);
         let opened = open_wire_limited(
             wire,
             &resolver,
@@ -3213,7 +3219,9 @@ impl<
             return Ok(true);
         }
         for prefix in parents {
-            if self.store.ops_by_prefix(*prefix)?.is_empty() {
+            if self.store.ops_by_prefix(*prefix)?.is_empty()
+                && self.aside.matching(*prefix).next().is_none()
+            {
                 return Ok(true);
             }
         }
@@ -3234,7 +3242,7 @@ impl<
             registry,
         } = match self.admit(&verified, now) {
             Ok(admitted) => admitted,
-            Err(refusal) => return Ok(Ingestion::Refused(refusal)),
+            Err(refusal) => return self.keep_aside(verified, refusal, origin),
         };
         let id = verified.id();
         let entity = verified.op().id().clone();
@@ -3243,6 +3251,7 @@ impl<
         let priority = verified.op().priority();
         // `extends_heads` : `verified` a des parents, tous des têtes, et aucune opération tenue n'en
         // partage alors un. `cut_parent` : le contrôle des parents en trouve un retiré.
+        let mut ranged = Vec::new();
         let (extends_heads, cut_parent) = if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
@@ -3257,11 +3266,14 @@ impl<
                         entity,
                     }));
                 }
-                ParentCheck::Held { cut_parent } => {
+                ParentCheck::TooManyCut => {
+                    return Ok(Ingestion::Refused(Refusal::TooManyCutParents { id }));
+                }
+                ParentCheck::Held { cut_parent, aside } => {
                     let HeadsAfter {
                         authored: heads,
                         extends_heads,
-                    } = self.heads_after_insertion(&verified)?;
+                    } = self.heads_after_insertion(&verified, &aside)?;
                     let max = self.config.max_heads_per_author;
                     if heads > max.get() {
                         if !extends_heads {
@@ -3274,6 +3286,7 @@ impl<
                             max,
                         }));
                     }
+                    ranged = aside;
                     (extends_heads, cut_parent)
                 }
             }
@@ -3296,6 +3309,9 @@ impl<
             let encoded_len = verified.to_envelope().encode().len();
             op_meta(&verified, encoded_len)
         });
+        // Plus rien ne refuse `verified` : les retirées qui la portent entrent avant elle.
+        let rereads = !ranged.is_empty();
+        self.range(ranged)?;
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
@@ -3367,7 +3383,14 @@ impl<
                     self.merged.clear_unstored(&copy);
                 }
                 if merging {
-                    let update = self.merge_inserted(&entity, core::slice::from_ref(&copy))?;
+                    // La valeur publiée se juge sur la lignée, que les retirées rangées complètent.
+                    let update = if rereads {
+                        let access = self.access.as_deref();
+                        self.merged
+                            .reread(&self.store, &self.registry, access, &entity)?
+                    } else {
+                        self.merge_inserted(&entity, core::slice::from_ref(&copy))?
+                    };
                     actions.extend(update.map(Action::Publish));
                 }
                 if is_registry {
@@ -3479,22 +3502,43 @@ impl<
             }
         }
         if missing.is_empty() {
-            Ok(ParentCheck::Held { cut_parent })
-        } else {
-            Ok(ParentCheck::Missing(missing))
+            return Ok(ParentCheck::Held {
+                cut_parent,
+                aside: Vec::new(),
+            });
         }
+        if self.aside.is_empty() {
+            return Ok(ParentCheck::Missing(missing));
+        }
+        self.check_aside(op, missing)
     }
 
-    fn heads_after_insertion(&self, verified: &VerifiedOp) -> Result<HeadsAfter, EngineError> {
+    fn heads_after_insertion(
+        &self,
+        verified: &VerifiedOp,
+        aside: &[OpId],
+    ) -> Result<HeadsAfter, EngineError> {
         let op = verified.op();
         let mut authored = 1usize;
         let held = self.store.heads(op.id())?;
         // Une tête n'a pas d'enfant : si tous les parents en sont, aucune opération tenue n'en
         // partage un. Une seconde racine, sans parent, reste à chercher dans tout le journal.
-        let extends_heads =
-            !op.parents().is_empty() && op.parents().iter().all(|parent| held.contains(parent));
+        let extends_heads = !op.parents().is_empty()
+            && op
+                .parents()
+                .iter()
+                .all(|parent| held.contains(parent) || aside.contains(parent));
+        // Comptée comme si les retirées étaient rangées : ce qu'elles citent n'est plus une tête.
+        let covered = |head: &OpId| {
+            op.parents().contains(head)
+                || aside.iter().any(|id| {
+                    self.aside
+                        .get(id)
+                        .is_some_and(|kept| kept.op().parents().contains(head))
+                })
+        };
         for head in held {
-            if op.parents().contains(&head) {
+            if covered(&head) {
                 continue;
             }
             if self
@@ -3639,19 +3683,24 @@ struct HeadsAfter {
 enum ParentCheck {
     Missing(Vec<OpId>),
     Foreign(OpId),
-    /// Tous au journal ; `cut_parent` : l'un au moins est retiré.
+    TooManyCut,
+    /// Tous au journal, ou dans la réserve avec leurs ancêtres ; `cut_parent` : l'un au moins
+    /// est retiré. `aside` : les retirées à ranger d'abord, chacune après ses parents.
     Held {
         cut_parent: bool,
+        aside: Vec<OpId>,
     },
 }
 
-fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {
-    for parent in op.op().parents() {
-        if store.get(parent)?.is_none() {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+fn parents_present<S: Store>(
+    store: &S,
+    aside: &Aside,
+    registry: &Registry,
+    op: &VerifiedOp,
+) -> Result<bool, EngineError> {
+    let still_cut = |kept: &VerifiedOp| cut_parents::is_cut(registry, kept.op());
+    let under = aside.under(store, op.op().parents(), still_cut)?;
+    Ok(under.missing.is_empty())
 }
 
 fn share_parent_or_double_root(op_a: &Operation, op_b: &Operation) -> bool {
@@ -3732,7 +3781,7 @@ fn reject_reason(refusal: &Refusal) -> RejectReason {
         Refusal::Unauthorized { .. } | Refusal::AccessDenied { .. } => RejectReason::Authorization,
         Refusal::Clock(_) => RejectReason::Clock,
         Refusal::Registry(_) => RejectReason::Registry,
-        Refusal::ForeignParent { .. } => RejectReason::Parents,
+        Refusal::ForeignParent { .. } | Refusal::TooManyCutParents { .. } => RejectReason::Parents,
         Refusal::TooManyHeads { .. } => RejectReason::Heads,
         Refusal::Mutation(_) => RejectReason::Mutation,
     }
