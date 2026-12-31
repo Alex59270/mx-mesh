@@ -105,7 +105,10 @@ impl Aside {
     pub(crate) fn matching(&self, prefix: ParentPrefix, into: &mut Vec<OpId>) {
         for (_, op) in &self.0 {
             let id = op.id();
-            if id.prefix() == prefix && !into.contains(&id) {
+            if id.prefix() != prefix {
+                continue;
+            }
+            if !into.contains(&id) {
                 into.push(id);
             }
         }

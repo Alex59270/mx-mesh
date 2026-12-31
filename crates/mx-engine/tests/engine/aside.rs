@@ -261,6 +261,118 @@ fn a_neighbor_that_floods_does_not_evict_the_cut_writes_of_another() {
     );
 }
 
+/// `from` donne une retirée de rang `rank`, citée par une écriture qui attend aussi un parent que
+/// personne n'envoie.
+fn fill(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) {
+    let (cut, cut_id) = write_at(CAPTURED, 200 + rank, &[valid]);
+    let (_, never) = write_at(CAPTURED, 300 + rank, &[valid]);
+    let (waiting, _) = write_at(HONEST, 400 + rank, &[cut_id, never]);
+    receive(engine, &waiting, HONEST);
+    receive_from(engine, &cut, CAPTURED, from);
+}
+
+#[test]
+fn a_full_reserve_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
+    let (mut engine, valid) = informed();
+    let other = LinkId(8);
+    let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
+    let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
+    let (above, above_id) = write_at(HONEST, 900, &[first_id, second_id]);
+    receive(&mut engine, &above, HONEST);
+    receive_from(&mut engine, &first, CAPTURED, other);
+    for rank in 0..5 {
+        fill(&mut engine, valid, rank, other);
+    }
+    for rank in 5..12 {
+        fill(&mut engine, valid, rank, FROM);
+    }
+
+    let output = receive(&mut engine, &second, CAPTURED);
+
+    assert_eq!(
+        output.ingestions,
+        [
+            Ingestion::KeptAside(second_id),
+            Ingestion::Inserted(above_id)
+        ]
+    );
+}
+
+#[test]
+fn a_thirteenth_neighbor_takes_the_place_of_the_oldest_cut_write() {
+    let (mut engine, valid) = informed();
+    let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
+    let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
+    let (above, _) = write_at(HONEST, 900, &[first_id, second_id]);
+    receive(&mut engine, &above, HONEST);
+    receive_from(&mut engine, &first, CAPTURED, LinkId(20));
+    for rank in 0..11 {
+        fill(&mut engine, valid, u64::from(rank), LinkId(21 + rank));
+    }
+
+    let output = receive_from(&mut engine, &second, CAPTURED, LinkId(40));
+
+    assert_eq!(output.ingestions, [Ingestion::KeptAside(second_id)]);
+}
+
+#[test]
+fn a_waiting_write_costs_no_more_journal_reads_while_nothing_is_kept_aside() {
+    let store = CountingStore::default();
+    let reads = Rc::clone(&store.reads);
+    let mut engine = engine_with(store, base_registry(), EngineConfig::default());
+    let (_, missing) = write_at(ENROLLED, 100, &[]);
+    let (waiting, _) = write_at(ENROLLED, 200, &[missing]);
+    reads.reset();
+
+    receive(&mut engine, &waiting, ENROLLED);
+
+    // Les deux lectures du parent, comme avant la réserve.
+    assert_eq!(reads.totals(), (2, 0, 0));
+}
+
+#[test]
+fn a_kept_cut_write_is_no_candidate_for_another_prefix() {
+    let (mut engine, valid) = informed();
+    fill(&mut engine, valid, 0, FROM);
+    let (_, unknown) = write_at(CAPTURED, 100, &[valid]);
+    let (above, _) = write_at(HONEST, 900, &[unknown]);
+    let unit = compress(&sealed(&above, HONEST)).expect("compressible");
+    let frame = encode_compressed_frame(&unit, 400).expect("tient");
+
+    let output = receive_frame(&mut engine, frame, FROM);
+
+    assert!(
+        matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::AwaitingReferences { .. }]
+        ),
+        "{:?}",
+        output.ingestions
+    );
+}
+
+#[test]
+fn a_compressed_write_that_waits_for_something_else_cites_no_other_cut_write() {
+    let (mut engine, valid) = informed();
+    let (_, unknown) = write_at(CAPTURED, 100, &[valid]);
+    let (above, _) = write_at(HONEST, 900, &[unknown]);
+    let unit = compress(&sealed(&above, HONEST)).expect("compressible");
+    let frame = encode_compressed_frame(&unit, 400).expect("tient");
+    receive_frame(&mut engine, frame, FROM);
+    let (other, _) = write_at(CAPTURED, 101, &[valid]);
+
+    let output = receive(&mut engine, &other, CAPTURED);
+
+    assert!(
+        matches!(
+            output.ingestions.as_slice(),
+            [Ingestion::Refused(Refusal::Unauthorized { .. })]
+        ),
+        "{:?}",
+        output.ingestions
+    );
+}
+
 #[test]
 fn an_observation_is_never_kept_aside() {
     let (mut engine, _) = informed();
