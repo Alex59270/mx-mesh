@@ -88,7 +88,6 @@ class Restes(unittest.TestCase):
         self.assertIn("start", fait.stderr)
         self.assertIn("arreter", fait.stderr)
 
-
     def test_arreter_tolere_un_effacement_en_cours(self):
         fait, _ = demo("arreter", reste=True, en_cours="1")
         self.assertEqual(fait.returncode, 0, fait.stderr)
@@ -118,6 +117,9 @@ class Verrou(unittest.TestCase):
 DOCKER_INTERRUPTIBLE = f"""#!{sys.executable}
 import os, signal, sys, time
 signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+if " ps " in " ".join(sys.argv):
+    os.write(2, b"avertissement de compose\\n")
 ligne = " ".join(sys.argv[1:])
 def noter(texte):
     with open(os.environ["JOURNAL"], "a") as journal:
@@ -136,36 +138,64 @@ elif sys.argv[1] == "run":
 """
 
 
-class SecondSignal(unittest.TestCase):
+class Interruptions(unittest.TestCase):
+    def lancer(self, dossier, secondes):
+        """Démarre `coupure lien` et rend le script et son journal, la coupure posée."""
+        faux = pathlib.Path(dossier, "docker")
+        faux.write_text(DOCKER_INTERRUPTIBLE)
+        faux.chmod(0o755)
+        journal = pathlib.Path(dossier, "journal")
+        journal.touch()
+        env = dict(os.environ, PATH=f"{dossier}:{os.environ['PATH']}", JOURNAL=str(journal))
+        env["MX_DEMO_VERROU"] = f"{dossier}/verrou"
+        script = subprocess.Popen(
+            ["sh", str(DEMO), "coupure", "lien", str(secondes)],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+        )
+        self.addCleanup(script.stdout.close)
+        limite = time.monotonic() + 30
+        while journal.read_text().count("fin netem") < 2 and time.monotonic() < limite:
+            time.sleep(0.05)
+        return script, journal
+
     def test_une_rafale_de_ctrl_c_ne_laisse_aucun_lien_coupe(self):
         with tempfile.TemporaryDirectory() as dossier:
-            faux = pathlib.Path(dossier, "docker")
-            faux.write_text(DOCKER_INTERRUPTIBLE)
-            faux.chmod(0o755)
-            journal = pathlib.Path(dossier, "journal")
-            journal.touch()
-            env = dict(os.environ, PATH=f"{dossier}:{os.environ['PATH']}", JOURNAL=str(journal))
-            env["MX_DEMO_VERROU"] = f"{dossier}/verrou"
-            script = subprocess.Popen(
-                ["sh", str(DEMO), "coupure", "lien", "30"],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
-            )
-            limite = time.monotonic() + 30
-            while journal.read_text().count("fin netem") < 2 and time.monotonic() < limite:
-                time.sleep(0.05)
+            script, journal = self.lancer(dossier, 30)
             avant = len(journal.read_text())
+            limite = time.monotonic() + 30
             while script.poll() is None and time.monotonic() < limite:
                 os.killpg(script.pid, signal.SIGINT)
                 time.sleep(0.25)
-            erreurs = script.communicate(timeout=10)[1]
+            sortie = script.communicate(timeout=10)[0]
             apres = journal.read_text()[avant:]
-        self.assertEqual(apres.count("fin normal"), 8, apres + erreurs)
-        self.assertIn("remise en état", erreurs)
+        self.assertEqual(apres.count("fin normal"), 8, apres + sortie)
+        self.assertIn("remise en état", sortie)
+
+    def test_lecteur_ferme_puis_ctrl_c(self):
+        # Comme `… 2>&1 | tee journal` : Ctrl+C tue aussi le lecteur.
+        with tempfile.TemporaryDirectory() as dossier:
+            script, journal = self.lancer(dossier, 30)
+            avant = len(journal.read_text())
+            script.stdout.close()
+            os.killpg(script.pid, signal.SIGINT)
+            code = script.wait(timeout=30)
+            apres = journal.read_text()[avant:]
+        self.assertEqual((apres.count("fin normal"), code), (8, 130), apres)
+
+    def test_lecteur_ferme_sans_signal(self):
+        # Comme `… | head -n 1` : le premier écrit suivant trouve le tuyau fermé.
+        with tempfile.TemporaryDirectory() as dossier:
+            script, journal = self.lancer(dossier, 2)
+            avant = len(journal.read_text())
+            script.stdout.close()
+            code = script.wait(timeout=30)
+            apres = journal.read_text()[avant:]
+        self.assertEqual((apres.count("fin normal"), code), (8, 141), apres)
 
 
 if __name__ == "__main__":

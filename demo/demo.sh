@@ -179,8 +179,8 @@ verrouiller() {
 # À la sortie, quelle qu'en soit la cause : liens rétablis, dossier de mesure effacé.
 remettre() {
     code=$?
-    # Un second Ctrl+C ne doit pas laisser un lien coupé.
-    trap '' INT TERM HUP
+    # Ni un second signal ni un lecteur disparu (`| tee`, `| head`) ne doivent laisser un lien coupé.
+    trap '' INT TERM HUP PIPE
     [ -z "${dormeur:-}" ] || kill "$dormeur" 2>/dev/null || :
     if [ -n "${tmp:-}" ]; then
         [ $code -eq 0 ] || cat "$tmp/sortie" >&2 2>/dev/null || :
@@ -190,13 +190,15 @@ remettre() {
     echo "remise en état des liens en cours, quelques secondes : patienter" >&2 || :
     # `trap ''` ne protège pas `docker`, qui reprend SIGINT : dans une autre session, les signaux
     # du terminal ne l'atteignent pas.
+    # Leur sortie est recueillie : sur un tuyau fermé, `docker compose` mourrait en écrivant.
     r=0
-    setsid -w sh liens.sh retablir || r=1
-    setsid -w sh liens.sh nettoyer || :
+    retabli=$(setsid -w sh liens.sh retablir 2>&1) || r=1
+    nettoye=$(setsid -w sh liens.sh nettoyer 2>&1) || :
+    [ -z "$retabli$nettoye" ] || echo "$retabli$nettoye" >&2 || :
     [ $r -eq 0 ] || {
         echo "ATTENTION : liens peut-être encore coupés. Si un nœud est arrêté, le redémarrer" \
             "d'abord (docker compose -p $PROJET -f demo/compose.yml start NOEUD), puis" \
-            "sh demo/liens.sh retablir ; ou tout effacer : sh demo/demo.sh arreter" >&2
+            "sh demo/liens.sh retablir ; ou tout effacer : sh demo/demo.sh arreter" >&2 || :
         exit 1
     }
 }
@@ -205,9 +207,11 @@ proteger() {
     verrouiller
     trap remettre EXIT
     # Ignorer d'abord : un second signal ne doit pas couper court à la sortie.
-    trap 'trap "" INT TERM HUP; exit 129' HUP
-    trap 'trap "" INT TERM HUP; exit 130' INT
-    trap 'trap "" INT TERM HUP; exit 143' TERM
+    trap 'trap "" INT TERM HUP PIPE; exit 129' HUP
+    trap 'trap "" INT TERM HUP PIPE; exit 130' INT
+    trap 'trap "" INT TERM HUP PIPE; exit 143' TERM
+    # Sans quoi un écrit sur un tuyau fermé tue le script sans passer par `remettre`.
+    trap 'trap "" INT TERM HUP PIPE; exit 141' PIPE
 }
 
 # coupure CAS [SECONDES] [DELAI] : coupe, pose de chaque côté, prouve, rétablit, attend l'accord.

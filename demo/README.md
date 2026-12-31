@@ -88,6 +88,10 @@ liens avant de sortir. La remise en état dure quelques secondes et s'annonce à
 Ctrl+C pendant ce temps sont sans effet. Un `SIGKILL` ou l'arrêt de la machine ne le peuvent pas :
 `sh demo/liens.sh retablir`, ou `sh demo/demo.sh arreter`.
 
+Si la remise en état ne finit pas (Docker ne répond plus), tuer le script et `liens.sh retablir`,
+repérés par `pgrep -af 'demo.sh|liens.sh'`, avec `kill -KILL` (les autres signaux sont ignorés), puis
+`sh demo/demo.sh arreter`.
+
 `retablir` échoue tant qu'un nœud est arrêté (tué pendant une coupure, par exemple) : le redémarrer
 d'abord, ou tout effacer avec `arreter`.
 
