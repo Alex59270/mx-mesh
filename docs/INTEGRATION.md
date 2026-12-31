@@ -1309,7 +1309,8 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
     (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
   - une alerte `Flash` peut encore attendre l'échange périodique : voisin muet ou lien radio (pas
     de relance), alerte écrite alors que la requête est encore en file (si elle part ensuite,
-    la relance suivante la remplace), alerte perdue hors coupure ;
+    la relance suivante la remplace), seconde alerte perdue pendant que la session ouverte pour la
+    première attend sa réponse, alerte perdue hors coupure ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
   - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
     plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;

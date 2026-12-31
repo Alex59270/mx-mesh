@@ -6873,6 +6873,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - cela vaut aussi quand les quatre renvois de D-266 sont épuisés, et pour la requête que
     l'exception de D-269 retiendrait (partie après la réception qui a demandé la relance, dans une
     session à laquelle le voisin a déjà répondu) : l'alerte l'emporte sur l'exception ;
+  - une session que ce remplacement a ouverte n'est plus remplacée à son tour, même après une
+    réponse du voisin : ses requêtes sont renvoyées dans les quatre renvois de D-266, ou retenues
+    par l'exception de D-269. Une session ouverte autrement (échéance périodique, appel de l'hôte,
+    relance sans requête en attente) peut être remplacée de nouveau ;
   - sinon rien ne change : la requête est renvoyée dans les quatre renvois de D-266, ou retenue par
     l'exception de D-269 ;
   - une requête encore en file n'est pas touchée ; une opération rejouée ou déjà connue ne compte
@@ -6881,16 +6885,19 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** (chiffres de l'étude, simulés) : une session neuve après la réponse de
   la requête renvoyée (même effet sur IP, rien sur un aller long, plus d'octets émis) ; remplacer
   toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas une alerte écrite plus
-  de 8 s avant le retour ; reste ouvert pour les pertes).
+  de 8 s avant le retour ; reste ouvert pour les pertes) ; ne protéger la session neuve que jusqu'à
+  la première réponse du voisin, borner à deux remplacements entre deux réponses, ou ne remplacer
+  qu'une requête en retard ou restée sans réponse : chacun laissait des cas sans reprise.
 - **Conséquences** :
   - une réponse à la requête remplacée est ignorée ;
-  - sur un aller long, les sessions remplacées peuvent retarder le rattrapage des autres données :
-    à 8 s d'aller, le pire de douze phases passe de 89,8 à 104,1 s, et la plus touchée de 72,0 à
-    104,1 s, soit deux allers-retours ; aucune donnée n'est perdue
-    (`alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut`) ;
+  - des alertes en salves des deux côtés et des coupures répétées peuvent retarder les autres
+    données : à 2 s d'aller, le pire essayé passe de 121 à 864 s ; à 3 s, 4 arrivées sur 24
+    manquent encore après 50 min, contre 2 sans la règle. Après une seule coupure à 8 s d'aller, le
+    pire passe de 394 à 320 s ;
   - restent à l'échange périodique : un voisin muet, un lien radio ou non déclaré (pas de relance),
     une requête encore en file quand l'alerte est écrite (si elle part ensuite, la relance suivante
-    la remplace), et une alerte perdue hors coupure ;
+    la remplace), une seconde alerte perdue pendant que la session ouverte par la règle attend sa
+    réponse, et une alerte perdue hors coupure ;
   - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
 - **On y revient si** : une mesure montre un pire rattrapage des autres données plus long de plus
   d'un aller-retour que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).

@@ -6175,19 +6175,40 @@ hôte qui tourne toutes les 100 ms, 60 phases. Délai de la fin de la coupure à
 | 5 s | 29,2 | 0,8 |
 | 20 s | 29,2 | 0,8 |
 
-### Aller long : les `state` d'une coupure de 20 s
+### Les autres données pendant que des alertes circulent
 
-Deux moteurs, une alerte toutes les 2 ou 4 s après le retour, quatre rythmes du voisin, 12 phases.
-Pire délai du dernier `state` après le retour. Essai jetable, sauf la ligne gardée dans
-`mx-engine` (8 s, alerte toutes les 2 s, un rythme) : 89,8 → 104,1 s.
+Deux moteurs, relance allumée, essais jetables. Pire délai en s entre la fin de la coupure et la
+dernière arrivée ; « sans borne » : la même règle sans la protection de la session neuve. Salves :
+3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
+coupure, coupures de 10 s répétées, 12 phases.
 
-| aller | `main` pire (s) | méthode (s) |
-|---:|---:|---:|
-| 1 s | 16 | 16 |
-| 5 s | 68 | 68 |
-| 8 s | 104 | 105 |
+| aller, salves, coupures toutes les | `main` | sans borne | méthode |
+|---|---:|---:|---:|
+| 2 s, 5 s, 43,7 s | 121 | jamais | 864 |
+| 2 s, 6,7 s, 43,7 s | 73 | jamais | 186 |
+| 3 s, 6,7 s, 43,7 s | 234 | jamais | 234 |
+| 3 s, 6,7 s, 61,3 s | 85 | jamais | 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 207 | 891 | 207 |
 
-Tous les `state` arrivent. Une phase prise à part peut perdre jusqu'à deux allers-retours.
+À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
+50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
+des 24 arrivées en 50 min.
+
+Une seule coupure de 20 s, aller de 8 s, une alerte toutes les 2 s après le retour, 12 phases ; pire
+délai du dernier `state` :
+
+| `state` écrits | `main` | sans borne | méthode |
+|---:|---:|---:|---:|
+| 20 | 106 | 106 | 106 |
+| 100 | 394 | 472 | 320 |
+| 200 | 906 | 1 018 | 882 |
+
+Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s).
+
+Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
+lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
+sur `main`) ; à 50 ms, les deux attendent l'échange périodique, 30 s au plus.
 
 ### Octets émis
 
@@ -6207,7 +6228,7 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 
 | classe 0 | `main` | méthode | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | 447 784 | 447 836 | +52 |
+| Flash du moteur (o, plafond 450 000) | 447 784 | 447 908 | +124 |
 | pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
 | pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
