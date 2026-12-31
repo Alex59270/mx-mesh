@@ -1,0 +1,18 @@
+# Liste blanche : rien n'entre dans le contexte sans être nommé ici.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!xtask
+!demo/preparer.sh
+!demo/temoin.py
+!demo/requirements.txt
+**/target
+# Secrets et états d'essai, quelle que soit la casse.
+**/*.[kK][eE][yY]
+**/*.[pP][eE][mM]
+**/*.[pP]12
+**/*.[pP][fF][xX]
+**/.[eE][nN][vV]*
+**/*.[rR][eE][dD][bB]*
+**/*.[eE][pP][oO][cC][hH]
