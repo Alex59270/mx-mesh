@@ -23,6 +23,7 @@ signal-hook.workspace = true
 
 [dev-dependencies]
 mx-store-mem.workspace = true
+proptest.workspace = true
 rcgen.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
