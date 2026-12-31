@@ -43,6 +43,7 @@ class Flux(unittest.TestCase):
         brut = temoin.evenement("mx-a", A).replace(b'type="a-f-G-U-C"', b'type="t-x-takp-q"')
         self.assertEqual(temoin.Flux().lire(brut), [])
 
+
 class Ecoute(unittest.TestCase):
     def port_libre(self):
         with socket.create_server(("127.0.0.1", 0)) as prise:

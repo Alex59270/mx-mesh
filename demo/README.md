@@ -48,16 +48,21 @@ propre objet soit sorti se voit chez les autres nœuds.
 
 ## Temps observés
 
-Mesuré sur conteneurs, une seule machine, sans perte ni retard ajoutés, de `a` à `d` (trois liens) :
+Mesuré sur conteneurs, une seule machine, sans perte ni retard ajoutés, de `a` à `d` (trois liens),
+en deux lancements :
 
-| Sens | Passages | Médiane | Étendue |
-|---|---:|---:|---|
-| `a` vers `d` | 12 | 46,7 s | de 14,3 à 58,3 s |
-| `d` vers `a` | 12 | 24,3 s | de 4,4 à 29,3 s |
+| Lancement (commit) | Sens | Passages | Médiane | Étendue |
+|---|---|---:|---:|---|
+| 1 (`1d41f8d2`) | `a` vers `d` | 12 | 9,1 s | de 0,3 à 59,4 s |
+| 1 (`1d41f8d2`) | `d` vers `a` | 12 | 20,2 s | de 1,6 à 29,1 s |
+| 2 (`736397cc`) | `a` vers `d` | 12 | 15,7 s | de 3,2 à 34,2 s |
+| 2 (`736397cc`) | `d` vers `a` | 12 | 40,3 s | de 27,2 à 54,2 s |
 
-Le temps compte de la pose sur un serveur TAK à la réception sur l'autre. Il dépend surtout de
+Le temps compte de la pose sur un serveur TAK à la réception sur l'autre. **Il varie beaucoup d'un
+lancement à l'autre** : ne pas tirer une valeur typique d'un seul. Il dépend entre autres de
 l'instant de la pose dans le cycle des nœuds : un nœud intermédiaire peut attendre jusqu'à 30 s.
-L'écart entre les deux sens vient d'un seul lancement ; il n'est pas expliqué.
+`d` vers `a` est le plus lent dans ces deux lancements, mais un lancement antérieur donnait
+l'inverse ; l'écart entre les sens n'est pas expliqué.
 
 ## Ce qui est créé
 
