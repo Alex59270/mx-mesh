@@ -6015,3 +6015,146 @@ cargo build --release --manifest-path tools/mesure-alloc/Cargo.toml
 MX_DIR=<dossier sur le support à mesurer> MX_ECRITURES=10 \
   sh -c 'bash scripts/mesures-546.sh avant=<binaire> apres=<binaire>'
 ```
+
+## Relance automatique sur un lien IP (#670, D-269, 2026-12-30)
+
+`main` : `ac32df63`. Méthode : la tête de la PR. Essais **simulés ou en boucle locale, jetables**
+(non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel. Sauf celles datées du 2026-12-31,
+les séries précèdent l'exception faite à la relance reportée (`engins`, plus bas).
+
+### Deux `mx-node` en boucle locale : reprise après 5 s de coupure
+
+UDP chiffré, temps simulé au pas de 100 ms, chaque côté écrit à rythme régulier et une fois pendant
+la coupure. Délai de la fin de la coupure à l'arrivée de cette écriture des deux côtés ; 30 graines.
+
+| écrit toutes les | perte | `main` médiane / max (s) | méthode (s) |
+|---:|---:|---:|---:|
+| 1 s | 0 % | 20,6 / 25,0 | 0,4 / 0,4 |
+| 4 s | 0 % | 20,8 / 25,2 | 1,4 / 3,4 |
+| 10 s | 0 % | 20,7 / 25,1 | 5,3 / 10,9 |
+| 1 s | 10 % | 21,3 / 82,7 | 0,8 / 1,7 |
+| 4 s | 10 % | 21,3 / 54,3 | 3,0 / 34,6 |
+| 10 s | 10 % | 21,9 / 81,9 | 7,2 / 23,2 |
+
+### Deux moteurs, latence réglée : délai de reprise
+
+Médiane / maximum en s, rythmes d'écriture de 1, 4, 10 et 30 s réunis (dont irréguliers), 30 graines
+par cas ; « jamais » : pas arrivé 400 s après la coupure.
+
+| aller (ms) | perte | coupure (s) | `main` | méthode |
+|---:|---:|---:|---:|---:|
+| 50 | 0 % | 5 | 20,6 / 29,9 | 4,1 / 29,6 |
+| 50 | 0 % | 10 | 15,7 / 30,1 | 2,9 / 28,5 |
+| 50 | 10 % | 5 | 25,3 / 85,7 | 12,6 / 64,5 |
+| 50 | 10 % | 10 | 19,1 / 80,8 | 10,3 / 89,4 |
+| 1 200 | 0 % | 5 | 28,6 / 37,8 | 11,9 / 37,1 |
+| 1 200 | 10 % | 5 | 39,5 / 136,5 | 25,9 / 120,4 |
+| 5 000 | 0 % | 5 | 74,2 / 80,1 | 42,2 / 79,1 |
+| 5 000 | 10 % | 5 | 113,5 / jamais | 69,8 / 220,7 |
+| 8 000 | 0 % | 5 | 69,9 / 127,7 | 40,4 / 123,9 |
+| 8 000 | 10 % | 5 | 158,5 / jamais | 88,7 / jamais |
+
+Sur 144 cas : médiane meilleure dans 125, **plus lente que `main` dans 4** ; maximum seul plus long
+dans 9. Essais sans reprise sur 4 320 : 16 sur `main`, 1 avec la méthode.
+
+### Où c'est moins bon que sans relance
+
+| cas | `main` médiane (s) | méthode (s) |
+|---|---:|---:|
+| 50 ms, 10 % de pertes, coupure 5 s, écrit toutes les 30 s | 21,3 | 24,7 |
+| 50 ms, 10 %, coupure 10 s, 30 s | 20,0 | 25,4 |
+| 50 ms, 10 %, coupure 20 s, 10 s irrégulier | 11,0 | 18,6 |
+| 1 200 ms, 10 %, coupure 10 s, 30 s | 29,4 | 38,5 |
+| **deux coupures rapprochées**, 50 ms, sans perte, 10 s, écrit toutes les 4 s | 6,0 | 18,1 |
+
+Deux coupures rapprochées : la médiane est plus lente que `main` dans 10 cas sur 48 ; dans
+l'exemple ci-dessus, le maximum reste plus bas (20,5 contre 30,6 s). Explication probable, non
+vérifiée : la première relance décale l'échange périodique et la seconde coupure n'est pas vue, son
+écart n'atteignant pas le double du précédent. Sous pertes, le gain fond : l'échange relancé peut se
+perdre. Un voisin qui écrit toutes les 30 s échappe souvent à la détection.
+
+### L'hôte qui appelle dès le retour (`engins`, 2026-12-31)
+
+La relance seule, reportée d'une seconde derrière l'appel de l'hôte, renvoyait la requête que la
+session ouverte par cet appel venait de faire partir : les doublons retardaient la position
+courante. Depuis, elle ne renvoie pas une requête partie après la réception qui l'a demandée, dans
+une session à laquelle le voisin a déjà répondu.
+
+Banc de l'exemple, temps simulé, fil à 384 kbit/s, latence de 20 ms, sans perte, coupure de
+10 min, 8 instants de coupure, médiane / pire. « avant » : la relance qui renvoie toujours la
+requête ; « sans relance » : variante jetable. Les octets « vers le poste » sont ceux que les deux
+engins mettent sur le fil, en-têtes comptés, pendant les 300 s qui suivent la reprise ; ils varient
+d'environ 0,5 % d'un lancement à l'autre.
+
+| alertes | mesure | avant | sans relance | avec la règle |
+|---|---|---:|---:|---:|
+| non | âge de la position (s) | 5,2 / 5,6 | 4,0 / 4,2 | 4,0 / 4,2 |
+| non | rattrapage (s) | 7,3 / 9,0 | 5,8 / 7,6 | 5,8 / 7,6 |
+| non | vers le poste (ko, médiane) | 2 209 | 2 085 | 2 085 |
+| oui | âge de la position (s) | 5,2 / 5,6 | 4,0 / 4,3 | 4,0 / 4,3 |
+| oui | alerte la plus lente (s) | 5,1 / 5,2 | 3,8 / 3,9 | 3,8 / 4,0 |
+| oui | rattrapage (s) | 7,3 / 9,0 | 5,8 / 7,6 | 5,8 / 7,6 |
+| oui | vers le poste (ko, médiane) | 2 271 | 2 144 | 2 149 |
+
+Deux moteurs, aller de 0,5 s, les deux côtés écrivent chaque seconde, coupure de 5 s sans appel,
+30 phases, délai de reprise, médiane / pire : avant 3,0 / 3,4 s, avec la règle 3,0 / 3,4 s, sans
+relance 19,0 / 31,5 s. La requête perdue est partie avant la réception : elle est renvoyée.
+
+Pertes, coupure de 10 min, sans appel, 112 graines, rattrapage de la trace (essai jetable de la
+règle, avant son écriture définitive) : à 5 %, médiane 6,5 → 7,2 s, pire 60,6 → 60,5 s ; à 10 %,
+médiane 31,6 → 31,9 s, pire 123,4 → 90,6 s.
+
+### Alerte `Flash` écrite après la requête perdue
+
+Deux moteurs, aller de 50 ms, sans perte, `sync_period` de 30 s. B écrit chaque seconde ; A n'écrit
+qu'une alerte `Flash`, 0,5 s avant la fin de la coupure. 60 phases (début de la coupure de 60 à
+89,5 s, pas de 0,5 s). Délai de la fin de la coupure à l'arrivée de l'alerte chez B. Essai jetable,
+`main` : `ac32df63`.
+
+| coupure | `main` médiane / max (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 14,9 / 29,7 | 0,7 / 29,2 |
+| 20 s | 14,9 / 29,7 | 14,4 / 29,2 |
+
+Aucune phase n'est plus lente qu'avec `main`. La relance renvoie telle quelle la requête restée sans
+réponse, avec l'empreinte `Flash` d'alors : quand cette requête précède l'alerte, l'alerte attend
+l'échange périodique.
+
+### Octets émis
+
+Deux moteurs, une heure, `obs` de 40 o, sans perte, aller de 50 ms puis 1,2 s, voisin qui écrit
+toutes les 1, 4, 10 ou 30 s (régulier, irrégulier, alterné), un ou deux côtés : le plus gros ajout
+sur 48 cas est de **+3,4 %** (1,2 s d'aller, deux côtés, 10 s irrégulier). Sous 10 % de pertes :
++2,0 % au plus. À rythme régulier et 50 ms : +0,0 % au plus.
+
+| simulation | `main` (o) | méthode (o) | écart |
+|---|---:|---:|---:|
+| S1, 12 graines (médiane) | 151 220 | 154 150 | +1,9 % |
+| S2, 30 graines (médiane) | 395 767 | 395 297 | -0,1 % |
+| chaîne de 5, écrit toutes les 1 s, 1 h | 5 090 520 | 5 090 520 | 0 |
+| chaîne de 5, 4 s | 2 107 282 | 2 102 288 | -0,2 % |
+| chaîne de 5, 10 s | 1 528 402 | 1 041 263 | -32 % |
+| chaîne de 5, 30 s | 1 271 122 | 726 668 | -43 % |
+
+S1, S2 et la chaîne : relance allumée sur **tous** les liens, alors que S1 et S2 ont des débits de
+radio, où elle est éteinte. Convergence : S1 182 / 209 → 201 / 211 s (médiane / max), S2
+212 / 961 → 168 / 473 s. Les baisses de la chaîne à 10 et 30 s ne sont pas expliquées et sa
+convergence n'est pas vérifiée : ne pas s'en prévaloir.
+
+**Voisin hostile** (une obs valide rejouée selon tous les cycles de 1 à 3 écarts pris parmi 0,1, 1,
+3, 6, 12 et 24 s, 1 h) : 720 relances au plus, soit une toutes les 5 s en régime établi (à
+l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `main`.
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine.
+
+| classe 0 | `main` | méthode | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 446 136 | 447 684 | +1 548 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 412 | 22 444 | +32 |
+| pic de pile, essai de profondeur (o) | 19 388 | 19 420 | +32 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
+La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
+n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.

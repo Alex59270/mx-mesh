@@ -281,6 +281,13 @@ et un aléa ; après `parents_retry_limit` relances, l'opération en attente est
 (D-126, D-141).
 _À éviter_ : réémission (réservée à la garde)
 
+**Relance de l'échange** :
+Réconciliation reprise avec un voisin sans attendre la période, avec l'empreinte du registre, sans
+rien jeter de ce qui attend : sur demande de l'hôte, qui ouvre une session neuve, ou, sur un lien
+IP, à la première opération reçue après un silence, qui renvoie la requête en cours quand elle est
+restée sans réponse au lieu d'ouvrir une session, sauf exception de D-269 (D-260, D-269).
+_À éviter_ : reconnexion, réouverture du lien
+
 **Filtre de relais** :
 Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
 plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
