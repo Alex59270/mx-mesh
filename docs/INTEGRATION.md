@@ -35,7 +35,8 @@ Côté intégration, il y a six choses à faire :
 6. assembler le nœud avec `NodeBuilder` et le piloter (§5 et §7).
 
 **Parcours le plus court** : copiez la dépendance (§2) et l'exemple complet (§5), qui relie deux
-nœuds en mémoire ; puis remplacez l'adaptateur par celui de TAK (§6). Pour exclure un nœud perdu,
+nœuds en mémoire ; puis remplacez l'adaptateur par celui de TAK (§6). Pour des drones ou des
+robots, voir « Exemple : deux engins et un poste » (§5). Pour exclure un nœud perdu,
 voir §11.
 
 ## 2. Dépendance et fonctionnalités
@@ -812,6 +813,80 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 `cargo run` affiche `B lit /t1/c42/state/status/alpha = [112, 114, 101, 116]` : les octets posés,
 sans leur enveloppe de mutation.
+
+### Exemple : deux engins et un poste
+
+```sh
+cargo run -p matrix --example engins
+```
+
+Sous Linux, depuis le dépôt. Le code est dans `crates/matrix/examples/engins/` et n'emploie que
+l'API publique des crates : `matrix`, `mx-store-redb`, `mx-transport-udp` et `mx-crypto-link`.
+
+**Ce qu'il montre.** Deux engins reliés à un poste par des liens UDP chiffrés (XChaCha20-Poly1305,
+une clé par lien), chacun avec son journal sur disque, en boucle locale pendant six secondes : une
+coupure, une alerte par engin, un engin arrêté net puis relancé, le retour du lien, que l'hôte dit
+par `link_restored` (§7). Il affiche ce que le poste a à la fin.
+
+| Donnée | Écriture |
+|---|---|
+| position courante | une `obs` `Routine` par engin, à 10 Hz |
+| alerte | une `obs` `Flash`, chacune sous son propre nom, tiré au hasard : deux alertes de la même milliseconde, ou d'avant et d'après un redémarrage, ne se remplacent pas |
+| trace | une `obs` `Routine` par segment de positions, sous un nom numéroté |
+
+Les noms de la trace tournent en anneau de 240 : un nom repris remplace l'ancien segment. Un segment
+dure 5 s en usage réel (1 s dans la démonstration), soit 20 min de trace. Le numéro suivant se
+relit dans les segments que le nœud republie à son démarrage (§6) : il n'y a pas de compteur à
+garder.
+
+**Ce qu'il ne garantit pas.**
+
+- Un engin perdu avant d'avoir revu un voisin : ce qu'il n'a pas transmis est perdu avec lui.
+- À l'arrêt brutal, le segment en cours est perdu.
+- Arrêt brutal ou coupure de courant : les `obs` `Routine` vont sur le disque en 30 s au plus
+  (D-225). Jusqu'à 30 s de trace peuvent donc être perdues, et non le seul segment en cours. Un
+  arrêt propre écrit tout. Les alertes `Flash` sont écrites à la fin du pas (D-259).
+- Coupure plus longue que l'anneau (20 min) : le début de la trace est remplacé par la suite. Un
+  anneau plus long en garde plus et prend plus de place.
+- Chaque alerte a un nom neuf : le journal grandit avec elles, sans borne (`docs/LIMITES.md` L-35).
+- Aucune vraie radio n'a été essayée.
+- Pas d'usage pour l'urgence.
+
+**Sur un lien lent, le rattrapage de la trace retarde la position courante et les alertes.** La
+façade n'utilise pas le crédit de lien et ne borne pas la file du lien : elle remet au transport
+ce que le moteur émet, le rattrapage remplit cette file, et tout ce qui part après lui attend
+derrière, les alertes `Flash` comprises. Le critère des 5 s sur la position, après une coupure de
+10 min, ne tient pas sous environ 384 kbit/s.
+
+Mesuré **en temps simulé, sans radio et sans perte** : deux engins, positions à 10 Hz, segments de
+5 s, liens chiffrés, 20 ms de latence, débit donné par lien et par sens, observé 150 s après le
+retour. « Position » est le pire âge de la position courante au poste, la plus vieille des deux.
+« Alerte » est le pire délai jusqu'au poste d'une alerte levée après le retour, à raison d'une par
+seconde et par engin pendant 140 s ; il est relevé dans un second passage, où ces alertes partent
+aussi.
+
+Coupure de 10 min :
+
+| Débit (kbit/s) | Trace rendue | Position, avec trace | Alerte, avec trace | Position, sans trace (témoin) | Alerte, sans trace |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 12 000 sur 12 000 | 60,1 s | 60,2 s | 0,1 s | 0,1 s |
+| 128 | 12 000 sur 12 000 | 22,1 s | 21,8 s | 0,1 s | 0,1 s |
+| 256 | 12 000 sur 12 000 | 7,8 s | 7,7 s | 0,1 s | 0,1 s |
+| 384 | 12 000 sur 12 000 | 4,0 s | 3,8 s | 0,1 s | 0,1 s |
+| 512 | 12 000 sur 12 000 | 2,9 s | 2,6 s | 0,1 s | 0,1 s |
+
+**Le seuil de 384 kbit/s ne vaut que pour 10 min.** Plus la coupure est longue, plus le retard
+grandit. Coupure de 15 min, avec trace :
+
+| Débit (kbit/s) | Trace rendue | Position | Alerte |
+|---:|---:|---:|---:|
+| 384 | 18 000 sur 18 000 | 7,1 s | 6,9 s |
+| 512 | 18 000 sur 18 000 | 4,4 s | 4,1 s |
+
+Les débits auxquels les essais exigent 5 s, 384 et 512 kbit/s après 10 min de coupure, ont été
+retenus après la mesure. Si le lien est plus lent, ou la coupure plus longue : n'envoyez pas la
+trace, ou acceptez que la position **et les alertes** arrivent avec ce retard. Les tables se
+rejouent par `cargo test -p matrix --example engins print_the_delay -- --ignored --nocapture`.
 
 ## 6. Implémenter `Adapter`
 
