@@ -1,5 +1,5 @@
 #!/bin/sh
-# Démonstration à cinq nœuds : sh demo/demo.sh lancer | verifier | mesurer | arreter
+# Démonstration à cinq nœuds : sh demo/demo.sh, sans argument pour l'usage.
 set -eu
 cd "$(dirname "$0")"
 
@@ -21,9 +21,16 @@ restes() {
     docker network ls -q --filter "label=com.docker.compose.project=$PROJET"
 }
 
+usage() {
+    echo "usage : sh demo/demo.sh lancer | verifier [secondes] | mesurer [passages] | arreter" >&2
+    echo "        sh demo/demo.sh coupure lien|noeud|partage|pertes [secondes] [délai] | scenario" >&2
+    echo "        sh demo/demo.sh mesurer-retour [passages] [cas]" >&2
+    exit 2
+}
+
 lancer() {
     [ -z "$(restes)" ] || { echo "déjà lancée ou mal arrêtée : sh demo/demo.sh arreter" >&2; exit 1; }
-    dc build cles certificats
+    dc build cles certificats liens
     dc up -d
     # `up` rend la main avant que les serveurs écoutent.
     for s in $SERVEURS; do
@@ -56,28 +63,33 @@ millisecondes() {
     echo $(($(date +%s%N) / 1000000))
 }
 
-# Compare les cinq nœuds ; $1 et $2 : objets posés sur taky-a et taky-d.
+# Compare les cinq nœuds, en même temps ; $1 et $2 : objets posés sur taky-a et taky-d.
+# `a` ne reçoit pas de son serveur ce qu'il en tient : il n'est contrôlé que sur $2, `d` sur $1.
 comparer() {
     r=0
-    dans taky-a controler a "$2" || r=1
-    dans temoin-b controler b "$1" "$2" || r=1
-    dans temoin-c controler c "$1" "$2" || r=1
-    dans taky-d controler d "$1" || r=1
-    dans temoin-e controler e "$1" "$2" || r=1
+    pids=
+    dans taky-a controler a $2 &
+    pids="$pids $!"
+    dans temoin-b controler b $1 $2 &
+    pids="$pids $!"
+    dans temoin-c controler c $1 $2 &
+    pids="$pids $!"
+    dans taky-d controler d $1 &
+    pids="$pids $!"
+    dans temoin-e controler e $1 $2 &
+    pids="$pids $!"
+    for p in $pids; do wait "$p" || r=1; done
     return $r
 }
 
-verifier() {
-    delai=${1:-120}
-    en_marche
-    lat=$(latitude)
-    pose_a=$(dans taky-a poser equipe-a "$lat" 2.00000) || { en_marche; exit 1; }
-    pose_d=$(dans taky-d poser equipe-d "$lat" 3.00000) || { en_marche; exit 1; }
-    echo "posés : $pose_a ; $pose_d"
+# attendre_accord DELAI OBJETS_A OBJETS_D : sort en 2 sans accord dans le délai.
+# Laisse dans `ecoule` les millisecondes attendues.
+attendre_accord() {
+    delai=$1
     debut=$(millisecondes)
     while :; do
         accord=
-        lignes=$(comparer "$pose_a" "$pose_d") && accord=1
+        lignes=$(comparer "$2" "$3") && accord=1
         ecoule=$(($(millisecondes) - debut))
         # Après la comparaison : un service tué pendant l'attente est nommé, code 1.
         en_marche
@@ -86,12 +98,141 @@ verifier() {
             return
         fi
         [ $ecoule -lt $((delai * 1000)) ] || break
-        sleep 3
+        sleep 1
     done
     [ -z "$accord" ] || lignes="accord après $((ecoule / 1000)) s, au-delà du délai"
     echo "$lignes" >&2
     echo "ÉCHEC : pas d'accord en $delai s" >&2
     exit 2
+}
+
+verifier() {
+    en_marche
+    lat=$(latitude)
+    pose_a=$(dans taky-a poser equipe-a "$lat" 2.00000) || { en_marche; exit 1; }
+    pose_d=$(dans taky-d poser equipe-d "$lat" 3.00000) || { en_marche; exit 1; }
+    echo "posés : $pose_a ; $pose_d"
+    attendre_accord "${1:-120}" "$pose_a" "$pose_d"
+}
+
+# Choisit le geste d'un cas, les liens qu'il touche et les côtés qu'il sépare.
+cas() {
+    case $1 in
+    lien) geste="couper cd" touches="cd" cotes="a,b,c d,e" ;;
+    noeud) geste="isoler d" touches="cd de" cotes="a,b,c d e" ;;
+    partage) geste="partager a,b" touches="bc" cotes="a,b c,d,e" ;;
+    pertes) geste="degrader cd 30 200" touches="cd" cotes="a,b,c,d,e" ;;
+    *) usage ;;
+    esac
+}
+
+meme_cote() {
+    for c in $cotes; do
+        case ",$c," in
+        *",$1,"*) case ",$c," in *",$2,"*) return 0 ;; *) return 1 ;; esac ;;
+        esac
+    done
+    return 1
+}
+
+# Pendant la coupure : chaque nœud a les objets posés de son côté, et aucun de l'autre.
+separes() {
+    r=0
+    for n in a b c d e; do
+        if meme_cote $n a; then voulu_a=$pose_a; else voulu_a="!${pose_a%%=*}"; fi
+        if meme_cote $n d; then voulu_d=$pose_d; else voulu_d="!${pose_d%%=*}"; fi
+        case $n in a | d) s=taky-$n ;; *) s=temoin-$n ;; esac
+        dans $s controler $n "$voulu_a" "$voulu_d" || r=1
+    done
+    return $r
+}
+
+# `wait` s'interrompt sur un signal, pas `sleep` en avant-plan.
+pause() {
+    sleep "$1" &
+    dormeur=$!
+    wait $dormeur
+    dormeur=
+}
+
+# À la sortie, quelle qu'en soit la cause : liens rétablis, dossier de mesure effacé.
+remettre() {
+    code=$?
+    # Un second Ctrl+C ne doit pas laisser un lien coupé.
+    trap '' INT TERM HUP
+    [ -z "${dormeur:-}" ] || kill "$dormeur" 2>/dev/null || :
+    if [ -n "${tmp:-}" ]; then
+        [ $code -eq 0 ] || cat "$tmp/sortie" >&2 2>/dev/null || :
+        rm -rf "$tmp"
+    fi
+    [ -z "${a_retablir:-}" ] && return
+    sh liens.sh retablir || {
+        echo "ATTENTION : liens peut-être encore coupés : sh demo/liens.sh retablir" >&2
+        exit 1
+    }
+}
+
+proteger() {
+    trap remettre EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+
+# coupure CAS [SECONDES] [DELAI] : coupe, pose de chaque côté, prouve, rétablit, attend l'accord.
+coupure() {
+    cas "$1"
+    en_marche
+    proteger
+    a_retablir=1
+    sh liens.sh retablir
+    sh liens.sh $geste
+    echo "cas $1 : $geste, pendant ${2:-90} s"
+    lat=$(latitude)
+    pose_a=$(dans taky-a poser "$1-a-$(date +%s)" "$lat" 2.00000)
+    pose_d=$(dans taky-d poser "$1-d-$(date +%s)" "$lat" 3.00000)
+    pause "${2:-90}"
+    en_marche
+    if [ "$1" != pertes ]; then
+        separes || {
+            echo "ÉCHEC : pendant la coupure, les côtés ($cotes) ne sont pas ceux attendus" >&2
+            exit 3
+        }
+        echo "coupure prouvée : chaque côté a ses objets, aucun de ceux de l'autre"
+    fi
+    sh liens.sh retablir $touches
+    a_retablir=
+    echo "liens rétablis"
+    attendre_accord "${3:-120}" "$pose_a" "$pose_d"
+}
+
+scenario() {
+    tous_a= tous_d=
+    for nom in lien noeud partage pertes; do
+        coupure $nom
+        tous_a="$tous_a $pose_a" tous_d="$tous_d $pose_d"
+    done
+    echo "contrôle final : les objets des quatre cas"
+    attendre_accord 30 "$tous_a" "$tous_d"
+}
+
+# mesurer_retour [PASSAGES] [CAS] : du lien rétabli à l'accord des cinq nœuds.
+mesurer_retour() {
+    n=${1:-10}
+    cas "${2:-lien}"
+    tmp=$(mktemp -d)
+    proteger
+    i=1
+    while [ $i -le "$n" ]; do
+        # Durée au hasard : sinon le retour tombe toujours au même point du cycle des nœuds.
+        coupure "${2:-lien}" $((90 + $(od -An -N2 -tu2 /dev/urandom) % 30)) 180 >"$tmp/sortie"
+        s=$(awk -v ms="$ecoule" 'BEGIN { printf "%.1f", ms / 1000 }')
+        echo "$s" >>"$tmp/retour-${2:-lien}"
+        echo "passage $i : $s s"
+        i=$((i + 1))
+    done
+    echo "mesuré sur conteneurs, une seule machine"
+    resume "retour-${2:-lien}"
 }
 
 # un_passage ORIGINE DESTINATION : secondes entre la pose et l'arrivée.
@@ -145,10 +286,16 @@ arreter() {
 }
 
 case ${1:-} in
-lancer | arreter) "$1" ;;
+lancer | arreter | scenario) "$1" ;;
 verifier | mesurer) "$@" ;;
-*)
-    echo "usage : sh demo/demo.sh lancer | verifier [secondes] | mesurer [passages] | arreter" >&2
-    exit 2
+coupure)
+    [ $# -ge 2 ] || usage
+    shift
+    coupure "$@"
     ;;
+mesurer-retour)
+    shift
+    mesurer_retour "$@"
+    ;;
+*) usage ;;
 esac

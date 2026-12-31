@@ -12,8 +12,9 @@ une vraie radio, la portée, la batterie, le nombre d'appareils ou des horloges 
 Seules les positions passent. **mx ne transmet ni alerte, ni évacuation, ni dessin : ne pas compter
 sur lui pour l'urgence.** mx garde la dernière position de chaque objet, pas son trajet.
 
-Les cinq nœuds partagent une même clé d'essai pour leurs liens. Aucune coupure, comparaison avec et
-sans mx, ni exclusion d'un nœud n'est montrée ici.
+Les cinq nœuds partagent une même clé d'essai pour leurs liens. Les coupures sont posées par le
+noyau de la machine (`netem`) sur des liens virtuels. Aucune comparaison avec et sans mx, ni
+exclusion d'un nœud, n'est montrée ici.
 
 ## Lancer, vérifier, arrêter
 
@@ -25,12 +26,13 @@ paquets Python, dépendances Rust). Depuis la racine du dépôt :
 sh demo/demo.sh lancer        # construit les images, crée les clés, démarre les dix conteneurs
 sh demo/demo.sh verifier      # pose un objet sur chaque serveur TAK et attend l'accord des cinq nœuds
 sh demo/demo.sh mesurer 10    # temps d'un objet dans chaque sens, sur 10 passages
+sh demo/demo.sh scenario      # les quatre cas de coupure, l'un après l'autre
 sh demo/demo.sh arreter       # efface conteneurs, réseaux, volumes et secrets
 ```
 
-`arreter` marche aussi après un lancement interrompu. Les images `mx-demo-noeud` et
-`mx-demo-outils` et le cache de construction restent ; les retirer : `docker rmi mx-demo-noeud
-mx-demo-outils`.
+`arreter` marche aussi après un lancement interrompu. Les images `mx-demo-noeud`,
+`mx-demo-outils` et `mx-demo-liens` et le cache de construction restent ; les retirer : `docker rmi
+mx-demo-noeud mx-demo-outils mx-demo-liens`.
 
 `lancer` rend la main quand les serveurs TAK et les témoins écoutent ; il sort en 1, en nommant le
 premier qui n'écoute pas, après 60 s d'attente au plus pour chacun.
@@ -45,6 +47,66 @@ premier qui n'écoute pas, après 60 s d'attente au plus pour chacun.
 
 Pour `a` et `d`, le contrôle porte sur l'objet venu de l'autre serveur, lu sur leur `taky`. Que leur
 propre objet soit sorti se voit chez les autres nœuds.
+
+## Coupures et retours
+
+La démonstration lancée, `sh demo/demo.sh coupure CAS [secondes] [délai]` joue un cas (90 s de
+coupure et 120 s de délai sans précision), `scenario` joue les quatre :
+
+| Cas | Geste | Côtés pendant la coupure |
+|---|---|---|
+| `lien` | coupe le lien `c–d` | `a b c` et `d e` |
+| `noeud` | isole `d` (ses liens `c–d` et `d–e`) | `a b c`, `d`, `e` |
+| `partage` | partage entre `a b` et le reste | `a b` et `c d e` |
+| `pertes` | 30 % de pertes et 200 ms de retard sur `c–d`, dans chaque sens | aucune coupure |
+
+Les nœuds ne sont ni arrêtés ni prévenus : les paquets disparaissent sans erreur. Chaque cas
+rétablit d'abord tous les liens, pose un objet sur chaque serveur TAK (donc de chaque côté), attend,
+vérifie, rétablit et attend l'accord. Avant de rétablir, et sauf pour `pertes`, le script exige que
+chaque nœud ait les objets posés de son côté et **aucun de ceux de l'autre**. `scenario` contrôle en
+plus, à la fin, les objets des quatre cas. `e`, seul dans le cas `noeud`, n'a aucun des deux objets ;
+ce cas ne montre pas que `e` reçoit encore quelque chose.
+
+| Code | Sens |
+|---|---|
+| 0 | accord des cinq nœuds après le retour |
+| 1 | un service arrêté, un objet non posé, ou un lien qui ne se coupe ou ne se rétablit pas |
+| 2 | pas d'accord dans le délai après le retour |
+| 3 | pendant la coupure, un côté n'a pas reçu son objet, ou a reçu celui de l'autre |
+
+Voir le contrôle échouer, avec un lien laissé coupé (code 2) :
+
+```sh
+sh demo/liens.sh couper cd
+sh demo/demo.sh verifier
+sh demo/liens.sh retablir
+```
+
+Ctrl+C, `SIGTERM` et `SIGHUP` pendant `coupure`, `scenario` ou `mesurer-retour` rétablissent les
+liens avant de sortir. Un `SIGKILL` ou l'arrêt de la machine ne le peuvent pas : `sh demo/liens.sh
+retablir`, ou `sh demo/demo.sh arreter`.
+
+À la main, sans scénario ; ces gestes restent en place jusqu'à `retablir` :
+
+```sh
+sh demo/liens.sh couper cd            # ab, bc, cd ou de
+sh demo/liens.sh isoler d             # tous les liens d'un nœud
+sh demo/liens.sh partager a,b         # tout lien dont un seul bout est dans le groupe
+sh demo/liens.sh degrader cd 30 200   # pertes en %, retard en ms, dans chaque sens
+sh demo/liens.sh etat
+sh demo/liens.sh retablir             # tous les liens, ou ceux nommés
+```
+
+### Droits nécessaires
+
+Poser une règle réseau demande la capacité `NET_ADMIN`. Les nœuds ne l'ont pas et gardent
+`cap_drop: ALL`. `liens.sh` lance pour chaque bout de lien un conteneur bref (image
+`mx-demo-liens`), qui rejoint la pile réseau du nœud, reçoit cette seule capacité, pose ou retire la
+règle avec `tc`, puis s'efface. Il n'a aucun accès au réseau de la machine et le script ne vise que
+les conteneurs du projet `mx-demo`.
+
+Le noyau de la machine doit fournir le module `sch_netem`. Il le charge de lui-même à la première
+pose, et le module reste chargé ensuite. S'il manque, `liens.sh` le dit et sort en 1.
 
 ## Temps observés
 
@@ -76,7 +138,7 @@ Chaque lien a son réseau Docker, sans route vers l'extérieur : deux nœuds non
 chemin direct. La passerelle de chaque réseau mène toutefois à la machine hôte : un conteneur peut
 joindre ce qu'elle écoute sur toutes ses adresses. Chaque serveur TAK n'est joignable que de son
 nœud. Aucun port n'est publié. Les conteneurs tournent sans privilège (utilisateur 10001, aucune
-capacité).
+capacité), sauf le conteneur bref des coupures.
 
 Le projet Compose se nomme `mx-demo` et prend les sous-réseaux `10.214.1.0/24` à `10.214.4.0/24` et
 `10.214.11.0/24` à `10.214.15.0/24`. Si l'un est déjà pris, `lancer` échoue : faire `arreter`, puis
@@ -89,7 +151,7 @@ il entre dans l'étape de construction, pas dans les images finales.
 ## Versions et licences
 
 Images de base, figées par empreinte dans `Dockerfile` : `rust:1.101.0-slim-trixie` (construction),
-`debian:trixie-slim` (nœuds), `python:3.13.18-slim-trixie` (serveurs et témoins). Elles contiennent
+`debian:trixie-slim` (nœuds et conteneur des coupures), `python:3.13.18-slim-trixie` (serveurs et témoins). Elles contiennent
 des paquets Debian sous diverses licences, dont la GPL, et CPython sous licence PSF.
 
 Paquets Python, figés avec leurs empreintes (`requirements.txt` ; `taky` dans `Dockerfile`) :
@@ -101,11 +163,14 @@ Paquets Python, figés avec leurs empreintes (`requirements.txt` ; `taky` dans `
 | BSD | `click` 8.5.1, `dateutils` 0.6.12, `Flask` 2.3.3, `itsdangerous` 2.2.0, `Jinja2` 3.1.6, `lxml` 6.2.1, `MarkupSafe` 3.0.4, `pycparser` 3.12, `python-dateutil` 4.0.0, `Werkzeug` 3.1.9 |
 | Apache-2.0 | `tzdata` 2026.6 ; `cryptography` 51.0.1 (ou BSD) |
 
+Le conteneur des coupures ajoute `iproute2` de Debian (GPL-2.0, selon le fichier `copyright` du paquet), installé à la
+construction avec ses dépendances, sans version figée.
+
 La roue binaire de `lxml` embarque aussi iconv, sous LGPL 2.1. Les images sont construites chez
 soi pour l'essai et **ne sont pas publiées** ; les publier demanderait de joindre ces textes. `taky`
 est en bêta et sans version depuis 2024 ; il ne sert qu'à l'essai.
 
-## Essais du témoin
+## Essais du témoin et de `liens.sh`
 
 ```sh
 python3 -B -m unittest discover -s demo
