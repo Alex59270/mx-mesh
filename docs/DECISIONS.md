@@ -6827,7 +6827,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** :
   - à registres égaux, rien ne change ; le format sur le fil ne change pas ;
   - en cas d'écart, la feuille envoie tout le registre et non la seule opération manquante : air et
-    batterie, au plus un envoi par lien et par période, puis espacés ;
+    batterie, au plus un envoi par lien et par période, puis espacés. L'envoi d'amorçage, à
+    l'ouverture du lien, est hors compte (D-200) : une réouverture de lien avec un écart peut donc
+    coûter un envoi du registre de plus, la même règle que pour un nœud complet ;
   - un voisin qui écarte ce qu'il reçoit garde les registres différents : la relance ne s'arrête
     pas, elle s'espace jusqu'à `sync_period_max` ;
   - limites : un parent perdu en route n'est pas servi à la demande quand il est d'un autre auteur,

@@ -354,16 +354,16 @@ pub struct EngineConfig {
     /// est remplacée.
     ///
     /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
-    /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
-    /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
-    /// voisin, plus une avec chaque envoi de `_mx` accordé parce que les registres diffèrent (une
-    /// feuille l'émet sans rien envoyer) ; celle de l'ouverture du lien et ses relances ne
-    /// comptent pas, et [`Event::LinkRestored`] en émet une sans attendre la période, nulle ou
-    /// non, au plus une par seconde et par lien. Un lien dont le budget ne porte pas la trame est
-    /// passé sans erreur. Nulle, elle ne fait émettre aucune `05` périodique, et une seule réponse
-    /// par ouverture de lien : une perte de `_mx` n'est alors réparée que si le voisin annonce la
-    /// sienne. Nulle, elle ne borne pas non plus les envois de `_mx` : chaque empreinte différente
-    /// reçue en fait partir un complet, dès que le précédent a quitté la file du lien.
+    /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors amorçage,
+    /// un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du voisin, plus
+    /// une avec chaque envoi de `_mx` accordé parce que les registres diffèrent ; celle de
+    /// l'ouverture du lien et ses relances ne comptent pas, et [`Event::LinkRestored`] en émet une
+    /// sans attendre la période, nulle ou non, au plus une par seconde et par lien. Un lien dont le
+    /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune `05`
+    /// périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est alors
+    /// réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les envois de
+    /// `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le précédent a
+    /// quitté la file du lien.
     pub sync_period: Millis,
     /// Plus court délai avant le renvoi d'une requête de réconciliation sans réponse, quand
     /// l'aller-retour du lien est mesuré : le délai est 4 fois l'aller-retour, sans descendre
@@ -1769,7 +1769,7 @@ impl<
         if sync_registry {
             self.start_registry_sync(link, held_ids, held)?;
         } else {
-            self.enqueue_held(link, held, sync_registry);
+            self.enqueue_held(link, held, false);
         }
         Ok(())
     }
