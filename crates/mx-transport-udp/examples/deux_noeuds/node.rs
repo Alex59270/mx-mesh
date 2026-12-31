@@ -79,7 +79,7 @@ impl Node {
                 .0,
         );
         let mut config = EngineConfig::default();
-        // UDP ne signale jamais la fin d'une émission : un crédit ne serait jamais rendu.
+        // Sans débit déclaré, UDP n'annonce pas ses octets : un crédit ne serait jamais rendu.
         config.link_credit_frames = None;
         let mut node = Self {
             engine: Engine::with_access(

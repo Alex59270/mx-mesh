@@ -67,3 +67,12 @@ fn nothing_is_taken_off_the_budget_nor_the_released_bytes() {
         (LinkBudget(199), Overhead(0))
     );
 }
+
+#[test]
+fn what_the_inner_link_announces_passes_unchanged() {
+    let pipe = Pipe::default();
+    let mut link = ExternalLink::new(pipe.clone(), reason(), LinkBudget(1_232)).expect("lien");
+    assert_eq!(link.poll_released(Millis(0)), None);
+    pipe.0.borrow_mut().drained = 9;
+    assert_eq!(link.poll_released(Millis(0)), Some((B, ReleasedBytes(9))));
+}

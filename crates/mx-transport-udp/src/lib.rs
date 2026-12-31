@@ -11,11 +11,12 @@ use std::net::{SocketAddr, UdpSocket};
 use mx_core::{Millis, NodeId};
 use mx_ports::{Destination, Frame, Transport, TransportError};
 
-pub use bucket::{BitsPerSecond, Bucket, ReleasedBytes};
+pub use bucket::{BitsPerSecond, Bucket};
 pub use budget::{
     ip_udp_headers, mx_budget, BudgetTooSmall, LinkBudget, Mtu, Overhead, MIN_BUDGET,
 };
 pub use datagrams::{Datagrams, MemSocket};
+pub use mx_ports::ReleasedBytes;
 
 /// Plus grand datagramme qu'UDP sache porter : un tampon de cette taille ne tronque rien.
 const RECEIVE_BUFFER: usize = 65_535;
@@ -212,6 +213,12 @@ impl<S: Datagrams> UdpTransport<S> {
 }
 
 impl<S: Datagrams> Transport for UdpTransport<S> {
+    /// [`UdpTransport::release`] au nom du voisin : un seul des deux se sert, pas les deux.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let bytes = self.release(now);
+        (bytes.0 > 0).then_some((self.neighbor, bytes))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         if let Some(bucket) = &mut self.bucket {
             bucket.fill(frame.bytes.len());

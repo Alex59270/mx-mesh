@@ -3,9 +3,9 @@
 use alloc::vec::Vec;
 
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 
-use crate::budget::{LinkBudget, Overhead, ReleasedBytes};
+use crate::budget::{LinkBudget, Overhead};
 use crate::credit::Credit;
 use crate::keys::{KeyError, KeyRing};
 use crate::link::{LinkPeers, LinkStats, MAX_DISCARDS_PER_POLL};
@@ -209,6 +209,16 @@ impl<T: PacedTransport, S: Suite> PskLink<T, S> {
 }
 
 impl<T: Transport, S: Suite> Transport for PskLink<T, S> {
+    /// Le lien interne ne sert que ce voisin : le nom qu'il annonce est ignoré.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let drained = self
+            .inner
+            .poll_released(now)
+            .map_or(0, |(_, bytes)| bytes.0);
+        let bytes = self.credit.release(drained);
+        (bytes > 0).then_some((self.peers.neighbor, ReleasedBytes(bytes)))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         let len = frame.bytes.len();
         match self.seal(to, frame.bytes) {

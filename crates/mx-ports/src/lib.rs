@@ -784,10 +784,28 @@ pub trait Reconciler {
     fn close_sessions(&mut self, _peer: &NodeId) {}
 }
 
+/// Octets de trames mx qu'un lien a fini d'écouler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReleasedBytes(pub usize);
+
 /// Lien vers les voisins. Implémenté par les adaptateurs, piloté par la façade.
 ///
 /// Ne bloque pas : un transport asynchrone (Zenoh) bufferise de son côté.
 pub trait Transport {
+    /// Voisin, et octets de trames mx émis pour lui depuis l'appel précédent, surcoûts déduits ;
+    /// `None` quand rien ne reste à annoncer. `now` est un temps monotone. Par défaut le lien
+    /// n'annonce rien.
+    ///
+    /// L'appelant interroge à chaque tour, à période courte et bornée, avant d'émettre ; il peut
+    /// avoir d'abord ouvert ou relancé ses liens. Le port ne dit pas quand des octets seront
+    /// écoulés. Il rappelle jusqu'à `None`, quitte à borner le nombre d'appels d'un tour. Un lien
+    /// qui annonce doit finir par compter toute trame remise à [`send`](Self::send), refusée ou
+    /// perdue comprise, sinon le crédit du moteur ne revient pas. Un transport qui en enveloppe un
+    /// autre transmet l'annonce.
+    fn poll_released(&mut self, _now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        None
+    }
+
     /// Émet une trame. Ne garantit pas la livraison : la fiabilité relève de la garde.
     ///
     /// # Errors

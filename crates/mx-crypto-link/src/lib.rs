@@ -45,7 +45,7 @@ mod psk_link;
 mod window;
 mod xchacha;
 
-pub use budget::{BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes, MIN_BUDGET};
+pub use budget::{BudgetTooSmall, LinkBudget, Overhead, MIN_BUDGET};
 pub use epoch::{Epoch, EpochError, EpochStore};
 pub use external::{BlankReason, ExternalLink, Reason};
 pub use handshake::{Action, DelayMillis, Handshake, HandshakeError, HandshakeTiming, SessionId};
@@ -53,6 +53,7 @@ pub use keys::KeyError;
 pub use link::{
     AeadPskLink, LinkPeers, LinkStats, OpenError, AEAD_OVERHEAD, MAX_DISCARDS_PER_POLL,
 };
+pub use mx_ports::ReleasedBytes;
 pub use noise::{Entropy, EntropyError, LinkKey, NoiseIdentity};
 pub use noise_link::{LinkEvent, NoiseLink, MAX_OPENINGS_PER_POLL, NOISE_OVERHEAD};
 pub use pace::PacedTransport;

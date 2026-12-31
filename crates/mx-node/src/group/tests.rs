@@ -30,6 +30,12 @@ impl Transport for Mem {
         let (from, byte) = self.incoming.pop_front().or(self.endless)?;
         Some((from, Frame { bytes: vec![byte] }))
     }
+
+    fn poll_released(&mut self, _now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let bytes = std::mem::take(&mut self.released);
+        let neighbor = NodeId([9; 32]);
+        (bytes > 0).then_some((neighbor, ReleasedBytes(bytes)))
+    }
 }
 
 impl PacedTransport for Mem {
@@ -157,4 +163,17 @@ fn the_released_bytes_add_up_the_links_and_the_frames_that_no_link_took() {
     group.links[0].1.released = usize::MAX;
     group.links[1].1.released = 1;
     assert_eq!(group.released(Millis(0)), ReleasedBytes(usize::MAX));
+}
+
+#[test]
+fn each_link_announces_its_own_neighbor_until_none_is_left() {
+    let of = |released| Mem {
+        released,
+        ..Mem::default()
+    };
+    let mut group = group(of(0), of(7), of(5));
+    let named = |bytes| Some((NodeId([9; 32]), ReleasedBytes(bytes)));
+    assert_eq!(group.poll_released(Millis(0)), named(7));
+    assert_eq!(group.poll_released(Millis(0)), named(5));
+    assert_eq!(group.poll_released(Millis(0)), None);
 }

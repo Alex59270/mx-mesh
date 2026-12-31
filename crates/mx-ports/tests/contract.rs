@@ -850,3 +850,13 @@ fn a_session_transport_is_driven_through_a_trait_object() {
     assert!(!port.more_to_read());
     assert_eq!(port.poll_recv(), None);
 }
+
+#[test]
+fn a_transport_announces_nothing_unless_it_says_otherwise() {
+    let peer = NodeId([1; 32]);
+    let mut transport = OpenedOnce {
+        peer,
+        pending: false,
+    };
+    assert_eq!(transport.poll_released(Millis(0)), None);
+}

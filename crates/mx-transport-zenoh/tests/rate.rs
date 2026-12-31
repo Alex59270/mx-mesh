@@ -79,3 +79,15 @@ fn a_frame_lost_to_a_full_queue_counts_too() {
     assert_eq!(release(&mut link, 0), 0);
     assert_eq!(release(&mut link, u64::MAX), sent);
 }
+
+#[test]
+fn poll_released_names_the_neighbor_and_only_when_something_went() {
+    let mut link = open(lone(Some(9_600)));
+    send(&mut link, vec![0; 200]);
+    assert_eq!(link.poll_released(Millis(1_000)), None);
+    assert_eq!(
+        link.poll_released(Millis(1_100)),
+        Some((A, ReleasedBytes(120)))
+    );
+    assert_eq!(link.poll_released(Millis(1_100)), None);
+}

@@ -76,10 +76,10 @@ fn udp_link(
     cut: &Rc<Cell<bool>>,
 ) -> AppResult<Cuttable<XChaChaPskLink<UdpTransport>>> {
     let udp = UdpTransport::from_socket(socket, remote, neighbor)?;
-    Ok(Cuttable {
-        link: fleet.encrypt(vehicle, local, neighbor, udp)?,
-        cut: cut.clone(),
-    })
+    Ok(Cuttable::new(
+        fleet.encrypt(vehicle, local, neighbor, udp)?,
+        cut.clone(),
+    ))
 }
 
 fn fleet_node(

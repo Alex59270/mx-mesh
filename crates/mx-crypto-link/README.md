@@ -37,6 +37,10 @@ impl Transport for Udp {
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         self.0.poll_recv()
     }
+    // Sans cette méthode, la façade `matrix` ne reçoit aucune annonce.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.0.poll_released(now)
+    }
 }
 
 impl PacedTransport for Udp {
