@@ -302,3 +302,9 @@ fn meminfo_is_read_in_kibibytes() {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{missing}");
     }
 }
+
+#[test]
+fn a_headroom_is_named_when_debugged() {
+    let watch = Watch::new(AMPLE);
+    assert_eq!(format!("{:?}", watch.headroom), "Headroom { .. }");
+}
