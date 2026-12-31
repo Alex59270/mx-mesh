@@ -246,16 +246,23 @@ fn a_neighbor_that_floods_does_not_evict_the_cut_writes_of_another() {
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
     let (above, above_id) = write_at(HONEST, 900, &[first_id, second_id]);
+    // Les écritures du voisin qui inonde attendent d'abord : sans le partage entre voisins,
+    // celles de l'autre, plus récentes, partiraient les premières.
+    let flood: Vec<Operation> = (0..14)
+        .map(|rank| {
+            let (cut, cut_id) = write_at(CAPTURED, 200 + rank, &[valid]);
+            let (_, never) = write_at(CAPTURED, 300 + rank, &[valid]);
+            let (waiting, _) = write_at(HONEST, 400 + rank, &[cut_id, never]);
+            receive(&mut engine, &waiting, HONEST);
+            cut
+        })
+        .collect();
     receive_from(&mut engine, &above, HONEST, other);
     receive_from(&mut engine, &first, CAPTURED, other);
-
-    for rank in 0..14 {
-        let (cut, cut_id) = write_at(CAPTURED, 200 + rank, &[valid]);
-        let (_, never) = write_at(CAPTURED, 300 + rank, &[valid]);
-        let (waiting, _) = write_at(HONEST, 400 + rank, &[cut_id, never]);
-        receive(&mut engine, &waiting, HONEST);
-        receive(&mut engine, &cut, CAPTURED);
+    for cut in &flood {
+        receive(&mut engine, cut, CAPTURED);
     }
+
     let output = receive_from(&mut engine, &second, CAPTURED, other);
 
     assert_eq!(

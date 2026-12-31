@@ -107,6 +107,11 @@ impl Pending {
         ranks
     }
 
+    /// Vrai si une attente, vérifiée ou non, cite `id` comme parent.
+    pub(crate) fn cites(&self, id: &OpId) -> bool {
+        self.cited_ranks(&[*id]) != [usize::MAX]
+    }
+
     /// Met une trame reçue en attente d'un jeton de vérification de son lien.
     pub(crate) fn defer(&mut self, frame: Frame, origin: LinkId, progress: Progress) {
         let (seq, entry) = self.deferred_entry(frame, origin, progress);

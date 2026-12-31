@@ -47,8 +47,6 @@ impl Aside {
     }
 
     /// Faux si `op` n'a pas de place : elle n'est alors pas gardée.
-    // Une seule copie en Flash.
-    #[inline(never)]
     pub(crate) fn keep(&mut self, op: VerifiedOp, from: LinkId, waiting: &Pending) -> bool {
         let id = op.id();
         if self.get(&id).is_some() {
@@ -242,7 +240,7 @@ impl<
             && op.id().cell() != RESERVED_CELL
             && self.is_cut_write(op)
             && self.store.get(&id)?.is_none()
-            && (self.pending.cited_ranks(&[id]) != [usize::MAX] || self.aside.cites(&id))
+            && (self.aside.cites(&id) || self.pending.cites(&id))
             && validate_payload(op.id(), op.payload()).is_ok();
         if !wanted {
             return Ok(Ingestion::Refused(refusal));
@@ -278,8 +276,6 @@ impl<
     }
 
     /// Juge les parents de `op`, dont `missing` ne sont pas au journal, d'après l'antichambre.
-    // Hors du cadre de pile de `ingest`.
-    #[inline(never)]
     pub(super) fn check_aside(
         &self,
         op: &Operation,
