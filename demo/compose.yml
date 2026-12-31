@@ -1,0 +1,131 @@
+# Cinq nœuds en chaîne, un réseau par lien ; aucun port publié. Lancer par `sh demo/demo.sh`.
+name: mx-demo
+
+x-commun: &commun
+  labels: { mx.demo: "1" }
+  pull_policy: never
+  user: "10001"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: [/tmp]
+  mem_limit: 256m
+  pids_limit: 100
+
+x-noeud: &noeud
+  <<: *commun
+  image: mx-demo-noeud
+  command: [mx-node, run, /vol/noeud/node.toml]
+  depends_on:
+    cles: { condition: service_completed_successfully }
+    certificats: { condition: service_completed_successfully }
+
+x-outils: &outils
+  <<: *commun
+  image: mx-demo-outils
+  depends_on:
+    certificats: { condition: service_completed_successfully }
+
+services:
+  cles:
+    <<: *commun
+    image: mx-demo-noeud
+    build: { context: .., dockerfile: demo/Dockerfile, target: noeud }
+    command: [sh, /demo/preparer.sh, noeuds]
+    network_mode: none
+    volumes: [admin:/vol/admin, noeud-a:/vol/a, noeud-b:/vol/b, noeud-c:/vol/c, noeud-d:/vol/d, noeud-e:/vol/e]
+  certificats:
+    <<: *commun
+    image: mx-demo-outils
+    build: { context: .., dockerfile: demo/Dockerfile, target: outils }
+    command: [sh, /demo/preparer.sh, certificats]
+    network_mode: none
+    volumes:
+      [noeud-a:/vol/a, noeud-b:/vol/b, noeud-c:/vol/c, noeud-d:/vol/d, noeud-e:/vol/e,
+       srv-a:/vol/srv-a, srv-b:/vol/srv-b, srv-c:/vol/srv-c, srv-d:/vol/srv-d, srv-e:/vol/srv-e]
+
+  a:
+    <<: *noeud
+    volumes: [noeud-a:/vol/noeud]
+    networks: { lien-ab: { ipv4_address: 10.214.1.2 }, tak-a: {} }
+  b:
+    <<: *noeud
+    volumes: [noeud-b:/vol/noeud]
+    networks:
+      lien-ab: { ipv4_address: 10.214.1.3 }
+      lien-bc: { ipv4_address: 10.214.2.2 }
+      tak-b: {}
+  c:
+    <<: *noeud
+    volumes: [noeud-c:/vol/noeud]
+    networks:
+      lien-bc: { ipv4_address: 10.214.2.3 }
+      lien-cd: { ipv4_address: 10.214.3.2 }
+      tak-c: {}
+  d:
+    <<: *noeud
+    volumes: [noeud-d:/vol/noeud]
+    networks:
+      lien-cd: { ipv4_address: 10.214.3.3 }
+      lien-de: { ipv4_address: 10.214.4.2 }
+      tak-d: {}
+  e:
+    <<: *noeud
+    volumes: [noeud-e:/vol/noeud]
+    networks: { lien-de: { ipv4_address: 10.214.4.3 }, tak-e: {} }
+
+  taky-a:
+    <<: *outils
+    command: [taky, -c, /vol/serveur/taky.conf]
+    environment: { TEMOIN_TLS: /vol/serveur/tak, TEMOIN_NOM: taky-a }
+    volumes: [srv-a:/vol/serveur]
+    networks: [tak-a]
+  taky-d:
+    <<: *outils
+    command: [taky, -c, /vol/serveur/taky.conf]
+    environment: { TEMOIN_TLS: /vol/serveur/tak, TEMOIN_NOM: taky-d }
+    volumes: [srv-d:/vol/serveur]
+    networks: [tak-d]
+  temoin-b:
+    <<: *outils
+    command: [python, /demo/temoin.py, servir]
+    environment: { TEMOIN_TLS: /vol/serveur/tak }
+    volumes: [srv-b:/vol/serveur]
+    networks: [tak-b]
+  temoin-c:
+    <<: *outils
+    command: [python, /demo/temoin.py, servir]
+    environment: { TEMOIN_TLS: /vol/serveur/tak }
+    volumes: [srv-c:/vol/serveur]
+    networks: [tak-c]
+  temoin-e:
+    <<: *outils
+    command: [python, /demo/temoin.py, servir]
+    environment: { TEMOIN_TLS: /vol/serveur/tak }
+    volumes: [srv-e:/vol/serveur]
+    networks: [tak-e]
+
+# `internal` : aucune route vers l'extérieur ni entre ces réseaux.
+networks:
+  lien-ab: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.1.0/24 }] } }
+  lien-bc: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.2.0/24 }] } }
+  lien-cd: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.3.0/24 }] } }
+  lien-de: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.4.0/24 }] } }
+  tak-a: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.11.0/24 }] } }
+  tak-b: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.12.0/24 }] } }
+  tak-c: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.13.0/24 }] } }
+  tak-d: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.14.0/24 }] } }
+  tak-e: { internal: true, labels: { mx.demo: "1" }, ipam: { config: [{ subnet: 10.214.15.0/24 }] } }
+
+volumes:
+  admin: { labels: { mx.demo: "1" } }
+  noeud-a: { labels: { mx.demo: "1" } }
+  noeud-b: { labels: { mx.demo: "1" } }
+  noeud-c: { labels: { mx.demo: "1" } }
+  noeud-d: { labels: { mx.demo: "1" } }
+  noeud-e: { labels: { mx.demo: "1" } }
+  srv-a: { labels: { mx.demo: "1" } }
+  srv-b: { labels: { mx.demo: "1" } }
+  srv-c: { labels: { mx.demo: "1" } }
+  srv-d: { labels: { mx.demo: "1" } }
+  srv-e: { labels: { mx.demo: "1" } }

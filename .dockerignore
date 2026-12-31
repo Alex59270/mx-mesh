@@ -1,0 +1,14 @@
+# Liste blanche : rien n'entre dans le contexte sans être nommé ici.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!xtask
+!demo/preparer.sh
+!demo/temoin.py
+!demo/requirements.txt
+**/target
+**/*.key
+**/*.pem
+**/.env*
+**/*.redb*
