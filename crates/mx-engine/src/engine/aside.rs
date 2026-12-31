@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 use mx_core::{
-    DataClass, EntityName, Envelope, OpId, Operation, ParentPrefix, Priority, VerifiedOp,
+    DataClass, EntityName, Envelope, Millis, OpId, Operation, ParentPrefix, Priority, VerifiedOp,
 };
 use mx_crdt::validate_payload;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store, StoreError};
@@ -23,6 +23,9 @@ const PLACES: usize = MAX_CUT_PARENTS.saturating_mul(8);
 /// Places en mode feuille (`EngineConfig::leaf`, réglable dans toute classe) : une seule chaîne.
 const LEAF_PLACES: usize = MAX_CUT_PARENTS;
 
+/// Temps monotone au bout duquel, en mode feuille, le voisin servi passe la main.
+const TURN: Millis = Millis(60_000);
+
 /// Antichambre bornée ([`PLACES`], ou [`LEAF_PLACES`] en mode feuille), distincte des tampons
 /// d'attente, dans l'ordre d'arrivée, avec le voisin qui a donné chaque retirée.
 ///
@@ -31,8 +34,17 @@ const LEAF_PLACES: usize = MAX_CUT_PARENTS;
 /// ancienne attente finit ainsi sa chaîne avant les suivantes. Tant qu'aucun voisin n'en détient
 /// plus qu'une chaîne ([`MAX_CUT_PARENTS`]), ce qu'aucune attente n'atteint part d'abord, quel
 /// que soit le voisin.
+///
+/// En mode feuille, elle sert un voisin à la fois : ce qu'aucune attente n'atteint part d'abord,
+/// puis ce qui vient d'un autre voisin, puis ce qui sert l'attente la plus récente. Le voisin
+/// servi change quand il ne détient plus rien, ou après [`TURN`] ; le suivant est pris à tour de
+/// rôle, dans l'ordre des liens.
 #[derive(Debug, Default)]
-pub(crate) struct Aside(Vec<(LinkId, VerifiedOp)>);
+pub(crate) struct Aside {
+    kept: Vec<(LinkId, VerifiedOp)>,
+    /// Le voisin servi en mode feuille, et depuis quand.
+    turn: Option<(LinkId, Millis)>,
+}
 
 /// Ce qui sépare des parents cités du journal.
 #[derive(Debug, Default)]
@@ -50,32 +62,57 @@ pub(crate) struct Under {
 
 impl Aside {
     pub(crate) fn get(&self, id: &OpId) -> Option<&VerifiedOp> {
-        self.0.iter().map(|(_, op)| op).find(|op| op.id() == *id)
+        self.kept.iter().map(|(_, op)| op).find(|op| op.id() == *id)
     }
 
-    /// Faux si `op` n'a pas de place parmi les `places` : elle n'est alors pas gardée.
+    /// Faux si `op` n'a pas de place : elle n'est alors pas gardée. `leaf` porte le temps
+    /// monotone en mode feuille, et fixe les places et le choix de la retirée à ôter.
     pub(crate) fn keep(
         &mut self,
         op: VerifiedOp,
         from: LinkId,
         waiting: &Pending,
-        places: usize,
+        leaf: Option<Millis>,
     ) -> bool {
         let id = op.id();
         if self.get(&id).is_some() {
             return true;
         }
-        self.0.push((from, op));
-        if self.0.len() <= places {
+        // Avant de garder `op` : un voisin servi qui n'a plus rien perd son tour, même s'il redonne.
+        let served = leaf.map(|now| self.serve(from, now));
+        self.kept.push((from, op));
+        let places = if leaf.is_some() {
+            LEAF_PLACES
+        } else {
+            PLACES
+        };
+        if self.kept.len() <= places {
             return true;
         }
-        let out = self.victim(from, waiting);
-        out.is_none_or(|at| self.0.remove(at).1.id() != id)
+        let out = self.victim(from, waiting, served);
+        out.is_none_or(|at| self.kept.remove(at).1.id() != id)
     }
 
-    /// La retirée à ôter, celle qui arrive de `incoming` comprise.
-    fn victim(&self, incoming: LinkId, waiting: &Pending) -> Option<usize> {
-        let ids: Vec<OpId> = self.0.iter().map(|(_, op)| op.id()).collect();
+    /// Le voisin servi au temps monotone `now`, quand `incoming` donne.
+    fn serve(&mut self, incoming: LinkId, now: Millis) -> LinkId {
+        let holds = |peer: LinkId| self.kept.iter().any(|(link, _)| *link == peer);
+        if let Some((peer, since)) = self.turn {
+            if holds(peer) && now.0.saturating_sub(since.0) <= TURN.0 {
+                return peer;
+            }
+        }
+        let last = self.turn.map(|(peer, _)| peer);
+        let links = || self.kept.iter().map(|(link, _)| *link).chain([incoming]);
+        let next = links().filter(|link| Some(*link) > last).min();
+        let peer = next.or_else(|| links().min()).unwrap_or(incoming);
+        self.turn = Some((peer, now));
+        peer
+    }
+
+    /// La retirée à ôter, celle qui arrive de `incoming` comprise. `served` : le voisin servi en
+    /// mode feuille.
+    fn victim(&self, incoming: LinkId, waiting: &Pending, served: Option<LinkId>) -> Option<usize> {
+        let ids: Vec<OpId> = self.kept.iter().map(|(_, op)| op.id()).collect();
         // Le rang de la plus ancienne attente que chaque retirée sert, à travers les autres.
         let mut ranks = waiting.cited_ranks(&ids);
         // De la plus ancienne attente à la plus récente : chaque retirée transmet son rang à ses
@@ -90,7 +127,7 @@ impl Aside {
                 *passed = true;
             }
             let rank = ranks.get(at).copied().unwrap_or(usize::MAX);
-            let Some((_, op)) = self.0.get(at) else {
+            let Some((_, op)) = self.kept.get(at) else {
                 break;
             };
             for parent in op.op().parents() {
@@ -100,19 +137,26 @@ impl Aside {
                 }
             }
         }
-        let load = |peer: LinkId| self.0.iter().filter(|(link, _)| *link == peer).count();
-        let heaviest = self.0.iter().map(|(link, _)| load(*link)).max()?;
+        if let Some(served) = served {
+            return (self.kept.iter().zip(&ranks).enumerate())
+                .max_by_key(|(_, ((link, _), rank))| {
+                    (**rank == usize::MAX, *link != served, **rank)
+                })
+                .map(|(at, _)| at);
+        }
+        let load = |peer: LinkId| self.kept.iter().filter(|(link, _)| *link == peer).count();
+        let heaviest = self.kept.iter().map(|(link, _)| load(*link)).max()?;
         // À égalité, le voisin qui donne d'abord, s'il détenait déjà une place ; sinon celui de la
         // plus ancienne retirée.
         let mine = load(incoming) == heaviest && heaviest > 1;
         let peer = if mine {
             incoming
         } else {
-            self.0.iter().find(|(link, _)| load(*link) == heaviest)?.0
+            self.kept.iter().find(|(link, _)| load(*link) == heaviest)?.0
         };
         // Une retirée peut n'être atteinte par rien le temps que revienne la trame qui la cite.
         let unreached = heaviest <= MAX_CUT_PARENTS && ranks.contains(&usize::MAX);
-        self.0
+        self.kept
             .iter()
             .zip(&ranks)
             .enumerate()
@@ -122,13 +166,13 @@ impl Aside {
     }
 
     pub(crate) fn take(&mut self, id: &OpId) -> Option<VerifiedOp> {
-        let at = self.0.iter().position(|(_, op)| op.id() == *id)?;
-        Some(self.0.remove(at).1)
+        let at = self.kept.iter().position(|(_, op)| op.id() == *id)?;
+        Some(self.kept.remove(at).1)
     }
 
     /// Vrai si l'une des retirées cite `id`.
     pub(crate) fn cites(&self, id: &OpId) -> bool {
-        for (_, op) in &self.0 {
+        for (_, op) in &self.kept {
             if op.op().parents().contains(id) {
                 return true;
             }
@@ -138,7 +182,7 @@ impl Aside {
 
     /// Ajoute à `into` les retirées de préfixe `prefix` qu'il ne porte pas.
     pub(crate) fn matching(&self, prefix: ParentPrefix, into: &mut Vec<OpId>) {
-        for (_, op) in &self.0 {
+        for (_, op) in &self.kept {
             let id = op.id();
             if id.prefix() != prefix {
                 continue;
@@ -273,12 +317,8 @@ impl<
         let parents = op.parents().to_vec();
         let entity = op.id().clone();
         let priority = op.priority();
-        let places = if self.config.leaf {
-            LEAF_PLACES
-        } else {
-            PLACES
-        };
-        if !self.aside.keep(verified, origin, &self.pending, places) {
+        let leaf = self.config.leaf.then(|| self.guard.monotonic());
+        if !self.aside.keep(verified, origin, &self.pending, leaf) {
             return Ok(Ingestion::Refused(refusal));
         }
         // Redemandé à chaque réception : la relance de l'écriture en attente ne demande que son

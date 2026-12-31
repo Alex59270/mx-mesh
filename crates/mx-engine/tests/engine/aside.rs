@@ -41,7 +41,7 @@ fn receive_from(engine: &mut TestEngine, op: &Operation, seed: [u8; 32], from: L
 }
 
 /// Une écriture `state` de `seed` datée `BASE + offset`, et son identifiant.
-fn write_at(seed: [u8; 32], offset: u64, parents: &[OpId]) -> (Operation, OpId) {
+pub(crate) fn write_at(seed: [u8; 32], offset: u64, parents: &[OpId]) -> (Operation, OpId) {
     let value = set(&offset.to_be_bytes());
     let op = state_at(seed, ENTITY, BASE + offset, parents.to_vec(), value);
     let id = verified(&op, seed).id();
@@ -101,7 +101,7 @@ fn informed() -> (TestEngine, OpId) {
 
 /// [`informed`] au profil de classe 0, débit par voisin mis à part : l'antichambre n'a que douze
 /// places.
-fn cramped() -> (TestEngine, OpId) {
+pub(crate) fn cramped() -> (TestEngine, OpId) {
     let mut config = EngineConfig::class_0();
     config.admission = EngineConfig::default().admission;
     let mut engine = engine_with(MemStore::new(), base_registry(), config);
@@ -111,7 +111,7 @@ fn cramped() -> (TestEngine, OpId) {
 }
 
 /// Une chaîne de `len` retirées sur `under`, de la plus basse à la plus haute.
-fn cut_chain(under: OpId, len: u64, offset: u64) -> Vec<(Operation, OpId)> {
+pub(crate) fn cut_chain(under: OpId, len: u64, offset: u64) -> Vec<(Operation, OpId)> {
     let mut top = under;
     (0..len)
         .map(|rank| {
@@ -356,11 +356,11 @@ fn between_neighbors_holding_as_much_the_one_that_gives_loses_its_own_place() {
 }
 
 #[test]
-fn a_thirteenth_neighbor_takes_the_place_of_the_oldest_cut_write() {
+fn in_leaf_mode_a_thirteenth_neighbor_leaves_the_oldest_cut_write_in_its_place() {
     let (mut engine, valid) = cramped();
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
-    let (above, _) = write_at(HONEST, 900, &[first_id, second_id]);
+    let (above, above_id) = write_at(HONEST, 900, &[first_id, second_id]);
     receive(&mut engine, &above, HONEST);
     receive_from(&mut engine, &first, CAPTURED, LinkId(20));
     for rank in 0..11 {
@@ -369,7 +369,13 @@ fn a_thirteenth_neighbor_takes_the_place_of_the_oldest_cut_write() {
 
     let output = receive_from(&mut engine, &second, CAPTURED, LinkId(40));
 
-    assert_eq!(output.ingestions, [Ingestion::KeptAside(second_id)]);
+    assert_eq!(
+        output.ingestions,
+        [
+            Ingestion::KeptAside(second_id),
+            Ingestion::Inserted(above_id)
+        ]
+    );
 }
 
 #[test]
