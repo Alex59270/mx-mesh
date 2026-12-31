@@ -13,6 +13,8 @@
 # Écrit aussi `windows=<bool>` : la pull request doit passer sous Windows avant la fusion, car elle
 # touche du stockage, des fichiers ou du réseau, ou ce qui les compile et les vérifie (vrai aussi
 # pour une entrée vide).
+# Écrit aussi `deps=<bool>` : un `Cargo.lock` ou `deny.toml` est touché, les alertes de sécurité
+# des dépendances sont à contrôler (vrai aussi pour une entrée vide).
 # Usage : git diff --no-renames --name-only <base>...HEAD | sh scripts/ci-scope.sh
 set -eu
 
@@ -22,10 +24,14 @@ seen=false
 zenoh=false
 taille=false
 windows=false
+deps=false
 while IFS= read -r path || [ -n "$path" ]; do
     path=${path%"$(printf '\r')"}
     [ -n "$path" ] || continue
     seen=true
+    case "$path" in
+        Cargo.lock | */Cargo.lock | deny.toml) deps=true ;;
+    esac
     case "$path" in
         crates/mx-transport-zenoh/* | crates/mx-transport-udp/* | crates/mx-ports/* | \
             crates/mx-core/* | Cargo.toml | Cargo.lock | clippy.toml | \
@@ -74,6 +80,7 @@ if [ "$seen" = false ]; then
     zenoh=true
     taille=true
     windows=true
+    deps=true
 fi
-printf 'rust=%s\ndocs_only=%s\nzenoh=%s\ntaille=%s\nwindows=%s\n' \
-    "$rust" "$docs_only" "$zenoh" "$taille" "$windows"
+printf 'rust=%s\ndocs_only=%s\nzenoh=%s\ntaille=%s\nwindows=%s\ndeps=%s\n' \
+    "$rust" "$docs_only" "$zenoh" "$taille" "$windows" "$deps"
