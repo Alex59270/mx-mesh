@@ -283,8 +283,7 @@ fn a_served_neighbor_emptied_just_before_the_places_run_out_loses_its_turn() {
     assert_eq!(seen.last(), Some(&Ingestion::Inserted(younger.above_id)));
 }
 
-/// Deux voisins qui redonnent toutes les deux minutes, toujours dans le même ordre : le premier a
-/// une chaîne plus longue que les places, qui n'entre jamais.
+/// Deux voisins qui redonnent toutes les deux minutes ; la chaîne du premier dépasse les places.
 fn second_pass_of_two_neighbors(len: u64) -> (Vec<OpId>, Vec<OpId>, OpId) {
     let (mut engine, valid) = cramped();
     let long = Pile::new(valid, 13, 100, FROM);

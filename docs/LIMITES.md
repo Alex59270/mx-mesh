@@ -1231,6 +1231,9 @@ gardée.
 - Les chaînes refusées n'entrent que si elles sont redonnées : le tour ne redemande rien.
 - Le tour ne sépare pas deux chaînes reçues sur le même lien.
 - Rien ne borne le temps au bout duquel une chaîne donnée entre.
+- Une chaîne qui entrait avant cette règle peut ne plus entrer : simulé, 3 cas sur 2 460 (lots
+  compressés, plusieurs chaînes par lien). Un seul voisin y donne encore à la fin, avec deux chaînes
+  qui dépassent ensemble les 12 places, et aucune ne se complète.
 
 Hors mode feuille, et tant qu'aucun voisin n'occupe plus de 12 places, une retirée momentanément
 non atteinte par une attente peut encore être ôtée ; en mode feuille, elle part toujours la

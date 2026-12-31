@@ -6405,25 +6405,31 @@ n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous
 ### Mode feuille : un voisin servi à la fois (#521)
 
 **Simulé** : un seul nœud receveur, voisins joués par un banc jetable, hors dépôt, aux réglages de
-la classe 0 (12 places, débit par voisin mis à part), sans voisin hostile. Chaque voisin ne répond
-que pour ses chaînes. Base `05bbda87`.
+la classe 0 (12 places, débit par voisin mis à part). Chaque voisin ne donne que ses chaînes, et
+toutes se complètent. Base `05bbda87`.
 
 | cas où toutes les chaînes entrent | avant | après |
 |---|---:|---:|
 | grille : 2, 3, 4 ou 8 voisins, chaînes de 7 ou 12 (une heure au plus) | 61 sur 96 | 92 sur 96 |
-| cas tirés au hasard (30 minutes au plus) | 116 sur 149 | 148 sur 149 |
+| cas tirés au hasard, premier tirage (30 minutes au plus) | 116 sur 149 | 148 sur 149 |
+| cas tirés au hasard, second tirage, graines 1 000 à 5 999 (30 minutes au plus) | 1 904 sur 2 460 | 2 423 sur 2 460 |
 
-Aucun cas qui entrait n'a cessé d'entrer. Hors mode feuille, la règle ne change pas.
+Trois cas des 2 460 entraient avant et n'entrent plus, même en 8 heures (graines 2749, 4542 et
+5384). Ils ont en commun des lots compressés, 7 ou 8 chaînes sur 2 à 4 liens, et la même fin : un
+seul voisin donne encore, avec deux chaînes qui dépassent ensemble les 12 places et dont aucune ne
+se complète. Pour un voisin seul, le choix de l'écriture ôtée est le même qu'avant ; c'est l'ordre
+des réceptions précédentes qui mène à cet état. Aucun cas de la grille ni du premier tirage
+n'est perdu. Hors mode feuille, la règle ne change pas.
 
-**Mesuré** sur émulateur Renode (pas de carte), même machine, mêmes chemins ; la passe qui reçoit
+**Mesuré** sur émulateur Renode (pas de carte), même machine, mêmes dossiers ; la passe qui reçoit
 les retirées est un firmware de mesure qui n'est pas dans le dépôt.
 
 | classe 0 | corpus | avant | après | écart |
 |---|---|---:|---:|---:|
-| Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 454 160 | 454 984 | +824 |
-| pic de pile, essai sans passe (o, plafond 24 576) | `20x12` | 22 500 | 22 548 | +48 |
-| pic de pile de la passe qui reçoit 12 retirées (o) | `8x20` | 20 028 | 20 076 | +48 |
+| Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 454 160 | 454 972 | +812 |
+| pic de pile, essai sans passe (o, plafond 24 576) | `8x20`, `12x20`, `20x12` | 22 500 | 22 548 | +48 |
+| pic de pile de la réception de 12 retirées, le pire des trois (o) | `12x20` et `20x12` | 21 520 | 21 576 | +56 |
 | pic de pile de l'essai entier avec cette passe (o) | `8x20` | 22 588 | 22 636 | +48 |
 
-Les passes qui reçoivent les retirées ont un tas porté à 237 000 o. La Flash dépasse de 4 984 o le
-seuil d'alerte (D-250), non bloquant ; la base le dépassait déjà de 4 160 o dans le même dossier.
+La Flash dépasse de 4 972 o le seuil d'alerte (D-250), non bloquant ; la base le dépassait déjà de
+4 160 o dans le même dossier.
