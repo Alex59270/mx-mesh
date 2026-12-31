@@ -702,6 +702,15 @@ fn a_request_sent_after_the_return_is_not_sent_again_by_the_postponed_restoratio
 }
 
 #[test]
+fn a_tick_before_the_postponed_restoration_does_not_move_the_instant_of_the_return() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    assert_eq!(requests(&receive(&mut engine, reply, 4_600)).len(), 1);
+    assert_eq!(kinds(&tick(&mut engine, 4_800)), NOTHING);
+    assert_eq!(kinds(&tick(&mut engine, 5_000)), ["empreinte"]);
+}
+
+#[test]
 fn a_request_sent_and_lost_before_the_return_is_sent_again() {
     let (mut engine, _, reply) = session_with_a_reply_on_its_way();
     let lost = requests(&receive(&mut engine, reply, 4_400));

@@ -6019,7 +6019,8 @@ MX_DIR=<dossier sur le support à mesurer> MX_ECRITURES=10 \
 ## Relance automatique sur un lien IP (#670, D-269, 2026-12-30)
 
 `main` : `ac32df63`. Méthode : la tête de la PR. Essais **simulés ou en boucle locale, jetables**
-(non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel.
+(non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel. Les séries non datées du
+2026-12-31 précèdent l'exception faite à la relance reportée (`engins`, plus bas).
 
 ### Deux `mx-node` en boucle locale : reprise après 5 s de coupure
 
@@ -6072,6 +6073,35 @@ vérifiée : la première relance décale l'échange périodique et la seconde c
 écart n'atteignant pas le double du précédent. Sous pertes, le gain fond : l'échange relancé peut se
 perdre. Un voisin qui écrit toutes les 30 s échappe souvent à la détection.
 
+### L'hôte qui appelle dès le retour (`engins`, 2026-12-31)
+
+La relance seule, reportée d'une seconde derrière l'appel de l'hôte, renvoyait la requête que la
+session ouverte par cet appel venait de faire partir : les doublons retardaient la position courante.
+Depuis, elle ne renvoie pas une requête partie après la réception qui l'a demandée, dans une session
+à laquelle le voisin a déjà répondu.
+
+Banc de l'exemple, temps simulé, fil à 384 kbit/s, latence de 20 ms, sans perte, coupure de 10 min,
+8 instants de coupure, médiane / pire. « avant » : la relance qui renvoie toujours la requête ; « sans
+relance » : variante jetable. Les octets varient d'environ 0,5 % d'un lancement à l'autre.
+
+| alertes | mesure | avant | sans relance | avec la règle |
+|---|---|---:|---:|---:|
+| non | âge de la position (s) | 5,2 / 5,6 | 4,0 / 4,2 | 4,0 / 4,2 |
+| non | rattrapage (s) | 7,3 / 9,0 | 5,8 / 7,6 | 5,8 / 7,6 |
+| non | vers le poste (ko, médiane) | 2 209 | 2 085 | 2 085 |
+| oui | âge de la position (s) | 5,2 / 5,6 | 4,0 / 4,3 | 4,0 / 4,3 |
+| oui | alerte la plus lente (s) | 5,1 / 5,2 | 3,8 / 3,9 | 3,8 / 4,0 |
+| oui | rattrapage (s) | 7,3 / 9,0 | 5,8 / 7,6 | 5,8 / 7,6 |
+| oui | vers le poste (ko, médiane) | 2 271 | 2 144 | 2 149 |
+
+Deux moteurs, aller de 0,5 s, les deux côtés écrivent chaque seconde, coupure de 5 s sans appel,
+30 phases, délai de reprise, médiane / pire : avant 3,0 / 3,4 s, avec la règle 3,0 / 3,4 s, sans
+relance 19,0 / 31,5 s. La requête perdue est partie avant la réception : elle est renvoyée.
+
+Pertes, coupure de 10 min, sans appel, 112 graines, rattrapage de la trace (essai jetable de la
+règle, avant son écriture définitive) : à 5 %, médiane 6,5 → 7,2 s, pire 60,6 → 60,5 s ; à 10 %,
+médiane 31,6 → 31,9 s, pire 123,4 → 90,6 s.
+
 ### Alerte `Flash` écrite après la requête perdue
 
 Deux moteurs, aller de 50 ms, sans perte, `sync_period` de 30 s. B écrit chaque seconde ; A n'écrit
@@ -6119,10 +6149,10 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 
 | classe 0 | `main` | méthode | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | 445 764 | 447 264 | +1 500 |
+| Flash du moteur (o, plafond 450 000) | 446 136 | 447 684 | +1 548 |
 | pic de pile, essai `20x12` (o, plafond 24 576) | 22 412 | 22 444 | +32 |
 | pic de pile, essai de profondeur (o) | 19 388 | 19 420 | +32 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
 
-La marge de Flash tombe à 2 736 o. Le firmware de mesure n'appelle pas
-`set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
+La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
+n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
