@@ -6159,6 +6159,80 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
 
+## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
+
+`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien
+n'est mesuré sur un lien réel.
+
+### Alerte écrite 0,5 s avant la fin d'une coupure
+
+Deux moteurs, aller de 50 ms, sans perte, coupure sans `LinkDown`, voisin qui écrit chaque seconde,
+hôte qui tourne toutes les 100 ms, 60 phases. Délai de la fin de la coupure à l'arrivée
+(`cargo test -p mx-sim --test cut_alert`).
+
+| coupure | `main` pire (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 29,2 | 0,8 |
+| 20 s | 29,2 | 0,8 |
+
+### Les autres données pendant que des alertes circulent
+
+Deux moteurs, relance allumée, essais jetables. Pire délai en s entre la fin de la coupure et la
+dernière arrivée ; « sans borne » : la même règle sans la protection de la session neuve. Salves :
+3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
+coupure, coupures de 10 s répétées, 12 phases.
+
+| aller, salves, coupures toutes les | `main` | sans borne | méthode |
+|---|---:|---:|---:|
+| 2 s, 5 s, 43,7 s | 121 | jamais | 864 |
+| 2 s, 6,7 s, 43,7 s | 73 | jamais | 186 |
+| 3 s, 6,7 s, 43,7 s | 234 | jamais | 234 |
+| 3 s, 6,7 s, 61,3 s | 85 | jamais | 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 207 | 891 | 207 |
+
+À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
+50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
+des 24 arrivées en 50 min.
+
+Une seule coupure de 20 s, aller de 8 s, une alerte toutes les 2 s après le retour, 12 phases ; pire
+délai du dernier `state` :
+
+| `state` écrits | `main` | sans borne | méthode |
+|---:|---:|---:|---:|
+| 20 | 106 | 106 | 106 |
+| 100 | 394 | 472 | 320 |
+| 200 | 906 | 1 018 | 882 |
+
+Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s).
+
+Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
+lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
+sur `main`) ; à 50 ms, les deux attendent l'échange périodique, 30 s au plus.
+
+### Octets émis
+
+Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
+
+| cas | `main` (o) | méthode (o) |
+|---|---:|---:|
+| 24 h sans rien écrire | 396 762 | 396 762 |
+| 24 h, une `obs` toutes les 10 s, sans alerte | 1 920 228 | 1 920 228 |
+| 1 h, `obs` toutes les 1 s, alerte toutes les 10 s | 630 640 | 630 640 |
+| idem, coupure de 20 s toutes les 2 min | 666 318 | 665 104 (-0,2 %) |
+| 1 h, `obs` et alerte toutes les 10 s, mêmes coupures | 174 367 | 172 783 (-0,9 %) |
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte).
+
+| classe 0 | `main` | méthode | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 447 784 | 447 908 | +124 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
 Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :

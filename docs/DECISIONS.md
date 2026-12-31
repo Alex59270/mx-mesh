@@ -6614,7 +6614,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-260 : l'échange repart dès que le lien revient, sur demande de l'hôte ou à la première opération reçue après un silence
 
 - **Statut** : acceptée (2026-12-30, `#670`) ; avance une petite part de D-053, qui reste en tranche
-  11 ; amendée par D-269
+  11 ; amendée par D-269 et D-271
 - **Contexte** : après une coupure, un nœud attend l'échange périodique, jusqu'à 30 s. Mesuré sur
   une machine, sans perte, coupure de 5 s : 23,3 à 23,5 s (4 essais). Un second `LinkUp` relance
   l'échange, mais vide la file d'envoi, l'amorçage et les réponses en attente du lien.
@@ -6840,7 +6840,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
 
 - **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
-  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur ; amendée par D-271
 - **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
   une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
   et laisse 267 essais sur 4 320 sans reprise.
@@ -6886,6 +6886,49 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
   livre l'état des liens.
+
+## D-271 : après une relance automatique, une requête devenue vieille d'une alerte est remplacée
+
+- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-260 et D-269
+- **Contexte** : la relance automatique renvoie telle quelle la requête restée sans réponse (D-269).
+  Si une alerte `Flash` a été écrite ou reçue depuis sa construction, son empreinte ne la contient
+  pas, et l'alerte attend l'échange périodique. Simulé, sans perte, coupure de 5 ou 20 s, voisin qui
+  écrit chaque seconde : jusqu'à 29,2 s après le retour.
+- **Décision** :
+  - à une relance automatique, si une opération `Flash` a été écrite par le nœud ou insérée à la
+    réception depuis la construction de la requête en attente, le moteur ouvre une session neuve au
+    lieu de renvoyer l'ancienne ;
+  - cela vaut aussi quand les quatre renvois de D-266 sont épuisés, et pour la requête que
+    l'exception de D-269 retiendrait (partie après la réception qui a demandé la relance, dans une
+    session à laquelle le voisin a déjà répondu) : l'alerte l'emporte sur l'exception ;
+  - une session que ce remplacement a ouverte n'est plus remplacée à son tour, même après une
+    réponse du voisin : ses requêtes sont renvoyées dans les quatre renvois de D-266, ou retenues
+    par l'exception de D-269. Une session ouverte autrement (échéance périodique, appel de l'hôte,
+    relance sans requête en attente) peut être remplacée de nouveau ;
+  - sinon rien ne change : la requête est renvoyée dans les quatre renvois de D-266, ou retenue par
+    l'exception de D-269 ;
+  - une requête encore en file n'est pas touchée ; une opération rejouée ou déjà connue ne compte
+    pas ;
+  - l'appel `LinkRestored` de l'hôte ne change pas (il ouvre déjà une session neuve).
+- **Alternatives écartées** (chiffres de l'étude, simulés) : une session neuve après la réponse de
+  la requête renvoyée (même effet sur IP, rien sur un aller long, plus d'octets émis) ; remplacer
+  toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas une alerte écrite plus
+  de 8 s avant le retour ; reste ouvert pour les pertes) ; ne protéger la session neuve que jusqu'à
+  la première réponse du voisin, borner à deux remplacements entre deux réponses, ou ne remplacer
+  qu'une requête en retard ou restée sans réponse : chacun laissait des cas sans reprise.
+- **Conséquences** :
+  - une réponse à la requête remplacée est ignorée ;
+  - des alertes en salves des deux côtés et des coupures répétées peuvent retarder les autres
+    données : à 2 s d'aller, le pire essayé passe de 121 à 864 s ; à 3 s, 4 arrivées sur 24
+    manquent encore après 50 min, contre 2 sans la règle. Après une seule coupure à 8 s d'aller, le
+    pire passe de 394 à 320 s ;
+  - restent à l'échange périodique : un voisin muet, un lien radio ou non déclaré (pas de relance),
+    une requête encore en file quand l'alerte est écrite (si elle part ensuite, la relance suivante
+    la remplace), une seconde alerte perdue pendant que la session ouverte par la règle attend sa
+    réponse, et une alerte perdue hors coupure ;
+  - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
+- **On y revient si** : sur un lien réel, des alertes en salves retardent les autres données bien
+  plus que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
 
 ## D-273 : contenu du MVP, complété pour les drones et les robots
 

@@ -285,7 +285,9 @@ _À éviter_ : réémission (réservée à la garde)
 Réconciliation reprise avec un voisin sans attendre la période, avec l'empreinte du registre, sans
 rien jeter de ce qui attend : sur demande de l'hôte, qui ouvre une session neuve, ou, sur un lien
 IP, à la première opération reçue après un silence, qui renvoie la requête en cours quand elle est
-restée sans réponse au lieu d'ouvrir une session, sauf exception de D-269 (D-260, D-269).
+restée sans réponse au lieu d'ouvrir une session, sauf exception de D-269, ou remplace cette
+requête si une alerte `Flash` a été écrite ou reçue depuis sa construction, sauf dans une session
+ainsi ouverte (D-260, D-269, D-271).
 _À éviter_ : reconnexion, réouverture du lien
 
 **Filtre de relais** :
