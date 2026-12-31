@@ -820,10 +820,10 @@ fn an_awaited_confirmation_is_resent_then_given_up() {
 }
 
 #[test]
-fn an_established_session_sends_nothing_by_itself() {
+fn an_established_session_sends_nothing_before_its_renewal() {
     let (mut a, mut b) = pair();
     complete(&mut a, &mut b, Millis(0));
-    for now in [0, 500, EXPIRY, u64::MAX] {
+    for now in [0, 500, EXPIRY, 86_399_999] {
         assert_eq!(a.poll(Millis(now)).unwrap(), Vec::new());
         assert_eq!(b.poll(Millis(now)).unwrap(), Vec::new());
     }
@@ -1123,3 +1123,70 @@ mod doubt;
 mod frames;
 mod network;
 mod secret;
+
+const DAY: u64 = 86_400_000;
+const HOUR: u64 = 3_600_000;
+const BACKUP: u64 = 1_800_000;
+
+/// `a` et `b` sur une session ouverte à l'instant zéro, et lequel a le plus petit `NodeId`.
+fn renewable() -> (Handshake<Draws>, Handshake<Draws>) {
+    let (mut a, mut b) = pair();
+    complete(&mut a, &mut b, Millis(0));
+    if a.identity.node().0 <= a.neighbor.0 {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+#[test]
+fn renewal_is_asked_at_24_h_by_the_smaller_node_id_and_30_min_later_by_the_other() {
+    let (mut small, mut large) = renewable();
+    for (node, due) in [(&mut small, DAY), (&mut large, DAY + BACKUP)] {
+        let session = node.session();
+        assert_eq!(node.poll(Millis(due - 1)).unwrap(), Vec::new());
+        assert_eq!(sent(node.poll(Millis(due)).unwrap())[0], 1);
+        assert_eq!(node.session(), session, "la session reste en place");
+    }
+}
+
+/// Envoie puis abandonne la demande de renouvellement de `node`, dès `now` ; rend l'instant de
+/// l'abandon.
+fn give_up_renewal(node: &mut Handshake<Draws>, mut now: u64) -> u64 {
+    assert_eq!(sent(node.poll(Millis(now)).unwrap())[0], 1);
+    // Huit envois au plus, 30 s d'écart au plus : 100 tours suffisent largement.
+    for _ in 0..100 {
+        now += 30_000;
+        node.poll(Millis(now)).unwrap();
+        if node.pending.is_none() {
+            return now;
+        }
+    }
+    panic!("demande jamais abandonnée");
+}
+
+#[test]
+fn a_given_up_renewal_is_asked_again_1_h_later() {
+    let (mut node, _) = renewable();
+    let given_up = give_up_renewal(&mut node, DAY);
+    assert_eq!(node.poll(Millis(given_up + HOUR - 1)).unwrap(), Vec::new());
+    assert_eq!(sent(node.poll(Millis(given_up + HOUR)).unwrap())[0], 1);
+}
+
+#[test]
+fn a_clock_that_goes_back_after_giving_up_adds_no_longer_wait() {
+    let (mut node, _) = renewable();
+    give_up_renewal(&mut node, 2 * DAY);
+    // L'heure recule d'un jour : l'attente d'une heure se compte de l'heure reculée.
+    let back = DAY + HOUR;
+    assert_eq!(node.poll(Millis(back)).unwrap(), Vec::new());
+    assert_eq!(node.poll(Millis(back + HOUR - 1)).unwrap(), Vec::new());
+    assert_eq!(node.poll(Millis(back + HOUR)).unwrap().len(), 1);
+}
+
+#[test]
+fn a_session_replaced_from_23_h_50_on_counts_as_renewed() {
+    let node = side(SEED_A, SEED_B);
+    assert!(!node.is_renewal(DelayMillis(DAY - 600_001)));
+    assert!(node.is_renewal(DelayMillis(DAY - 600_000)));
+}

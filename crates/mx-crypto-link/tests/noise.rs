@@ -357,7 +357,7 @@ fn a_data_frame_of_the_replaced_session_does_not_count_for_the_new_one() {
 }
 
 #[test]
-fn the_replaced_session_is_read_until_a_data_frame_of_the_new_one() {
+fn the_replaced_session_is_no_longer_read_long_after_a_data_frame_of_the_new_one() {
     let (mut net, in_flight) = in_flight_across_a_replacement();
     net.receive(0, &in_flight);
     assert_eq!(net.sides[0].frames, [b"old".to_vec()]);
@@ -372,10 +372,11 @@ fn the_replaced_session_is_read_until_a_data_frame_of_the_new_one() {
 }
 
 #[test]
-fn a_frame_of_the_old_session_behind_the_first_new_data_is_counted_and_asks_nothing() {
+fn a_frame_of_the_old_session_10_s_behind_the_first_new_data_is_counted_and_asks_nothing() {
     let (mut net, in_flight) = in_flight_across_a_replacement();
     let first = net.sealed(1, VALUE);
     net.receive(0, &first);
+    net.sleep(10_000);
     let before = net.sides[0].link.stats().unauthenticated;
     net.receive(0, &in_flight);
     assert_eq!(net.sides[0].link.stats().unauthenticated, before + 1);
@@ -1006,6 +1007,7 @@ fn driven(through_port: bool) -> (Vec<Step>, [Vec<Vec<u8>>; 2]) {
                             LinkEvent::Opened(_) => LinkChange::Opened,
                             LinkEvent::Replaced { .. } => LinkChange::Replaced,
                             LinkEvent::Closed(_) => LinkChange::Closed,
+                            LinkEvent::Renewed { .. } => LinkChange::Renewed,
                             _ => panic!("{event:?}"),
                         };
                         (id(1 - index), change)
