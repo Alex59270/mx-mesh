@@ -10,6 +10,7 @@ mod node;
 pub use builder::{BuildError, LinkKind, Missing, NodeBuilder};
 pub use config::{ConfigError, NodeConfig};
 pub use mx_engine::{Action, ClockFault, EngineError, FrameBudget, HostTime};
+pub use mx_metrics::{Category, Energy, Levels, LinkKey, RejectReason, Snapshot, Traffic};
 pub use mx_ports as ports;
 pub use node::{Node, NodeError, Notice};
-pub use {mx_core, mx_crypto, mx_metrics, mx_registry};
+pub use {mx_core, mx_crypto, mx_registry};

@@ -1276,7 +1276,7 @@ monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de 
 
 ### Compteurs : pourquoi une donnée manque (`Node::metrics`)
 
-`node.metrics()` rend un `matrix::mx_metrics::Snapshot` : des nombres, sans clé, contenu ni nom
+`node.metrics()` rend un `matrix::Snapshot` : des nombres, sans clé, contenu ni nom
 d'entité. La lecture ne change rien au nœud, et reste possible après `shutdown` ou une panne du
 stockage. Les compteurs sont en mémoire : ils repartent de zéro avec un nœud neuf. Il n'y a pas
 encore d'export JSON.
@@ -1288,8 +1288,8 @@ indique une cause possible, pas que la donnée cherchée est concernée.
 | Lecture | Ce qu'elle dit | Ce qu'elle ne dit pas |
 |---|---|---|
 | `rejected(Frame)` | trames ou opérations reçues illisibles, non canoniques ou trop grandes | l'émetteur |
-| `rejected(Signature)` | signature ou clé refusée | laquelle |
-| `rejected(Resolution)` | forme compressée non résolue, ou plafond de résolution dépassé | la référence manquante |
+| `rejected(Signature)` | signature ou clé refusée sur une trame en forme **canonique** seulement (voir sous le tableau) | laquelle |
+| `rejected(Resolution)` | trame en forme **compressée**, la forme courante entre deux nœuds, refusée : aucun candidat ne donne une signature valide (une **signature fausse** compte donc ici), opération reconstruite invalide, ou plafond de résolution dépassé | laquelle de ces causes, ni l'auteur |
 | `rejected(Authorization)` | auteur non autorisé, ou sans droit d'écriture sur l'entité (§9) | ni l'auteur ni l'entité |
 | `rejected(Clock)` | heure de l'opération refusée par le garde-fou d'horloge (§7) | quelle horloge a tort |
 | `rejected(Registry)` | opération de registre refusée | laquelle |
@@ -1301,8 +1301,20 @@ indique une cause possible, pas que la donnée cherchée est concernée.
 | `levels().evicted` | entrées chassées d'un tampon d'attente plein | lesquelles |
 | `levels().answers_dropped` | réponses à des demandes de parents d'un voisin écartées : c'est **lui** qui peut manquer une donnée | quel voisin |
 | `levels().cached_states`, `awaiting_recalc`, `deactivated` | états en mémoire, états à recalculer, noms d'entité devenus inactifs : pas des pertes | |
-| `energy()` | octets et trames émis, vérifications et signatures faites | rien sur la réception |
+| `energy()` | octets et trames émis, signatures faites, et `verify_strict` : les vérifications de signature, **celles des opérations reçues comprises** (une par forme compressée, même si plusieurs candidats sont essayés) | rien sur les octets et trames reçus |
 | `node()`, `links()`, `link(LinkKey(n))` | les mêmes trames par catégorie, en tout et par lien ; `n` est le rang de déclaration du voisin, à partir de 0 | qu'elles soient arrivées |
+
+**Panne de signature** : regardez `rejected(Resolution)` autant que `rejected(Signature)`. Une forme
+compressée dont une référence (nom, auteur, parent) n'a **aucun** candidat n'est pas un rejet : elle
+attend dans `levels().awaiting_references`.
+
+**Émis veut dire remis par le moteur, pas parti** : une trame est comptée avant d'aller au
+transport. Elle l'est aussi quand le transport la refuse (`Notice::SendFailed`), et quand la
+validation du journal échoue : le nœud s'arrête et les trames qu'elle retenait ne sont jamais
+remises au transport.
+
+Avant le premier `step`, aucun lien n'est ouvert : `links()` est vide et `link(LinkKey(0))` rend
+`None`.
 
 `abandoned`, `evicted`, `answers_dropped`, `deactivated`, les rejets et les relances se cumulent ;
 les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
@@ -1314,7 +1326,8 @@ deux fois compte deux fois.
   (`ed25519_signs` peut tout de même monter) ;
 - une trame d'un émetteur non déclaré (`Notice::UnknownPeer`) ;
 - une trame reçue jetée par la file de la façade, pleine : rien ne la signale (voir `step`) ;
-- une trame refusée par le transport : `Notice::SendFailed`, et elle est **comptée comme émise** ;
+- une écriture de l'hôte acceptée qui attend encore dans la file d'émission : aucun compteur ne dit
+  qu'elle attend (`ed25519_signs` a pu monter à son acceptation) ;
 - une trame perdue sur le lien. Un instantané ne montre que ce nœud : lisez aussi celui de
   l'émetteur.
 
