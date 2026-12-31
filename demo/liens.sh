@@ -7,10 +7,12 @@ cd "$(dirname "$0")"
 PROJET=mx-demo
 LIENS="ab bc cd de"
 NOEUDS="a b c d e"
+# Les conteneurs brefs, et eux seuls.
+ETIQUETTE=mx.demo.coupure=$PROJET
 
 usage() {
     echo "usage : sh demo/liens.sh couper LIEN | isoler NOEUD | partager NOEUDS |" \
-        "degrader LIEN PERTE RETARD_MS | retablir [LIEN…] | etat" >&2
+        "degrader LIEN PERTE RETARD_MS | retablir [LIEN…] | etat | nettoyer" >&2
     echo "LIEN : ab, bc, cd ou de ; NOEUD : a à e ; NOEUDS : un côté du partage, comme a,b" >&2
     exit 2
 }
@@ -51,7 +53,7 @@ bout() {
     [ -n "$id" ] || { echo "le nœud $noeud ne tourne pas" >&2; return 1; }
     erreur=$(mktemp)
     code=0
-    docker run --rm --init --pull never --label mx.demo=1 --network "container:$id" --cap-drop ALL \
+    docker run --rm --init --pull never --label mx.demo=1 --label "$ETIQUETTE" --network "container:$id" --cap-drop ALL \
         --cap-add NET_ADMIN --security-opt no-new-privileges --read-only mx-demo-liens \
         sh -euc "$BOUT" bout "$ip" "$@" 2>"$erreur" || code=$?
     if grep -q 'qdisc kind is unknown' "$erreur"; then
@@ -68,10 +70,11 @@ bout() {
 sur_le_lien() {
     lien=$1
     shift
-    r=0
-    bout "$lien" "${lien%?}" "$@" || r=1
-    bout "$lien" "${lien#?}" "$@" || r=1
-    return $r
+    # Pas `r` : sans variables locales, il écraserait celui de `retablir`.
+    echec=0
+    bout "$lien" "${lien%?}" "$@" || echec=1
+    bout "$lien" "${lien#?}" "$@" || echec=1
+    return $echec
 }
 
 # partager COTE : coupe chaque lien dont un seul bout est dans COTE (« a,b »).
@@ -110,6 +113,11 @@ retablir)
     r=0
     for l; do sur_le_lien "$l" normal || r=1; done
     exit $r
+    ;;
+nettoyer)
+    # Un signal reçu pendant `docker run` peut laisser un conteneur créé, que `--rm` n'efface pas.
+    restes=$(docker ps -aq --filter "label=$ETIQUETTE")
+    [ -z "$restes" ] || docker rm -f $restes >/dev/null
     ;;
 etat)
     for l in $LIENS; do

@@ -18,15 +18,16 @@ fi
 while [ $# -gt 0 ]; do
     case $1 in
     container:id-*) noeud=${1#container:id-} ;;
-    bout) shift; echo "$noeud $*" >>"$JOURNAL"; break ;;
+    "$ETIQUETTE") vue=1 ;;
+    bout) shift; [ -n "$ETIQUETTE" ] && [ -z "$vue" ] || echo "$noeud $*" >>"$JOURNAL"; break ;;
     esac
     shift
 done
-[ -z "$REPONSE" ] || { echo "$REPONSE" >&2; exit 2; }
+[ -z "$REPONSE" ] || [ "${SUR:-$noeud}" != "$noeud" ] || { echo "$REPONSE" >&2; exit 2; }
 """
 
 
-def lancer(*arguments, reponse=""):
+def lancer(*arguments, reponse="", etiquette="", sur=""):
     with tempfile.TemporaryDirectory() as dossier:
         faux = pathlib.Path(dossier, "docker")
         faux.write_text(FAUX_DOCKER)
@@ -34,7 +35,7 @@ def lancer(*arguments, reponse=""):
         journal = pathlib.Path(dossier, "journal")
         journal.touch()
         env = dict(os.environ, PATH=f"{dossier}:{os.environ['PATH']}", JOURNAL=str(journal))
-        env["REPONSE"] = reponse
+        env.update(REPONSE=reponse, ETIQUETTE=etiquette, SUR=sur, vue="")
         fait = subprocess.run(
             ["sh", str(LIENS), *arguments], env=env, capture_output=True, text=True
         )
@@ -50,6 +51,13 @@ def coupes(*bouts):
 
 
 class Gestes(unittest.TestCase):
+    def test_les_conteneurs_brefs_portent_leur_etiquette(self):
+        # Le geste « nettoyer » les retrouve par elle : elle doit être sur chaque `run`.
+        journal = lancer("couper", "cd")[1]
+        self.assertEqual([ligne.split()[0] for ligne in journal], ["c", "d"])
+        etiquetes = lancer("couper", "cd", etiquette="mx.demo.coupure=mx-demo")[1]
+        self.assertEqual(etiquetes, coupes(*CD))
+
     def test_couper_un_lien_coupe_ses_deux_bouts(self):
         fait, journal = lancer("couper", "cd")
         self.assertEqual((fait.returncode, journal), (0, coupes(*CD)))
@@ -80,6 +88,11 @@ class Gestes(unittest.TestCase):
 
     def test_retablir_essaie_tous_les_bouts_meme_si_un_echoue(self):
         fait, journal = lancer("retablir", reponse="panne")
+        self.assertEqual((fait.returncode, len(journal)), (1, 8))
+
+    def test_retablir_signale_un_echec_au_milieu(self):
+        # Seul le bout sur `c` échoue ; les derniers liens réussissent.
+        fait, journal = lancer("retablir", reponse="panne", sur="c")
         self.assertEqual((fait.returncode, len(journal)), (1, 8))
 
     def test_usage(self):

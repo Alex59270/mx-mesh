@@ -70,7 +70,7 @@ ce cas ne montre pas que `e` reçoit encore quelque chose.
 | Code | Sens |
 |---|---|
 | 0 | accord des cinq nœuds après le retour |
-| 1 | un service arrêté, un objet non posé, ou un lien qui ne se coupe ou ne se rétablit pas |
+| 1 | un service arrêté, un objet non posé, un lien qui ne se coupe ou ne se rétablit pas, ou un autre scénario en cours |
 | 2 | pas d'accord dans le délai après le retour |
 | 3 | pendant la coupure, un côté n'a pas reçu son objet, ou a reçu celui de l'autre |
 
@@ -86,6 +86,18 @@ Ctrl+C, `SIGTERM` et `SIGHUP` pendant `coupure`, `scenario` ou `mesurer-retour` 
 liens avant de sortir. Un `SIGKILL` ou l'arrêt de la machine ne le peuvent pas : `sh demo/liens.sh
 retablir`, ou `sh demo/demo.sh arreter`.
 
+`retablir` échoue tant qu'un nœud est arrêté (tué pendant une coupure, par exemple) : le redémarrer
+d'abord, ou tout effacer avec `arreter`.
+
+```sh
+docker compose -p mx-demo -f demo/compose.yml start c   # le nœud arrêté
+sh demo/liens.sh retablir
+```
+
+Un seul de `coupure`, `scenario` et `mesurer-retour` à la fois : un second est refusé (code 1) sans
+toucher aux liens. Le verrou (`/tmp/mx-demo.lock`, par `flock`) tombe avec le processus, même tué.
+Les gestes de `liens.sh` à la main ne le prennent pas.
+
 À la main, sans scénario ; ces gestes restent en place jusqu'à `retablir` :
 
 ```sh
@@ -95,6 +107,7 @@ sh demo/liens.sh partager a,b         # tout lien dont un seul bout est dans le 
 sh demo/liens.sh degrader cd 30 200   # pertes en %, retard en ms, dans chaque sens
 sh demo/liens.sh etat
 sh demo/liens.sh retablir             # tous les liens, ou ceux nommés
+sh demo/liens.sh nettoyer             # efface les conteneurs brefs restés après une interruption
 ```
 
 ### Droits nécessaires
@@ -102,8 +115,14 @@ sh demo/liens.sh retablir             # tous les liens, ou ceux nommés
 Poser une règle réseau demande la capacité `NET_ADMIN`. Les nœuds ne l'ont pas et gardent
 `cap_drop: ALL`. `liens.sh` lance pour chaque bout de lien un conteneur bref (image
 `mx-demo-liens`), qui rejoint la pile réseau du nœud, reçoit cette seule capacité, pose ou retire la
-règle avec `tc`, puis s'efface. Il n'a aucun accès au réseau de la machine et le script ne vise que
-les conteneurs du projet `mx-demo`.
+règle avec `tc`, puis s'efface. Il ne règle que la pile réseau du nœud, jamais celle de la machine ;
+comme le nœud, il peut toutefois joindre la machine par la passerelle (voir plus bas). Le script ne
+vise que les conteneurs du projet `mx-demo`.
+
+Un signal reçu pendant que Docker crée ce conteneur peut le laisser sur place, créé mais jamais
+démarré. La remise en état après le signal et `arreter` retirent ces restes, reconnus à leur
+étiquette `mx.demo.coupure=mx-demo` ; après un geste à la main interrompu, `sh demo/liens.sh
+nettoyer` le fait aussi.
 
 Le noyau de la machine doit fournir le module `sch_netem`. Il le charge de lui-même à la première
 pose, et le module reste chargé ensuite. S'il manque, `liens.sh` le dit et sort en 1.
@@ -166,8 +185,9 @@ il entre dans l'étape de construction, pas dans les images finales.
 ## Versions et licences
 
 Images de base, figées par empreinte dans `Dockerfile` : `rust:1.101.0-slim-trixie` (construction),
-`debian:trixie-slim` (nœuds et conteneur des coupures), `python:3.13.18-slim-trixie` (serveurs et témoins). Elles contiennent
-des paquets Debian sous diverses licences, dont la GPL, et CPython sous licence PSF.
+`debian:trixie-slim` (nœuds et conteneur des coupures), `python:3.13.18-slim-trixie` (serveurs et
+témoins). Elles contiennent des paquets Debian sous diverses licences, dont la GPL, et CPython sous
+licence PSF.
 
 Paquets Python, figés avec leurs empreintes (`requirements.txt` ; `taky` dans `Dockerfile`) :
 
@@ -178,14 +198,14 @@ Paquets Python, figés avec leurs empreintes (`requirements.txt` ; `taky` dans `
 | BSD | `click` 8.5.1, `dateutils` 0.6.12, `Flask` 2.3.3, `itsdangerous` 2.2.0, `Jinja2` 3.1.6, `lxml` 6.2.1, `MarkupSafe` 3.0.4, `pycparser` 3.12, `python-dateutil` 4.0.0, `Werkzeug` 3.1.9 |
 | Apache-2.0 | `tzdata` 2026.6 ; `cryptography` 51.0.1 (ou BSD) |
 
-Le conteneur des coupures ajoute `iproute2` de Debian (GPL-2.0, selon le fichier `copyright` du paquet), installé à la
-construction avec ses dépendances, sans version figée.
+Le conteneur des coupures ajoute `iproute2` de Debian (GPL-2.0, selon le fichier `copyright` du
+paquet), installé à la construction avec ses dépendances, sans version figée.
 
 La roue binaire de `lxml` embarque aussi iconv, sous LGPL 2.1. Les images sont construites chez
 soi pour l'essai et **ne sont pas publiées** ; les publier demanderait de joindre ces textes. `taky`
 est en bêta et sans version depuis 2024 ; il ne sert qu'à l'essai.
 
-## Essais du témoin et de `liens.sh`
+## Essais du témoin et des scripts
 
 ```sh
 python3 -B -m unittest discover -s demo

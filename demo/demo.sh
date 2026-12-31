@@ -149,10 +149,24 @@ separes() {
 
 # `wait` s'interrompt sur un signal, pas `sleep` en avant-plan.
 pause() {
-    sleep "$1" &
+    # Sans le descripteur 9 : un `sleep` orphelin ne garde pas le verrou.
+    sleep "$1" 9>&- &
     dormeur=$!
     wait $dormeur
     dormeur=
+}
+
+# Un seul déroulé à la fois : deux se déferaient les liens. Le noyau lâche le verrou avec le
+# processus, même tué.
+verrouiller() {
+    [ -z "${verrou:-}" ] || return 0
+    verrou=/tmp/mx-demo.lock
+    [ -e $verrou ] || : >$verrou
+    exec 9<$verrou
+    flock -n 9 || {
+        echo "un autre scénario ou une autre mesure est déjà en cours : attendre sa fin" >&2
+        exit 1
+    }
 }
 
 # À la sortie, quelle qu'en soit la cause : liens rétablis, dossier de mesure effacé.
@@ -166,13 +180,19 @@ remettre() {
         rm -rf "$tmp"
     fi
     [ -z "${a_retablir:-}" ] && return
-    sh liens.sh retablir || {
-        echo "ATTENTION : liens peut-être encore coupés : sh demo/liens.sh retablir" >&2
+    r=0
+    sh liens.sh retablir || r=1
+    sh liens.sh nettoyer || :
+    [ $r -eq 0 ] || {
+        echo "ATTENTION : liens peut-être encore coupés. Si un nœud est arrêté, le redémarrer" \
+            "d'abord (docker compose -p $PROJET -f demo/compose.yml start NOEUD), puis" \
+            "sh demo/liens.sh retablir ; ou tout effacer : sh demo/demo.sh arreter" >&2
         exit 1
     }
 }
 
 proteger() {
+    verrouiller
     trap remettre EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
@@ -280,6 +300,8 @@ mesurer() {
 }
 
 arreter() {
+    # `down` ne retire pas les conteneurs brefs, que `restes` compte pourtant.
+    sh liens.sh nettoyer
     dc down --volumes --remove-orphans --timeout 10
     [ -z "$(restes)" ] || { echo "il reste des ressources du projet $PROJET" >&2; exit 1; }
     echo "conteneurs, réseaux et volumes effacés ; les images mx-demo-* restent"
