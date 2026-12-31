@@ -296,12 +296,12 @@ fn a_cut_write_is_given_once_a_valid_write_lands_above_it() {
     open_link(&mut engine, FROM);
     revoke(&mut engine);
     hear(&mut engine, None);
-    assert!(given(&mut engine, &[cut.clone()]).is_empty());
+    assert!(given(&mut engine, std::slice::from_ref(&cut)).is_empty());
 
     let above = state_at(HONEST, ENTITY, BASE + 900, vec![cut.1], set(b"x"));
     inserted(&receive(&mut engine, &above, HONEST));
 
-    assert_eq!(given(&mut engine, &[cut.clone()]), vec![cut.1]);
+    assert_eq!(given(&mut engine, std::slice::from_ref(&cut)), vec![cut.1]);
 }
 
 /// Les éléments d'une seule trame composite, donc d'un seul événement.

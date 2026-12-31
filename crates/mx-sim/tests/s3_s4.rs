@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use common::each_seed;
 use mx_core::{EntityName, OpId, PublicKey};
-use mx_engine::Ingestion;
 use mx_ports::Store;
 use mx_sim::scenario::{Run, Scenario, ScenarioError};
 use mx_sim::{Simulation, TraceEntry, START};
