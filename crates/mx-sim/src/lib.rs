@@ -2098,7 +2098,7 @@ impl Simulation {
             let peer = from_node
                 .and_then(|from_node| self.nodes.get(from_node))
                 .map_or(NodeId([0; 32]), |node| NodeId(node.key.0));
-            let muted = wire.muted;
+            let (muted, from_link) = (wire.muted, wire.from_link);
             let Some(link_sim) = wire.link.as_mut() else {
                 continue;
             };
@@ -2111,13 +2111,17 @@ impl Simulation {
             for frame in delivered {
                 let len = frame.bytes.len();
                 if muted {
-                    self.count(index, |counts| &mut counts.lost, len);
-                    self.trace.push(TraceEntry::Lost {
-                        at: self.now,
-                        node,
-                        link,
-                        len,
-                    });
+                    // Comme toute perte : hors de `queued`, et tracée chez l'émetteur.
+                    if let Some(wire) = self.wires.get_mut(index) {
+                        wire.counts.queued.remove(len);
+                        wire.counts.lost.add(len);
+                        self.trace.push(TraceEntry::Lost {
+                            at: self.now,
+                            node: wire.from_node,
+                            link: from_link,
+                            len,
+                        });
+                    }
                     continue;
                 }
                 if asleep {

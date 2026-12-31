@@ -374,8 +374,8 @@ rustflags = [
   `link_restored` (§7).
   `Engine::set_link_auto_restore` l'ajoute à la réception sur un lien donné (lien IP ; coupée par
   défaut) : après un silence du voisin adapté à son rythme, et en renvoyant la requête restée sans
-  réponse au lieu d'en ouvrir une autre, sauf si une alerte `Flash` a circulé depuis. La façade le
-  règle par la nature du lien (§7).
+  réponse au lieu d'en ouvrir une autre, sauf si une alerte `Flash` a été écrite ou
+  reçue depuis. La façade le règle par la nature du lien (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -1298,7 +1298,8 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   après la réception qui l'a demandée, dans une session à laquelle le voisin a déjà répondu, n'est
   pas renvoyée : son échéance seule la renvoie. Dans les deux cas, si une alerte `Flash` a été
   écrite ou reçue depuis que la requête a été faite, une session neuve la remplace (D-271). Un lien
-  radio ou non déclaré n'a pas cette relance.
+  Cette session neuve n'est pas remplacée à son tour.
+  Un lien radio ou non déclaré n'a pas cette relance.
   Une trame qui ne peut pas encore être vérifiée, faute d'une référence (nom, parent) ou de son
   auteur, ne compte pas comme entendue.
   **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
@@ -1307,7 +1308,8 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
     première : la médiane du délai de reprise est plus longue que sans relance dans 10 cas sur 48
     (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
   - une alerte `Flash` peut encore attendre l'échange périodique : voisin muet ou lien radio (pas
-    de relance), alerte écrite alors que la requête est encore en file, alerte perdue hors coupure ;
+    de relance), alerte écrite alors que la requête est encore en file (si elle part ensuite,
+    la relance suivante la remplace), alerte perdue hors coupure ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
   - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
     plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;

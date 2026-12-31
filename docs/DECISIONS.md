@@ -6812,7 +6812,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
 
 - **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
-  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur ; amendée par D-271
 - **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
   une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
   et laisse 267 essais sur 4 320 sans reprise.
@@ -6861,7 +6861,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-271 : après une relance automatique, une requête devenue vieille d'une alerte est remplacée
 
-- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-260
+- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-260 et D-269
 - **Contexte** : la relance automatique renvoie telle quelle la requête restée sans réponse (D-269).
   Si une alerte `Flash` a été écrite ou reçue depuis sa construction, son empreinte ne la contient
   pas, et l'alerte attend l'échange périodique. Simulé, sans perte, coupure de 5 ou 20 s, voisin qui
@@ -6879,10 +6879,9 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     pas ;
   - l'appel `LinkRestored` de l'hôte ne change pas (il ouvre déjà une session neuve).
 - **Alternatives écartées** (chiffres de l'étude, simulés) : une session neuve après la réponse de
-  la requête renvoyée (même effet sur IP, rien sur un aller long, jusqu'à +12 % d'octets sous voisin
-  hostile) ; remplacer toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas
-une
-  alerte écrite plus de 8 s avant le retour ; reste ouvert pour les pertes).
+  la requête renvoyée (même effet sur IP, rien sur un aller long, plus d'octets émis) ; remplacer
+  toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas une alerte écrite plus
+  de 8 s avant le retour ; reste ouvert pour les pertes).
 - **Conséquences** :
   - une réponse à la requête remplacée est ignorée ;
   - sur un aller long, les sessions remplacées peuvent retarder le rattrapage des autres données :
@@ -6890,7 +6889,8 @@ une
     104,1 s, soit deux allers-retours ; aucune donnée n'est perdue
     (`alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut`) ;
   - restent à l'échange périodique : un voisin muet, un lien radio ou non déclaré (pas de relance),
-    une requête encore en file quand l'alerte est écrite, et une alerte perdue hors coupure ;
+    une requête encore en file quand l'alerte est écrite (si elle part ensuite, la relance suivante
+    la remplace), et une alerte perdue hors coupure ;
   - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
 - **On y revient si** : une mesure montre un pire rattrapage des autres données plus long de plus
   d'un aller-retour que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).

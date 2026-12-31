@@ -680,6 +680,32 @@ fn an_alert_replaces_the_unanswered_request_only_once() {
 }
 
 #[test]
+fn a_session_opened_for_an_alert_is_not_replaced_for_another() {
+    let (mut engine, first) = unanswered();
+    write_alert(&mut engine, 1_000);
+    let second = requests(&receive(&mut engine, op(0), 3_000));
+    assert!(is_a_new_request(&second, &first), "{second:?}");
+    write(
+        &mut engine,
+        "/t1/c42/obs/alert/other",
+        Priority::Flash,
+        4_000,
+    );
+    assert_eq!(requests(&receive(&mut engine, op(1), 9_000)), second);
+    // L'appel de l'hôte ouvre une session qu'une alerte peut de nouveau remplacer.
+    let asked = requests(&restore(&mut engine, 11_000));
+    assert!(is_a_new_request(&asked, &second), "{asked:?}");
+    write(
+        &mut engine,
+        "/t1/c42/obs/alert/third",
+        Priority::Flash,
+        12_000,
+    );
+    let third = requests(&receive(&mut engine, op(2), 30_000));
+    assert!(is_a_new_request(&third, &asked), "{third:?}");
+}
+
+#[test]
 fn an_alert_written_after_a_request_sent_since_the_return_replaces_it_too() {
     // Sans alerte, cette requête suit sa seule échéance.
     let (mut engine, _, reply) = session_with_a_reply_on_its_way();
@@ -736,11 +762,70 @@ fn alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut(
     let delays: Vec<u64> = (0..12)
         .map(|phase| states_of_the_cut_arrive_after(60_000 + phase * 700))
         .collect();
-    println!("derniers state : {delays:?}");
-    // Sans la règle, le pire de ces phases est de 89,8 s ; il ne doit pas s'allonger de plus d'un
-    // aller-retour.
+    // Sans la règle, le pire de ces phases est de 89,8 s ; il ne doit pas s'allonger.
     let worst = delays.iter().max().expect("douze phases");
-    assert!(*worst <= 89_800 + 16_000, "{delays:?}");
+    assert!(*worst <= 90_000, "{delays:?}");
+}
+
+/// Deux côtés écrivent des alertes en salves (3 toutes les 5 s, décalées), sur des coupures de
+/// 10 s qui reviennent toutes les 43,7 s. Chacun écrit 20 `obs` pendant la première. Rend le temps
+/// entre la fin de celle-ci et l'arrivée de la dernière chez l'autre.
+fn others_arrive_under_alert_bursts(latency: u64) -> u64 {
+    let mut pair = Delayed::new(latency);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now }, 0, false);
+    }
+    let missed: [Vec<String>; 2] = ["a", "b"].map(|side| {
+        (0..20)
+            .map(|n| format!("/t1/c42/obs/track/{side}{n}"))
+            .collect()
+    });
+    let (start, end) = (60_000, 70_000);
+    // Borne : 930 s de temps simulé après la première coupure.
+    for turn in 1..10_000_u64 {
+        let ms = turn * 100;
+        let cut = ms >= start && (ms - start) % 43_700 < end - start;
+        for side in [0, 1] {
+            let salvo = if side == 0 { 0 } else { 2_500 };
+            if (ms % 5_000)
+                .checked_sub(salvo)
+                .is_some_and(|at| at <= 2_000 && at % 1_000 == 0)
+            {
+                let entity = format!("/t1/c42/obs/alert/s{side}n{}", turn % 97);
+                pair.write_as(side, &entity, Priority::Flash, vec![7; 40], ms, cut);
+            }
+            if ms == start + 1_000 {
+                for entity in &missed[side] {
+                    pair.write(side, entity, ms, true);
+                }
+            }
+        }
+        pair.step(ms, cut);
+        if ms >= end
+            && [0, 1].iter().all(|&side| {
+                missed[side].iter().all(|entity| {
+                    let held = pair.nodes[1 - side].store().latest_obs(&name(entity));
+                    held.expect("lu").is_some()
+                })
+            })
+        {
+            return ms - end;
+        }
+    }
+    panic!("des `obs` de la coupure ne sont jamais arrivées");
+}
+
+#[test]
+fn alert_bursts_do_not_starve_the_other_data_on_a_two_second_link() {
+    let delay = others_arrive_under_alert_bursts(2_000);
+    assert!(delay < 300_000, "{delay} ms");
+}
+
+#[test]
+fn alert_bursts_do_not_starve_the_other_data_on_a_three_second_link() {
+    let delay = others_arrive_under_alert_bursts(3_000);
+    assert!(delay < 300_000, "{delay} ms");
 }
 
 /// Rejoue la même opération valide aux écarts de `cycle` pendant une heure ; `Tick` à chaque

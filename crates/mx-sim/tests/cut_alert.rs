@@ -4,7 +4,7 @@
 use mx_core::{EntityName, Millis, Priority, UnixMillis};
 use mx_engine::EngineConfig;
 use mx_ports::{LocalWrite, Store};
-use mx_sim::{Simulation, START};
+use mx_sim::{Direction, Simulation, TraceEntry, START};
 use mx_transport_sim::{LinkParams, Permille};
 
 fn name(text: &str) -> EntityName {
@@ -70,13 +70,39 @@ fn worst_over_sixty_phases(cut: u64) -> u64 {
 #[test]
 fn after_a_five_second_cut_an_alert_arrives_within_2_s_of_the_return() {
     let worst = worst_over_sixty_phases(5_000);
-    println!("5 s : pire {worst} ms");
     assert!(worst < 2_000, "{worst} ms");
 }
 
 #[test]
 fn after_a_twenty_second_cut_an_alert_arrives_within_2_s_of_the_return() {
     let worst = worst_over_sixty_phases(20_000);
-    println!("20 s : pire {worst} ms");
     assert!(worst < 2_000, "{worst} ms");
+}
+
+#[test]
+fn a_frame_lost_on_a_silently_cut_link_is_counted_once_and_traced_from_its_sender() {
+    let mut sim = Simulation::with_config(1, 2, EngineConfig::default()).expect("simulation");
+    let params = LinkParams {
+        latency: Millis(50),
+        loss: Permille::try_from(0).expect("au plus 1000"),
+    };
+    let link = sim.connect(0, 1, params).expect("lien");
+    sim.run_until(at(1_000)).expect("avance");
+    sim.set_link_muted(link, true).expect("lien");
+    let mark = sim.trace().len();
+    write(&mut sim, 0, "/t1/c42/obs/alert/x", Priority::Flash);
+    sim.run_until(at(2_000)).expect("avance");
+    let counts = sim.link_counts(link, Direction::Forward).expect("lien");
+    assert_eq!(counts.lost.frames, 1);
+    assert_eq!(counts.in_flight().frames, 0);
+    let settled = counts.delivered.frames + counts.lost.frames + counts.dropped.frames;
+    assert_eq!(settled, counts.emitted.frames);
+    let senders: Vec<usize> = sim.trace()[mark..]
+        .iter()
+        .filter_map(|entry| match entry {
+            TraceEntry::Lost { node, .. } => Some(*node),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(senders, [0]);
 }

@@ -6158,11 +6158,11 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 
 La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
+
 ## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
 
 `main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien
-n'est
-mesuré sur un lien réel.
+n'est mesuré sur un lien réel.
 
 ### Alerte écrite 0,5 s avant la fin d'une coupure
 
@@ -6200,7 +6200,6 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 | 1 h, `obs` toutes les 1 s, alerte toutes les 10 s | 630 640 | 630 640 |
 | idem, coupure de 20 s toutes les 2 min | 666 318 | 665 104 (-0,2 %) |
 | 1 h, `obs` et alerte toutes les 10 s, mêmes coupures | 174 367 | 172 783 (-0,9 %) |
-| voisin hostile qui rejoue une opération, 1 h | 25 232 | 25 232 |
 
 ### Classe 0 : Flash, pile et tas
 
@@ -6212,4 +6211,3 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 | pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
 | pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
-
