@@ -108,6 +108,21 @@ les conteneurs du projet `mx-demo`.
 Le noyau de la machine doit fournir le module `sch_netem`. Il le charge de lui-même à la première
 pose, et le module reste chargé ensuite. S'il manque, `liens.sh` le dit et sort en 1.
 
+### Temps de retour à l'accord
+
+`sh demo/demo.sh mesurer-retour 10 lien` joue dix fois un cas, avec une coupure de 90 à 119 s tirée
+au hasard, et compte le temps **du lien rétabli à l'accord des cinq nœuds**. Mesuré sur conteneurs,
+une seule machine, cas `lien` (`c–d`), sans perte ni retard ajoutés, commit `70015122` :
+
+| Lancement | Passages | Médiane | Étendue |
+|---|---:|---:|---|
+| 1 | 10 | 48,0 s | de 18,2 à 64,6 s |
+| 2 | 10 | 17,8 s | de 11,5 à 34,1 s |
+
+L'accord est constaté par des rondes de contrôle successives : un temps est surestimé de quelques
+secondes. **Les deux lancements diffèrent nettement** et l'écart n'est pas expliqué : ne pas tirer
+une valeur typique d'un seul. Les cas `noeud`, `partage` et `pertes` ne sont pas chronométrés ici.
+
 ## Temps observés
 
 Mesuré sur conteneurs, une seule machine, sans perte ni retard ajoutés, de `a` à `d` (trois liens),
