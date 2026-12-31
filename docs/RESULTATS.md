@@ -6401,3 +6401,38 @@ avec R2 (454 688 o, même code du moteur, 4 688 o au-dessus du seuil contre 3 18
 ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts de ce tableau sont ceux
 de la réception et du redonner, `#694` étant déjà dans la base. L'essai entier avec cette passe
 n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous 24 576 o.
+
+## Tris de `core` hors de l'image de classe 0 (#715)
+
+**Mesuré**, même machine et même dossier des sources avant (`ed74e35f`) et après. Flash :
+`mesure-taille-classe0.sh`. Pile : `mesures-mcu.sh`, Renode de l'hôte, cas `8x20`, `12x20` et
+`20x12` de graine 1.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 453 392 | 433 584 | -19 808 |
+| pic de pile, maximum des trois cas (o, plafond 24 576) | 22 500 | 22 508 | +8 |
+
+Une cible sans système (`target_os = "none"`) prend le chemin compact de `mx_core::ordered` ; les
+autres gardent `collect` et les tris de `core`. Temps des deux chemins sur l'hôte, **opérations
+isolées** et non un nœud entier, identifiants de 32 o, médiane de 15 séries, en µs (chemin de
+`core` → chemin compact) :
+
+| opération | liste | 100 | 10 000 | 100 000 |
+|---|---|---:|---:|---:|
+| ensemble (`collect` / `extend`) | triée | 0,9 → 5,7 | 109 → 1 318 | 2 144 → 15 054 |
+| table (`collect` / `extend`) | triée | 1,1 → 6,6 | 311 → 1 597 | 3 033 → 19 318 |
+| liste (`sort` / tri par tas) | triée | 0,3 → 5,8 | 22,6 → 1 410 | 212 → 16 128 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | triée | 0,5 → 7,1 | 66,7 → 1 616 | 798 → 18 985 |
+| ensemble (`collect` / `extend`) | inversée | 0,9 → 3,7 | 120 → 515 | 1 218 → 5 272 |
+| table (`collect` / `extend`) | inversée | 1,2 → 3,8 | 166 → 502 | 1 981 → 5 824 |
+| liste (`sort` / tri par tas) | inversée | 0,3 → 5,0 | 27,6 → 1 252 | 285 → 15 434 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | inversée | 0,6 → 6,0 | 82,5 → 1 502 | 1 122 → 19 795 |
+| ensemble (`collect` / `extend`) | au hasard | 3,9 → 4,9 | 719 → 1 301 | 8 659 → 17 737 |
+| table (`collect` / `extend`) | au hasard | 4,3 → 5,1 | 869 → 1 436 | 10 996 → 18 862 |
+| liste (`sort` / tri par tas) | au hasard | 3,2 → 5,5 | 645 → 1 612 | 7 733 → 21 481 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | au hasard | 3,7 → 6,5 | 735 → 1 924 | 8 838 → 25 296 |
+
+Le chemin compact est toujours plus lent, jusqu'à plusieurs dizaines de fois sur une grande liste
+déjà triée. Une cible sans système qui aurait beaucoup de données le paierait. Ces temps ne disent
+rien de ceux d'un Cortex-M4.

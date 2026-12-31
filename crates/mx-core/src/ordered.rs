@@ -1,7 +1,6 @@
 //! Ensembles, tables et listes triées, par les tris de `core` sur un système et par un chemin au
 //! code machine bien plus petit sur une cible sans système (`target_os = "none"`). Le chemin
-//! compact est nettement plus lent sur de grandes listes, et ses arbres peuvent occuper plus de
-//! mémoire que ceux de `collect`.
+//! compact est nettement plus lent sur de grandes listes.
 //!
 //! Les deux chemins ne rendent la même chose que si des éléments ou des clés égaux sont
 //! identiques : ne rien passer ici dont `Eq` ignore une partie du contenu.
