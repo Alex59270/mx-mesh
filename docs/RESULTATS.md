@@ -6000,8 +6000,11 @@ La marge de Flash tombe à 2 736 o. Le firmware de mesure n'appelle pas
 
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
-Base `6f26020f`, temps simulé, `cargo test --release`. Les deux bancs sont des essais jetables, non
-versionnés. « Avec crédit » : `link_credit` à 4 trames sur chaque voisin ; « sans » : le défaut.
+Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :
+`6f26020f` plus le code de `#637`, committé ensuite en `fd2b9d26` ; rien n'a été remesuré après les
+fusions de `#670` et `#474`. Les deux bancs sont des essais jetables, non versionnés : ces chiffres
+ne se rejouent pas depuis le dépôt.
+« Avec crédit » : `link_credit` à 4 trames sur chaque voisin ; « sans » : le défaut.
 
 ### Radio saturée
 
@@ -6053,7 +6056,8 @@ Toutes les alertes et toute la trace arrivent dans les seize cas.
   faisant la queue sur le fil.
 - La première position de moins de 5 s arrive en 0,3 s au plus dans les seize cas, crédit ou non.
   Jusque-là l'âge vaut la durée de la coupure : le maximum n'est pas publié.
-- La trace est rattrapée deux à trois fois plus tôt avec crédit. La cause n'a pas été cherchée.
+- La trace est rattrapée 1,9 à 2,7 fois plus tôt avec crédit (médianes). La cause n'a pas été
+  cherchée.
 - Le fil simulé ne jette rien : une radio à file bornée n'est pas couverte par ce banc.
 
 ### Classe 0 : Flash, pile et tas

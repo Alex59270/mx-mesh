@@ -169,7 +169,8 @@ impl<A, T, S> NodeBuilder<A, T, S> {
         }
     }
 
-    /// Transport de l'intégrateur. Il doit porter des trames de `transport.frame_bytes` octets.
+    /// Transport de l'intégrateur. Il doit porter vers chaque voisin des trames du budget de ce
+    /// voisin : celui de [`NodeBuilder::frame_budget`], sinon `transport.frame_bytes`.
     #[must_use]
     pub fn transport<T2: Transport>(self, transport: T2) -> NodeBuilder<A, T2, S> {
         NodeBuilder {

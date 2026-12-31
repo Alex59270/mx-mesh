@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225 et D-265
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254 et D-265
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -6787,9 +6787,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Alternatives écartées** : un appel fait par l'hôte (chacun devrait partager le transport avec la
   façade, et l'oublier bloque le lien) ; régler seulement le budget par voisin (une radio saturée
   continue de perdre des alertes).
+- **Revient sur** : D-193 écartait de changer le trait `Transport`, l'événement `Event::LinkReady`
+  du moteur suffisant. Il ne suffit pas à la façade, qui garde le transport pour elle.
 - **Conséquences** : un transport existant reste valable sans changement. Activer le crédit sur un
   lien qui n'annonce rien le bloque : le mode d'emploi le dit. Sur un réseau IP sans débit déclaré,
-  rien ne change. Aucun octet du format ne change.
+  rien ne change. Aucun octet du format ne change. Sur `NoiseLink`, le premier `poll_released`
+  précède le premier retrait d'événement : les octets remis avant un remplacement restent alors
+  annoncés.
 - **On y revient si** : un lien réel n'annonce pas ses octets de façon fiable.
 
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer

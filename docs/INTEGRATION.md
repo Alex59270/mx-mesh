@@ -660,6 +660,10 @@ let node = NodeBuilder::new(config)
     .build()?;
 ```
 
+- **Un budget propre à un voisin ne borne pas les écritures.** Celles que le moteur admet se
+  mesurent au plus grand budget du nœud, `transport.frame_bytes` compris même si aucun voisin ne
+  l'utilise. Avec 200 o vers ce voisin et davantage ailleurs, une écriture de plus de 200 o une fois
+  mise en trame ne part jamais sur ce lien, sans avis, alertes comprises.
 - **Le débit** se déclare au transport (`with_rate` en UDP, `LinkConfig::rate` en Zenoh) ; un
   transport à vous l'implémente par `poll_released`, qui rend un voisin et les octets de trames mx
   émis pour lui depuis l'appel précédent, surcoûts déduits, jusqu'à `None`.
@@ -670,6 +674,15 @@ let node = NodeBuilder::new(config)
   rien. `ExternalLink`, `AeadPskLink`, `XChaChaPskLink` et `NoiseLink` le font ; le lien interne
   doit l'implémenter lui aussi, `PacedTransport::released` ne suffit pas. Sous la façade, ne
   rappelez pas `release` vous-même : les deux vident le même compteur.
+- **Rouvrir un lien perd le compte des octets en vol.** `AeadPskLink`, `XChaChaPskLink` et
+  `NoiseLink` demandent à l'hôte de les rouvrir quand leurs compteurs sont épuisés. Sous la façade,
+  qui possède le transport, seul un type à vous qui l'enveloppe peut le faire, et le lien neuf
+  n'annonce rien de ce qui avait été remis à l'ancien. Ce crédit ne revient pas seul, et les pertes
+  s'ajoutent d'une réouverture à l'autre : quand il reste moins d'un budget de trame, les files de
+  ce voisin ne partent plus, alertes comprises, sans erreur. `link_restored` ne rend pas le crédit.
+  **Après chaque réouverture, votre type annonce une fois, par `poll_released`,
+  `ReleasedBytes(usize::MAX)` pour ce voisin** : le moteur plafonne le crédit à son maximum. Ce qui
+  attend encore dans le lien interne peut alors s'ajouter à un crédit plein.
 - `next_deadline` n'annonce pas le retour du crédit : appelez `step` à période courte (10 à 100 ms).
 - À `shutdown`, ce que le crédit retient n'est pas émis, alertes comprises.
 
@@ -1062,11 +1075,13 @@ pub fn run_tak_node<T: Transport>(
 }
 ```
 
-**Taille de trame.** Une écriture qui ne tient pas dans `transport.frame_bytes` est refusée par un
-avis `Notice::WriteRejected` : l'objet ne part pas. Le contenu d'un objet TAK fait jusqu'à 179 o,
-auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des objets TAK valides sont
-refusés**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des tests de l'adaptateur,
-identique sur tous les nœuds, si le lien la porte.
+**Taille de trame.** Une écriture est refusée par un avis `Notice::WriteRejected` quand elle ne
+tient dans aucun budget du nœud : le moteur la compare au plus grand, entre `transport.frame_bytes`
+et les `frame_budget` des voisins. Trop grande pour le budget d'un seul voisin, elle est admise, ne
+part pas sur ce lien, et **aucun avis ne le dit** (§5, « Débit, budget et crédit »). Le contenu d'un
+objet TAK fait jusqu'à 179 o, auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des
+objets TAK valides ne passent pas**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des
+tests de l'adaptateur, identique sur tous les nœuds, si les liens la portent.
 
 **Un identifiant par serveur** : deux serveurs TAK différents demandent deux `ConnectionId` ; avec
 le même, rien ne passe de l'un à l'autre, sans avis (seul `status().publication.own_origin` monte
@@ -1492,8 +1507,8 @@ M-1).
   `XChaChaPskLink` (XChaCha20-Poly1305, 41 o, pour un nœud sans stockage fiable), avec des clés de
   32 o que l'hôte fournit, vers un seul voisin (la diffusion est refusée). Les deux ne se lisent
   pas entre eux. Le moteur doit recevoir `link.budget()`, qui retire déjà le surcoût
-  (`Engine::set_link_frame_budget` ; avec la façade, `transport.frame_bytes` au plus égal à ce
-  budget).
+  (`Engine::set_link_frame_budget` ; avec la façade, `frame_budget(voisin, …)`, ou à défaut
+  `transport.frame_bytes`, au plus égal à ce budget).
 - **Rotation de la clé partagée (D-227)** : elle est dans la bibliothèque, sur `AeadPskLink` comme
   sur `XChaChaPskLink`, qui gardent trois clés actives au plus. L'hôte ajoute la neuve sur chaque
   nœud (`add_key`), puis retire l'ancienne (`remove_key`) quand tous l'ont reçue, sans rouvrir le
