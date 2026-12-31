@@ -6236,9 +6236,17 @@ Sur 1, 3 et 8 entités, à 0 et 10 % de pertes, durée 16 800 s :
 
 - **12 retirées au plus** : les 30 graines convergent, aucune écriture ne manque.
 - **13, 20 et 60** : aucune graine ne converge, et c'est voulu : les trois écritures posées sur la
-  pile sont bloquées, `b` ne les reçoit jamais. Chaque nœud honnête qui en détient une a été averti
-  (0 blocage non signalé, 0 avis de trop, 0 écart entre journaux qui ne soit une retirée ou une
-  bloquée). La dernière valeur honnête est la même partout et aucune retirée n'est visible.
+  pile sont bloquées, et un nœud qui ne les avait pas ne les reçoit pas, qu'il ait été coupé ou non.
+  Chaque nœud honnête qui en détient une a été averti (0 blocage non signalé, 0 avis de trop, 0
+  écart entre journaux qui ne soit une retirée ou une bloquée). La dernière valeur honnête est la
+  même partout et aucune retirée n'est visible.
+
+**Qui les perd.** Sur 8 entités, 30 graines, 24 écritures posées sur les piles par graine. Sans
+perte, elles ne manquent qu'à `b`, le nœud coupé (720 manques). À 10 % de pertes, piles de 60 (1 191
+manques), des nœuds restés connectés les perdent aussi : `admin` en manque dans 28 graines (les 24
+dans 15 graines ; 464 manques), `relais` dans 10 (16 manques), et `b` en reçoit dans les graines 13
+et 22, où la pile est arrivée incomplète (8 et 6 retirées sous la première écriture de `a`). Piles
+de 20 à 10 % : `b` les perd toutes, et `admin` en manque 3 dans une graine.
 
 **Lenteur.** Sous la limite, l'accord peut être très long sur un lien à 2,4 kbit/s (délai depuis la
 reprise de `b`, médiane / maximum, secondes) :
@@ -6304,10 +6312,16 @@ réception ni par le redonner, et le blocage de `#694` l'a réduit.
 Sur 67 200 s (graines 1 à 3, piles de 20 et 60, 0 et 10 % de pertes), `d081b90d` et `be9ea9a1`
 donnent les mêmes octets dans chacune des 56 fenêtres de 20 minutes des douze passes : les bouffées
 durent jusqu'au bout dans les deux. La cause est la même, la réconciliation (étiquette 6) entre
-journaux qui restent différents, les écritures de `a` posées sur la pile manquant à `b`. Sur
-`59d7b219`, ce n'est pas la même chose : le trafic est continu (de 200 000 à 800 000 octets par
-fenêtre dans la seconde moitié) et fait surtout d'écritures (étiquette 0) et de demandes de parents
-(étiquette 1) redites.
+journaux qui restent différents, les écritures de `a` posées sur la pile manquant à `b`, et parfois
+à des nœuds restés connectés. Sur `59d7b219`, ce n'est pas la même chose : le trafic est continu (de
+200 000 à 800 000 octets par fenêtre dans la seconde moitié) et fait surtout d'écritures (étiquette
+0) et de demandes de parents (étiquette 1) redites.
+
+**Ce que la réception et le redonner apportent à 12.** 8 entités, piles de 12, 10 % de pertes,
+16 800 s, graines 1 à 3, octets des 20 dernières minutes. Sur `d081b90d`, aucune graine ne converge.
+`b` n'a aucune des 24 écritures posées sur les piles, sa dernière valeur est fausse sur les 8
+entités, et le trafic reste entre 454 000 et 506 000 o. Sur `59d7b219`, de même, entre 399 000 et
+504 000 o. Sur `be9ea9a1`, les trois graines convergent, entre 26 900 et 27 800 o.
 
 ### Piles de 13 et 20 écrites pendant que `a` écrit (relecture de R2)
 
@@ -6328,15 +6342,16 @@ Ce sont les mêmes graines : la limite seule explique les échecs, et chaque blo
 Mêmes piles et mêmes entités, limite changée dans une copie jetable (les places de l'antichambre la
 suivent : 8 fois la limite hors mode feuille), 16 800 s. La limite reste 12.
 
-| limite | piles sans perte d'écriture | piles où les trois écritures posées dessus sont perdues pour `b` |
+| limite | piles sans perte d'écriture | piles où les trois écritures posées dessus sont perdues pour des nœuds |
 |---:|---|---|
 | 8 | 0, 5 | 10, 12, 13, 20, 60 |
 | 12 | 0, 5, 10, 12 | 13, 20, 60 |
 | 15 | 0, 5, 10, 12, 13 | 20, 60 |
 
 Ce que 12 fait perdre : quand plus de 12 retirées s'empilent avant que la révocation soit connue,
-toute écriture honnête posée dessus dans l'intervalle, pour les nœuds qui ne l'avaient pas reçue.
-Les écritures faites après la révocation ne sont jamais perdues. La limite change peu le trafic.
+toute écriture honnête posée dessus dans l'intervalle, pour les nœuds qui ne l'avaient pas reçue,
+coupés ou non. Les écritures faites après la révocation ne sont jamais perdues. La limite change peu
+le trafic.
 
 ### Un nœud d'avant `#521` et un nœud à jour
 
@@ -6370,16 +6385,20 @@ puis rangée avec l'autre. Une demande n'a qu'une forme : elle cite déjà des p
 12 écritures retirées et l'écriture posée dessus, puis, non feuille, répond à un voisin de même
 registre qui les demande par préfixe. Tampon d'attente : réglages de la classe 0.
 
-| classe 0 | `d081b90d` | `be9ea9a1` | écart |
-|---|---:|---:|---:|
-| Flash du moteur (o, seuil d'alerte 450 000) | 446 456 | 453 180 | +6 724 |
-| pic de pile, `20x12` sans passe (o, plafond 24 576) | 22 444 | 22 500 | +56 |
-| pic de pile en recevant les retirées (o) | 20 028 | 21 584 | +1 556 |
-| pic de pile en redonnant 12 retirées, `8x20` (o) | sans objet | 15 736 | |
+| classe 0 | corpus | `d081b90d` | `be9ea9a1` | écart |
+|---|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 446 456 | 453 180 | +6 724 |
+| pic de pile, essai sans passe (o, plafond 24 576) | `20x12` | 22 444 | 22 500 | +56 |
+| pic de pile de la passe qui reçoit les retirées (o) | `8x20` | 20 028 | 20 092 | +64 |
+| pic de pile de l'essai entier avec cette passe (o) | `8x20` | 22 076 | 22 140 | +64 |
+| pic de pile en redonnant 12 retirées (o) | `8x20` | sans objet | 15 736 | |
 
-La Flash dépasse de 3 180 o le seuil d'alerte (D-250), non bloquant. Sur `d081b90d`, les mêmes
-demandes ne font rien redonner ; les écarts de ce tableau sont ceux de la réception et du
-redonner, `#694` étant déjà dans la base. La pile reste sous 24 576 o dans toutes les passes.
+La Flash dépasse le seuil d'alerte (D-250), non bloquant. Sa valeur dépend du dossier des sources :
+le même code `be9ea9a1`, construit dans trois dossiers, donne 453 180, 453 848 et 454 544 o. L'écart
+avec R2 (454 688 o, même code du moteur, 4 688 o au-dessus du seuil contre 3 180 ici) est de cet
+ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts de ce tableau sont ceux
+de la réception et du redonner, `#694` étant déjà dans la base. Les valeurs de pile ne viennent que
+de passes allées au bout, et dans celles-là la pile reste sous 24 576 o.
 
 ### Mode feuille : un voisin servi à la fois (#521)
 
@@ -6397,11 +6416,12 @@ Aucun cas qui entrait n'a cessé d'entrer. Hors mode feuille, la règle ne chang
 **Mesuré** sur émulateur Renode (pas de carte), même machine, mêmes chemins ; la passe qui reçoit
 les retirées est un firmware de mesure qui n'est pas dans le dépôt.
 
-| classe 0 | avant | après | écart |
-|---|---:|---:|---:|
-| Flash du moteur (o, seuil d'alerte 450 000) | 454 160 | 454 984 | +824 |
-| pic de pile, `20x12` sans écriture retirée (o, plafond 24 576) | 22 500 | 22 548 | +48 |
-| pic de pile en recevant 12 retirées, `20x12` (o) | 21 520 | 21 576 | +56 |
+| classe 0 | corpus | avant | après | écart |
+|---|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 454 160 | 454 984 | +824 |
+| pic de pile, essai sans passe (o, plafond 24 576) | `20x12` | 22 500 | 22 548 | +48 |
+| pic de pile de la passe qui reçoit 12 retirées (o) | `8x20` | 20 028 | 20 076 | +48 |
+| pic de pile de l'essai entier avec cette passe (o) | `8x20` | 22 588 | 22 636 | +48 |
 
-La Flash dépasse de 4 984 o le seuil d'alerte (D-250), non bloquant ; la base le dépassait déjà de
-4 160 o.
+Les passes qui reçoivent les retirées ont un tas porté à 237 000 o. La Flash dépasse de 4 984 o le
+seuil d'alerte (D-250), non bloquant ; la base le dépassait déjà de 4 160 o dans le même dossier.
