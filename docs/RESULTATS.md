@@ -6180,13 +6180,13 @@ contre 11 avant ; avec cinq écritures de plus après la révocation, les 30 aus
 manquante sur un nœud honnête. Les séries sans perte ne sont pas faites.
 
 Classe 0 : `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine.
-Base `c086963a`, R2 à `a1c656b1`. Ces passes ne font répondre à aucune demande : la pile du
+Base `c086963a`, R2 à `cd024174`. Ces passes ne font répondre à aucune demande : la pile du
 chemin qui redonne n'est pas mesurée.
 
 | classe 0 | base | R2 | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, seuil d'alerte 450 000) | 452 852 | 454 684 | +1 832 |
+| Flash du moteur (o, seuil d'alerte 450 000) | 452 852 | 454 688 | +1 836 |
 | pic de pile, essai `20x12` (o, plafond 24 576) | 22 484 | 22 500 | +16 |
 | pic de pile, essai de profondeur (o) | 19 428 | 19 436 | +8 |
 
-La Flash dépasse de 4 684 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
+La Flash dépasse de 4 688 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
