@@ -8,6 +8,7 @@ mod famine;
 mod flash_relay;
 mod inondation;
 mod lien;
+mod metrics;
 mod node;
 mod pas;
 mod rafale;

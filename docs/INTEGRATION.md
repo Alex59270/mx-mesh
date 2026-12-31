@@ -35,7 +35,8 @@ Côté intégration, il y a six choses à faire :
 6. assembler le nœud avec `NodeBuilder` et le piloter (§5 et §7).
 
 **Parcours le plus court** : copiez la dépendance (§2) et l'exemple complet (§5), qui relie deux
-nœuds en mémoire ; puis remplacez l'adaptateur par celui de TAK (§6). Pour exclure un nœud perdu,
+nœuds en mémoire ; puis remplacez l'adaptateur par celui de TAK (§6). Pour des drones ou des
+robots, voir « Exemple : deux engins et un poste » (§5). Pour exclure un nœud perdu,
 voir §11.
 
 ## 2. Dépendance et fonctionnalités
@@ -813,6 +814,80 @@ fn main() -> Result<(), Box<dyn Error>> {
 `cargo run` affiche `B lit /t1/c42/state/status/alpha = [112, 114, 101, 116]` : les octets posés,
 sans leur enveloppe de mutation.
 
+### Exemple : deux engins et un poste
+
+```sh
+cargo run -p matrix --example engins
+```
+
+Sous Linux, depuis le dépôt. Le code est dans `crates/matrix/examples/engins/` et n'emploie que
+l'API publique des crates : `matrix`, `mx-store-redb`, `mx-transport-udp` et `mx-crypto-link`.
+
+**Ce qu'il montre.** Deux engins reliés à un poste par des liens UDP chiffrés (XChaCha20-Poly1305,
+une clé par lien), chacun avec son journal sur disque, en boucle locale pendant six secondes : une
+coupure, une alerte par engin, un engin arrêté net puis relancé, le retour du lien, que l'hôte dit
+par `link_restored` (§7). Il affiche ce que le poste a à la fin.
+
+| Donnée | Écriture |
+|---|---|
+| position courante | une `obs` `Routine` par engin, à 10 Hz |
+| alerte | une `obs` `Flash`, chacune sous son propre nom, tiré au hasard : deux alertes de la même milliseconde, ou d'avant et d'après un redémarrage, ne se remplacent pas |
+| trace | une `obs` `Routine` par segment de positions, sous un nom numéroté |
+
+Les noms de la trace tournent en anneau de 240 : un nom repris remplace l'ancien segment. Un segment
+dure 5 s en usage réel (1 s dans la démonstration), soit 20 min de trace. Le numéro suivant se
+relit dans les segments que le nœud republie à son démarrage (§6) : il n'y a pas de compteur à
+garder.
+
+**Ce qu'il ne garantit pas.**
+
+- Un engin perdu avant d'avoir revu un voisin : ce qu'il n'a pas transmis est perdu avec lui.
+- À l'arrêt brutal, le segment en cours est perdu.
+- Arrêt brutal ou coupure de courant : les `obs` `Routine` vont sur le disque en 30 s au plus
+  (D-225). Jusqu'à 30 s de trace peuvent donc être perdues, et non le seul segment en cours. Un
+  arrêt propre écrit tout. Les alertes `Flash` sont écrites à la fin du pas (D-259).
+- Coupure plus longue que l'anneau (20 min) : le début de la trace est remplacé par la suite. Un
+  anneau plus long en garde plus et prend plus de place.
+- Chaque alerte a un nom neuf : le journal grandit avec elles, sans borne (`docs/LIMITES.md` L-35).
+- Aucune vraie radio n'a été essayée.
+- Pas d'usage pour l'urgence.
+
+**Sur un lien lent, le rattrapage de la trace retarde la position courante et les alertes.** La
+façade n'utilise pas le crédit de lien et ne borne pas la file du lien : elle remet au transport
+ce que le moteur émet, le rattrapage remplit cette file, et tout ce qui part après lui attend
+derrière, les alertes `Flash` comprises. Le critère des 5 s sur la position, après une coupure de
+10 min, ne tient pas sous environ 384 kbit/s.
+
+Mesuré **en temps simulé, sans radio et sans perte** : deux engins, positions à 10 Hz, segments de
+5 s, liens chiffrés, 20 ms de latence, débit donné par lien et par sens, observé 150 s après le
+retour. « Position » est le pire âge de la position courante au poste, la plus vieille des deux.
+« Alerte » est le pire délai jusqu'au poste d'une alerte levée après le retour, à raison d'une par
+seconde et par engin pendant 140 s ; il est relevé dans un second passage, où ces alertes partent
+aussi.
+
+Coupure de 10 min :
+
+| Débit (kbit/s) | Trace rendue | Position, avec trace | Alerte, avec trace | Position, sans trace (témoin) | Alerte, sans trace |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 12 000 sur 12 000 | 60,1 s | 60,2 s | 0,1 s | 0,1 s |
+| 128 | 12 000 sur 12 000 | 22,1 s | 21,8 s | 0,1 s | 0,1 s |
+| 256 | 12 000 sur 12 000 | 7,8 s | 7,7 s | 0,1 s | 0,1 s |
+| 384 | 12 000 sur 12 000 | 4,0 s | 3,8 s | 0,1 s | 0,1 s |
+| 512 | 12 000 sur 12 000 | 2,9 s | 2,6 s | 0,1 s | 0,1 s |
+
+**Le seuil de 384 kbit/s ne vaut que pour 10 min.** Plus la coupure est longue, plus le retard
+grandit. Coupure de 15 min, avec trace :
+
+| Débit (kbit/s) | Trace rendue | Position | Alerte |
+|---:|---:|---:|---:|
+| 384 | 18 000 sur 18 000 | 7,1 s | 6,9 s |
+| 512 | 18 000 sur 18 000 | 4,4 s | 4,1 s |
+
+Les débits auxquels les essais exigent 5 s, 384 et 512 kbit/s après 10 min de coupure, ont été
+retenus après la mesure. Si le lien est plus lent, ou la coupure plus longue : n'envoyez pas la
+trace, ou acceptez que la position **et les alertes** arrivent avec ce retard. Les tables se
+rejouent par `cargo test -p matrix --example engins print_the_delay -- --ignored --nocapture`.
+
 ## 6. Implémenter `Adapter`
 
 C'est le seul trait que vous devez écrire. Le trait `Adapter`, ses méthodes, les types
@@ -1274,6 +1349,63 @@ qu'elle ne suit plus le temps dérivé. Lisez le temps Unix et le temps monotone
 confirmation vaut dans les deux sens, y compris une heure antérieure à l'HLC local : l'HLC reste
 monotone, seul le temps physique est corrigé. Elle efface aussi les preuves de pairs retenues.
 
+### Compteurs : pourquoi une donnée manque (`Node::metrics`)
+
+`node.metrics()` rend un `matrix::Snapshot` : des nombres, sans clé, contenu ni nom
+d'entité. La lecture ne change rien au nœud, et reste possible après `shutdown` ou une panne du
+stockage. Les compteurs sont en mémoire : ils repartent de zéro avec un nœud neuf. Il n'y a pas
+encore d'export JSON.
+
+**Ils disent combien, jamais laquelle** : ni l'opération, ni l'entité, ni l'auteur, et hors de
+`links`, ni le voisin. Comparez deux instantanés pris autour du problème : un compteur qui monte
+indique une cause possible, pas que la donnée cherchée est concernée.
+
+| Lecture | Ce qu'elle dit | Ce qu'elle ne dit pas |
+|---|---|---|
+| `rejected(Frame)` | trames ou opérations reçues illisibles, non canoniques ou trop grandes | l'émetteur |
+| `rejected(Signature)` | signature ou clé refusée sur une trame en forme **canonique** seulement (voir sous le tableau) | laquelle |
+| `rejected(Resolution)` | trame en forme **compressée**, la forme courante entre deux nœuds, refusée : aucun candidat ne donne une signature valide (une **signature fausse** compte donc ici), opération reconstruite invalide, ou plafond de résolution dépassé | laquelle de ces causes, ni l'auteur |
+| `rejected(Authorization)` | auteur non autorisé, ou sans droit d'écriture sur l'entité (§9) | ni l'auteur ni l'entité |
+| `rejected(Clock)` | heure de l'opération refusée par le garde-fou d'horloge (§7) | quelle horloge a tort |
+| `rejected(Registry)` | opération de registre refusée | laquelle |
+| `rejected(Class)`, `(Parents)`, `(Heads)`, `(Mutation)` | classe non traitée ; parent d'une autre entité ; trop de versions concurrentes d'un auteur (§4) ; modification refusée | l'entité |
+| `custody_retransmits` | opérations remises en file faute d'accusé de garde. **Toujours 0 par la façade**, qui assemble le moteur sans garde (`k = 0`) | |
+| `parent_retries` | demandes de parents ou de références renvoyées faute de réponse | qu'une réponse viendra |
+| `levels().awaiting_parents`, `awaiting_references`, `deferred_frames` | **en attente à cet instant** : opérations sans leurs parents, trames dont une référence ou l'auteur est inconnu, trames différées faute de part de vérifications | depuis quand ; une attente n'est pas une perte |
+| `levels().abandoned` | attentes abandonnées après toutes les relances | ce qui manquait |
+| `levels().evicted` | entrées chassées d'un tampon d'attente plein | lesquelles |
+| `levels().answers_dropped` | réponses à des demandes de parents d'un voisin écartées : c'est **lui** qui peut manquer une donnée | quel voisin |
+| `levels().cached_states`, `awaiting_recalc`, `deactivated` | états en mémoire, états à recalculer, noms d'entité devenus inactifs : pas des pertes | |
+| `energy()` | octets et trames émis, signatures faites, et `verify_strict` : les vérifications de signature, **celles des opérations reçues comprises** (une par forme compressée, même si plusieurs candidats sont essayés) | rien sur les octets et trames reçus |
+| `node()`, `links()`, `link(LinkKey(n))` | les mêmes trames par catégorie, en tout et par lien ; `n` est le rang de déclaration du voisin, à partir de 0 | qu'elles soient arrivées |
+
+**Panne de signature** : regardez `rejected(Resolution)` autant que `rejected(Signature)`. Une forme
+compressée dont une référence (nom, auteur, parent) n'a **aucun** candidat n'est pas un rejet : elle
+attend dans `levels().awaiting_references`.
+
+**Émis veut dire remis par le moteur, pas parti** : une trame est comptée avant d'aller au
+transport. Elle l'est aussi quand le transport la refuse (`Notice::SendFailed`), et quand la
+validation du journal échoue : le nœud s'arrête et les trames qu'elle retenait ne sont jamais
+remises au transport.
+
+Avant le premier `step`, aucun lien n'est ouvert : `links()` est vide et `link(LinkKey(0))` rend
+`None`.
+
+`abandoned`, `evicted`, `answers_dropped`, `deactivated`, les rejets et les relances se cumulent ;
+les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
+deux fois compte deux fois.
+
+**Ce qui ne bouge aucun compteur**, et qu'il faut chercher ailleurs :
+
+- une écriture de l'hôte refusée : `Notice::WriteRejected` la nomme, elle n'est pas un rejet
+  (`ed25519_signs` peut tout de même monter) ;
+- une trame d'un émetteur non déclaré (`Notice::UnknownPeer`) ;
+- une trame reçue jetée par la file de la façade, pleine : rien ne la signale (voir `step`) ;
+- une écriture de l'hôte acceptée qui attend encore dans la file d'émission : aucun compteur ne dit
+  qu'elle attend (`ed25519_signs` a pu monter à son acceptation) ;
+- une trame perdue sur le lien. Un instantané ne montre que ce nœud : lisez aussi celui de
+  l'émetteur.
+
 ## 8. Noms et contenus
 
 - Un nom d'entité a exactement 5 segments : `/theatre/cell/class/type/id`, chacun en
@@ -1631,8 +1763,40 @@ restent `enabled: false` par défaut).
 ## 10. Cycle de vie
 
 - **Démarrage** : `build()` relit le journal et rend au registre ses opérations `_mx`, sauf celles
-  que le §7 dit écartées ou ignorées. L'état de garde n'est pas conservé (D-223). Au premier
-  contact avec un voisin, mx réconcilie les journaux.
+  que le §7 dit écartées ou ignorées. Au premier contact avec un voisin, mx réconcilie les
+  journaux.
+- **Réaffichage** : rien n'est publié avant le premier `step`, qui rend à l'adaptateur toutes les
+  valeurs du journal (§6, « Au redémarrage, tout est republié »). Traitez `publish` comme
+  idempotent, et ne gardez pas d'un arrêt à l'autre un affichage que ce premier `step` ne confirme
+  pas : une valeur écartée entre-temps n'y est pas, sans `Retract`.
+- **La garde est perdue** (D-223) : l'état « sécurisé » obtenu avant l'arrêt (`is_secured`) n'est
+  pas conservé. Les opérations restent au journal et se propagent par la réconciliation. Le nœud
+  de `matrix::Node` ne demande aucune garde (§5).
+- **Erreurs de démarrage** : le nœud ne démarre pas, et aucune n'est réparée d'office.
+  `RedbStore::open` échoue sur un journal déjà ouvert, d'un autre théâtre ou nœud, d'une version
+  inconnue, abîmé (voir ci-dessous) ou que le support ne laisse pas lire ou écrire ;
+  `error.is_damaged()` dit si la remise à zéro s'applique. Les échecs de `build()` sont au §5.
+- **Disque plein** : en marche, le nœud s'arrête (§7, « Panne du stockage »). Au démarrage,
+  l'ouverture peut échouer par `RedbOpenError::Io` ou `Redb`, `is_damaged()` faux : rendez de la
+  place, puis recommencez. Ne remettez pas le journal à zéro pour cela.
+- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et mx
+  n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
+  périodiquement :
+  - le nombre d'opérations, `node.store().len()` (`RedbStore` comme `MemStore`) ;
+  - la taille du fichier, `node.store().file_size()` (`RedbStore` seulement) : `redb` la fait
+    grandir par paliers, et elle ne baisse pas forcément après un retrait ;
+  - la mémoire du processus : tout le journal y est aussi (D-214) ;
+  - la place libre sur le support.
+
+  Vos seuils se déduisent des chiffres par opération de `docs/RESULTATS.md` (`#546`, `state` de
+  100 o). Pour la taille du fichier d'un nœud en marche, comptez 600 o par opération et non une
+  moyenne : il faisait 35,7 Mo à 60 000 opérations, 71,3 Mo à 120 000 et 142,6 Mo à 240 000. La
+  taille lue après un arrêt est parfois bien plus petite : à 251 000 opérations, 74,6 Mo fermé, puis
+  149,2 Mo à la première validation après réouverture. Sur `ext4`, les blocs occupés étaient
+  d'environ 300 o par opération à toutes les tailles relevées, le reste du fichier étant des trous
+  que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
+  taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
+  de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -1721,12 +1885,15 @@ restent `enabled: false` par défaut).
   ramené à 0600, sauf s'il est un lien symbolique, s'il a un autre nom ou si le système le refuse ;
   ce retour ferme un journal partagé par un groupe au second compte. Un `path.lock` qui n'est pas un
   fichier ordinaire rend `RedbOpenError::LockNotAFile`.
-- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : ouverture 0,55 à 0,65 s au lieu de
-  0,51 à 0,53 s ; chaque validation du journal (`commit`) en fait deux sur le disque, quel que soit
-  le nombre de lignes : une ligne seule, médiane 5,0 à 5,4 ms contre 2,6 à 2,9 ms avec une seule.
-  `matrix::Node` valide au plus une fois par pas, et aucune fois quand seules des `obs` non `Flash`
-  attendent depuis moins de 30 s : 40 Ko écrits pour une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`,
-  `#544`). Non mesuré sur carte SD.
+- **Coût** (PC, SSD, 100 000 opérations, fichier de 36 Mo) : chaque validation du journal (`commit`)
+  en fait deux sur le disque, quel que soit le nombre de lignes : une ligne seule, médiane 5,0 à
+  5,4 ms contre 2,6 à 2,9 ms avec une seule. `matrix::Node` valide au plus une fois par pas, et
+  aucune fois quand seules des `obs` non `Flash` attendent depuis moins de 30 s : 40 Ko écrits pour
+  une ligne, 85 Ko pour 200 (`docs/RESULTATS.md`, `#544`). Le cache de `redb` est borné à 16 Mio.
+  Tout le journal est aussi en mémoire (D-214) : 1,0 à 1,3 Ko par opération de 51 000 à 401 000,
+  jusqu'à 1,5 Ko au pic de l'ouverture, et une réouverture de 0,8 s en médiane, 1,3 s au pire, à
+  100 000 `state` de 100 o (`docs/RESULTATS.md`, `#546`). Non mesuré sur carte SD ni sur Raspberry
+  Pi.
 - **Coupure de courant** : avec `redb`, aucun `state` ni `_mx` déjà envoyé ou accusé n'est perdu ;
   jusqu'à 30 s d'`obs` peuvent l'être, hors temps de veille de la machine (D-225). Sans `state` ni
   `_mx` en attente, une alerte `obs` `Flash` écrite ici est publiée à l'hôte avant que sa trame
@@ -1734,7 +1901,12 @@ restent `enabled: false` par défaut).
   envoyée, et aucun voisin ne la reçoit, alors que l'hôte l'a vue. De même, après une validation en
   panne, « aucune trame ne part » n'est vrai que dans un tour où un `state` ou un `_mx` attend :
   sinon les `obs` sont émises avant la validation.
-  L'épreuve de coupure de courant n'est pas faite (`#545`) : la garantie vient du contrat de `redb`.
+  **Aucune vraie coupure de courant n'a été essayée.** Ce qui l'a été (`#545`) : un support simulé
+  qui perd les écritures non forcées (`mx-store-redb`), un processus tué pendant qu'il écrit sur un
+  vrai disque, ce qui laisse intact le cache du système (`mx-store-redb`), et un nœud détruit sans
+  `shutdown` par la façade (`matrix`). Le support simulé ne couvre pas l'entrée du dossier
+  (création et renommage du fichier). Au-delà, la garantie vient du contrat de `redb` et de ce que
+  votre système et votre support font d'une écriture forcée.
 - **Coupure d'un lien** : rien à faire. Les écritures continuent localement et sont rattrapées au
   retour du lien, `Flash` d'abord.
 

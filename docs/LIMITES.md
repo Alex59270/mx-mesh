@@ -971,18 +971,19 @@ aussi (`#583`). D-221, qui dit que les `obs` ne s'accumulent pas, ne vaut que po
 laissent 6 000 opérations dans le journal des deux nœuds, sans refus. Un serveur TAK autorisé peut
 donc remplir le journal sans clé mx.
 
-**Chiffres** par opération, mesurés sur PC avec une sonde jetable, pas avec `mx-store-redb`
-(`docs/recherche/cadrage-t7a/README.md`, `#546`) : 357 o par opération sur disque, 854 à 1 019 o
-en mémoire. Calculé à partir de là, pour tout le réseau :
+**Chiffres** par opération, mesurés sur PC (`docs/RESULTATS.md`, `#546`, `state` de 100 o) :
+fichier d'un nœud en marche, 297 à 594 o (il grandit par paliers : 142,6 Mo à 240 000 opérations) ;
+en mémoire, 867 o avec le journal en mémoire et 1 000 à 1 280 o avec `redb` rouvert (de 51 000 à
+401 000 opérations), 1 501 o au pic de l'ouverture. Calculé à partir de là, pour tout le réseau :
 
-| `state` et `_mx` par seconde | opérations par heure | disque par heure | mémoire par heure |
+| `state` et `_mx` par seconde | opérations par heure | fichier par heure | mémoire par heure |
 |---|---:|---:|---:|
-| 1 | 3 600 | 1,3 Mo | 3,1 à 3,7 Mo |
-| 10 | 36 000 | 12,9 Mo | 31 à 37 Mo |
+| 1 | 3 600 | 1,1 à 2,1 Mo | 3,1 à 4,6 Mo |
+| 10 | 36 000 | 11 à 21 Mo | 31 à 46 Mo |
 
 Pour les `obs`, **calculé, pas mesuré** (`#583`) : 100 noms neufs par seconde donneraient environ
-130 Mo de disque et 310 à 370 Mo de mémoire par heure. **Supposé** : une `obs` occupe autant que les
-opérations de la sonde ci-dessus.
+107 à 214 Mo de fichier et 310 à 460 Mo de mémoire par heure. **Supposé** : une `obs` occupe autant
+que les `state` mesurés ci-dessus.
 
 **Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
 croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
