@@ -13,6 +13,8 @@ use snow::types::{Cipher, Dh, Hash, Random};
 use snow::{Builder, HandshakeState};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::cipher::LinkCipher;
+
 const PROTOCOL: &str = "Noise_XX_25519_AESGCM_SHA256";
 const PROLOGUE_CONTEXT: &[u8; 16] = b"mx/v1/link-noise";
 const REPLY_CONTEXT: &[u8] = b"mx/v1/link-reply";
@@ -52,8 +54,8 @@ pub struct EntropyError;
 /// Clé privée X25519 de longue durée, dédiée aux liens.
 ///
 /// Cette valeur est effacée à la destruction, pas la copie de l'appelant ni celles que fait
-/// `snow`, qui n'efface aucune clé : [`NoiseIdentity::new`] et chaque état de poignée de main
-/// construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de cette
+/// `snow`, qui n'efface pas les siennes : [`NoiseIdentity::new`] et chaque état de poignée de
+/// main construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de cette
 /// clé.
 #[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
@@ -142,8 +144,9 @@ impl NoiseIdentity {
     }
 }
 
-/// Les primitives de `snow`, sauf l'aléa : la seule clé éphémère donnée à
-/// [`NoiseIdentity::start`], tirée par l'hôte pour une demande, dérivée pour une réponse.
+/// Les primitives de `snow`, sauf le chiffre, qui est celui du lien, et l'aléa : la seule clé
+/// éphémère donnée à [`NoiseIdentity::start`], tirée par l'hôte pour une demande, dérivée pour une
+/// réponse.
 struct HostResolver(Zeroizing<[u8; 32]>);
 
 impl CryptoResolver for HostResolver {
@@ -159,8 +162,12 @@ impl CryptoResolver for HostResolver {
         DefaultResolver.resolve_hash(choice)
     }
 
+    /// Le seul chiffre de la suite, et non celui de `snow`, qui n'efface pas sa clé.
     fn resolve_cipher(&self, choice: &CipherChoice) -> Option<Box<dyn Cipher>> {
-        DefaultResolver.resolve_cipher(choice)
+        let CipherChoice::AESGCM = choice else {
+            return None;
+        };
+        Some(Box::<LinkCipher>::default())
     }
 }
 
@@ -201,6 +208,14 @@ mod tests {
                 "{len}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_cipher_of_the_suite_is_resolved() {
+        let resolver = HostResolver(Zeroizing::new([7; 32]));
+        let cipher = resolver.resolve_cipher(&CipherChoice::AESGCM).unwrap();
+        assert_eq!(cipher.name(), "AESGCM");
+        assert!(resolver.resolve_cipher(&CipherChoice::ChaChaPoly).is_none());
     }
 
     #[test]

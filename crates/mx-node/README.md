@@ -427,7 +427,9 @@ pas les autres.
   le plus grand de ses deux derniers écarts d'une seconde ou plus. Une trame qui ne peut pas encore
   être vérifiée ne compte pas. Le gain est plus faible sous pertes ; pour une seconde coupure proche
   de la première, la médiane est même plus lente que sans relance dans 10 cas sur 48 (exemple : 6,0 s
-  sans, 18,1 s avec, pour un maximum plus bas ; `docs/RESULTATS.md`, `#670`) ;
+  sans, 18,1 s avec, pour un maximum plus bas ; `docs/RESULTATS.md`, `#670`). La requête renvoyée
+  est celle d'avant : une alerte `Flash` écrite après elle, pendant la coupure, peut attendre
+  l'échange périodique ;
 - une alerte `Flash` reçue d'un voisin repart aussitôt vers les autres. `mx-node` n'en écrit pas
   lui-même : cela vaut pour celles d'un autre programme de la chaîne. Sur un maillage à boucles,
   ou un transport qui route déjà, cela fait des doublons.

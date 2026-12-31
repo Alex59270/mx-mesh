@@ -60,6 +60,8 @@ technologies et un parcours de lecture.
 Hors workspace : [`tools/mx-console`](tools/mx-console/README.md), console qui relit un scénario simulé
 dans un navigateur.
 
+[Démonstration](demo/README.md) : cinq nœuds en chaîne sous Docker Compose, lancés et vérifiés par un script.
+
 ## CI locale
 
 CI locale (formatage, clippy, tests, documentation), la même que sur GitHub :

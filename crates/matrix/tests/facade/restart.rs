@@ -619,3 +619,27 @@ fn a_stored_cut_write_is_on_disk_with_its_child_and_never_published_after_a_rest
         )]
     );
 }
+
+/// L'hôte lit le nombre d'opérations et la taille du fichier sans arrêter le nœud.
+#[test]
+fn the_host_reads_the_journal_of_a_running_node() {
+    let scratch = Scratch::new();
+    let host = Host::default();
+    let mut node = builder(1, &host, &Wire::alone(1))
+        .store(scratch.journal())
+        .build()
+        .expect("nœud");
+    node.step(at(0)).expect("pas");
+    let before = node.store().len();
+
+    host.push(write(
+        "/t1/c42/state/track/a",
+        Priority::Routine,
+        &set(b'a'),
+    ));
+    node.step(at(100)).expect("pas");
+
+    assert_eq!(node.store().len(), before + 1);
+    let on_disk = std::fs::metadata(scratch.path()).expect("fichier").len();
+    assert_eq!(node.store().file_size().expect("taille").0, on_disk);
+}

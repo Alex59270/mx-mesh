@@ -28,11 +28,22 @@ const MESSAGE_3_LEN: usize = 193;
 /// Clé éphémère de l'initiateur, recopiée en tête du troisième message.
 const EPHEMERAL_LEN: usize = 32;
 
+/// Bornes de [`HandshakeTiming::renew_after`].
+const MIN_RENEW_AFTER: DelayMillis = DelayMillis(3_600_000);
+const MAX_RENEW_AFTER: DelayMillis = DelayMillis(604_800_000);
+/// Attente de plus, avant de renouveler, du nœud au plus grand `NodeId`.
+const RENEW_BACKUP: DelayMillis = DelayMillis(1_800_000);
+/// Attente entre un abandon et la demande de renouvellement suivante.
+const RENEW_RETRY: DelayMillis = DelayMillis(3_600_000);
+/// Ce dont une session remplacée peut être plus jeune que l'échéance et compter pour renouvelée.
+const RENEW_MARGIN: DelayMillis = DelayMillis(600_000);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DelayMillis(pub u64);
 
-/// Réglages des renvois, de la règle du doute et de la session de lien remplacée, propres à
-/// l'hôte : le format sur le lien n'en dépend pas. Aucune valeur n'est refusée.
+/// Réglages des renvois, de la règle du doute, du renouvellement et de la session de lien
+/// remplacée, propres à l'hôte : le format sur le lien n'en dépend pas. Aucune valeur n'est
+/// refusée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HandshakeTiming {
@@ -60,9 +71,20 @@ pub struct HandshakeTiming {
     /// remplace ; à zéro, il n'y a plus d'écart.
     pub doubt_reset: DelayMillis,
     /// Temps le plus long pendant lequel une session de lien remplacée reste lisible ; à zéro,
-    /// elle ne l'est pas. À garder au-dessus de la durée d'une demande faite après un abandon,
-    /// `attempts` fois `max_retry`.
+    /// elle ne l'est pas. Passé ce temps, ses clés de chiffrement sont effacées, au plus tard à
+    /// l'appel suivant de [`Handshake::poll`]. À garder au-dessus de la durée d'une demande faite
+    /// après un abandon, `attempts` fois `max_retry`.
     pub previous_kept: DelayMillis,
+    /// Âge auquel le nœud au plus petit `NodeId` demande à renouveler la session de lien,
+    /// l'autre 30 min plus tard. Ramené entre 1 h et 7 jours. Il fixe aussi ce qui passe pour un
+    /// renouvellement : un remplacement à 10 min de cet âge ou au-delà. Les deux nœuds d'un lien
+    /// prennent la même valeur : au-delà de 10 min d'écart entre les deux réglages, celui à la
+    /// plus longue peut prendre pour un redémarrage les renouvellements de l'autre.
+    pub renew_after: DelayMillis,
+    /// Temps pendant lequel la session de lien remplacée reste lisible après la première trame de
+    /// données reçue sous la nouvelle, sans dépasser `previous_kept` ; à zéro, elle est écartée à
+    /// cette trame.
+    pub previous_after_data: DelayMillis,
 }
 
 impl Default for HandshakeTiming {
@@ -75,6 +97,8 @@ impl Default for HandshakeTiming {
             max_doubt_wait: DelayMillis(3_600_000),
             doubt_reset: DelayMillis(7_200_000),
             previous_kept: DelayMillis(300_000),
+            renew_after: DelayMillis(86_400_000),
+            previous_after_data: DelayMillis(10_000),
         }
     }
 }
@@ -167,6 +191,8 @@ struct Established {
 struct Previous {
     session: Session,
     since: Millis,
+    /// Première trame de données reçue sous la session de lien suivante.
+    data_since: Option<Millis>,
 }
 
 /// La dernière demande émise à cause d'une trame illisible.
@@ -219,7 +245,10 @@ struct Sending {
 ///
 /// Deux nœuds peuvent se retrouver sur des sessions de lien différentes, après un message très
 /// retardé ou un redémarrage : une trame de données illisible fait alors émettre une nouvelle
-/// demande. Sans trame reçue, rien ne le corrige.
+/// demande. Sans trame reçue, hors le cas de [`Action::Closed`], seul le renouvellement le
+/// corrige : quand la session de lien atteint [`HandshakeTiming::renew_after`] (24 h par défaut)
+/// chez le nœud au plus petit `NodeId`, 30 min plus tard chez l'autre, puis 1 h après chaque
+/// demande abandonnée.
 ///
 /// Le côté qui a ouvert la poignée de main attend la preuve que son voisin a les clés, portée par
 /// une trame de données : seul, il ne rend ni session de lien ni [`Action::Established`]. Les
@@ -238,6 +267,8 @@ pub struct Handshake<E> {
     reply_secret: Option<Draw>,
     /// Une poignée de main a été abandonnée et aucune session de lien établie depuis.
     gave_up: bool,
+    /// Instant du dernier abandon depuis la session de lien établie.
+    gave_up_at: Option<Millis>,
     pending: Option<Pending>,
     established: Option<Established>,
     doubt: Option<Doubt>,
@@ -298,6 +329,7 @@ impl<E: Entropy> Handshake<E> {
             entropy,
             reply_secret: None,
             gave_up: false,
+            gave_up_at: None,
             pending: None,
             established: None,
             doubt: None,
@@ -389,7 +421,7 @@ impl<E: Entropy> Handshake<E> {
         };
         let id = session.id;
         self.establish(now, secret, session, None, false);
-        self.drop_previous_on_data(frame);
+        self.data_received(now, frame);
         Ok(Some(Action::Established(id)))
     }
 
@@ -398,7 +430,7 @@ impl<E: Entropy> Handshake<E> {
     /// pas fermée par [`Action::Closed`]. Un doublon authentifié ne se signale à aucune entrée.
     pub(crate) fn session_proven(&mut self, now: Millis, frame: FrameKind) {
         self.observe(now);
-        self.drop_previous_on_data(frame);
+        self.data_received(now, frame);
         if let Some(held) = &mut self.established {
             held.heard = now;
             held.unproven = false;
@@ -448,8 +480,8 @@ impl<E: Entropy> Handshake<E> {
 
     /// La session de lien remplacée, à n'utiliser que pour lire : une trame authentifiée sous ses
     /// clés ne se signale à aucune autre entrée. `None` après
-    /// [`HandshakeTiming::previous_kept`], après une trame de données de la nouvelle, ou après
-    /// [`Action::Closed`].
+    /// [`HandshakeTiming::previous_kept`], [`HandshakeTiming::previous_after_data`] après la
+    /// première trame de données de la nouvelle, ou après [`Action::Closed`].
     pub(crate) fn previous(&mut self, now: Millis) -> Option<SessionId> {
         self.observe(now);
         let previous = self.established.as_ref()?.previous.as_ref();
@@ -475,9 +507,11 @@ impl<E: Entropy> Handshake<E> {
         let previous = self.established.take().map(|replaced| Previous {
             session: replaced.session,
             since: now,
+            data_since: None,
         });
         self.reply_secret = Some(secret);
         self.gave_up = false;
+        self.gave_up_at = None;
         self.established = Some(Established {
             session,
             third,
@@ -488,24 +522,62 @@ impl<E: Entropy> Handshake<E> {
         });
     }
 
-    fn drop_previous_on_data(&mut self, frame: FrameKind) {
+    /// La première trame de données de la session de lien établie ouvre le dernier délai de la
+    /// remplacée.
+    fn data_received(&mut self, now: Millis, frame: FrameKind) {
         let held = self.established.as_mut();
-        if let Some(held) = held.filter(|_| frame == FrameKind::Data) {
-            held.previous = None;
+        let previous = held.and_then(|held| held.previous.as_mut());
+        if let Some(previous) = previous.filter(|_| frame == FrameKind::Data) {
+            previous.data_since.get_or_insert(now);
         }
     }
 
-    /// Ramène à `now` les instants gardés qui seraient après lui, sauf ceux de l'établissement et
-    /// de la dernière confirmation : une heure qui recule n'allonge aucune attente comptée depuis
+    fn renew_after(&self) -> DelayMillis {
+        self.timing
+            .renew_after
+            .clamp(MIN_RENEW_AFTER, MAX_RENEW_AFTER)
+    }
+
+    /// Vrai si remplacer une session de lien de cet âge est un renouvellement, et non le signe que
+    /// le voisin a redémarré.
+    pub(crate) fn is_renewal(&self, age: DelayMillis) -> bool {
+        age.0 >= self.renew_after().0.saturating_sub(RENEW_MARGIN.0)
+    }
+
+    /// Vrai quand il est temps de demander à renouveler une session de lien ouverte à `opened`.
+    fn renewal_due(&self, now: Millis, opened: Millis) -> bool {
+        let backup = if self.identity.node().0 <= self.neighbor.0 {
+            0
+        } else {
+            RENEW_BACKUP.0
+        };
+        let due = DelayMillis(self.renew_after().0.saturating_add(backup));
+        let retrying = self
+            .gave_up_at
+            .is_some_and(|at| within(now, at, RENEW_RETRY));
+        !within(now, opened, due) && !retrying
+    }
+
+    /// Ramène à `now` les instants gardés qui seraient après lui, sauf celui de la dernière
+    /// confirmation : une heure qui recule n'allonge aucune attente comptée depuis
     /// un instant ramené au-delà de sa durée.
     /// Efface ensuite l'ancienne session expirée.
     fn observe(&mut self, now: Millis) {
         if let Some(held) = &mut self.established {
             held.previous = held.previous.take().and_then(|mut previous| {
                 previous.since = previous.since.min(now);
-                within(now, previous.since, self.timing.previous_kept).then_some(previous)
+                previous.data_since = previous.data_since.map(|at| at.min(now));
+                let after_data = previous
+                    .data_since
+                    .is_none_or(|at| within(now, at, self.timing.previous_after_data));
+                let kept = within(now, previous.since, self.timing.previous_kept);
+                (after_data && kept).then_some(previous)
             });
             held.heard = held.heard.min(now);
+            held.opened = held.opened.min(now);
+        }
+        if let Some(at) = &mut self.gave_up_at {
+            *at = (*at).min(now);
         }
         if let Some(pending) = &mut self.pending {
             pending.sending.sent_at = pending.sending.sent_at.min(now);
@@ -556,7 +628,9 @@ impl<E: Entropy> Handshake<E> {
     }
 
     /// Renvoie le message en attente quand son délai est écoulé, abandonne la poignée de main
-    /// à bout d'envois, et en ouvre une quand il n'y a ni session de lien ni attente. La réponse à
+    /// à bout d'envois, et en ouvre une quand il n'y a ni attente ni session de lien, ou que
+    /// celle-ci est à renouveler ([`HandshakeTiming::renew_after`]) : la session établie reste
+    /// alors en place, et après un abandon la demande suivante attend 1 h. La réponse à
     /// une demande du voisin n'est jamais renvoyée d'ici. L'abandon de notre demande rend
     /// [`Action::Closed`] pour une session de lien que rien n'a prouvée. `now` est un temps
     /// monotone.
@@ -580,12 +654,15 @@ impl<E: Entropy> Handshake<E> {
             }
             self.pending = None;
             self.gave_up = true;
+            self.gave_up_at = Some(now);
             if let Some(held) = self.established.take_if(|held| held.unproven) {
                 return Ok(vec![Action::Closed(held.session.id)]);
             }
         }
-        if self.established.is_some() {
-            return Ok(Vec::new());
+        if let Some(held) = &self.established {
+            if !self.renewal_due(now, held.opened) {
+                return Ok(Vec::new());
+            }
         }
         let draw = self.draw()?;
         let (step, message) = self.offer(draw)?;

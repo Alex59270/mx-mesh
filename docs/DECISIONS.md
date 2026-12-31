@@ -4964,6 +4964,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
   l'utilisateur) ; complète D-134 et D-147 ; complétée par D-212, D-226 et D-247 ; amendée par D-227
+  et D-268
 - **Contexte** : D-134 fixe les trois modes sans changer le port `Transport`, qui ne donne pas
   l'heure ; or une poignée de main perdue sur UDP doit être renvoyée. D-147 demande de trancher la
   coupure à la révocation et la rotation PSK sous partition. De plus, les nœuds partagent la PSK et
@@ -5586,7 +5587,11 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   D-054, D-140 et D-153
 - **Contexte** : D-054, D-140 et D-153 plaçaient la purge en tranche 7. Les `obs` ne s'accumulent
   pas (D-007) ; les `state`, si : 20 nœuds écrivant un `state` par minute demandent environ 25 Mo de
-  mémoire par jour, 850 Mo après 35 jours (calculé).
+  mémoire par jour, 850 Mo après 35 jours (calculé). *Correction du 2026-12-30 (#546) : mesuré
+  depuis (`docs/RESULTATS.md`), 867 o par opération pour le journal en mémoire et 1 000 à 1 280 o
+  pour le journal `redb` rouvert (1 501 o au pic de l'ouverture), soit, à ce rythme, 25 à 37 Mo par
+  jour et 0,87 à 1,29 Go après 35 jours (calculé) ; sur disque, 9 à 17 Mo de fichier par jour
+  (calculé), le fichier d'un nœud en marche grandissant par paliers, de 297 à 594 o par opération.*
 - **Décision** : la tranche 7a livre sans purge ; la taille du journal figure dans les métriques,
   sans nouveau blocage. La purge est notée pour après le MVP.
 - **Alternative écartée** : la purge dans T7a (il faut d'abord décider qui déclare un nœud mort et
@@ -5778,7 +5783,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-228 : le répondeur de la poignée de main ne garde plus d'état
 
 - **Statut** : acceptée (2026-12-28, `#472`, choix de l'utilisateur) ; amende D-226 ; complétée
-  par D-255
+  par D-255 ; amendée par D-268
 - **Contexte** : le répondeur gardait une seule poignée en attente, et le message 1 de `Noise_XX`
   ne prouve rien. Des demandes que le voisin n'avait pas émises, ou qu'il avait abandonnées,
   prenaient la place de la vraie et pouvaient empêcher l'ouverture du lien.
@@ -6687,7 +6692,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 
-- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051)
+- **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051) ;
+  complétée par D-268
 - **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
   `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
   peut donc pas employer `NoiseLink`.
@@ -6768,9 +6774,46 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
   écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.
 
+## D-268 : renouvellement des sessions `noise` par une règle locale, sans changer le format
+
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#474`) ; amende D-197 et D-228
+  (garde de l'ancienne session) ; complète D-265
+- **Contexte** : D-197 demande une nouvelle poignée de main au redémarrage d'un voisin et au plus
+  tard toutes les 24 h. Aucun octet ne distingue les deux.
+- **Décision** :
+  - le plus petit `NodeId` demande une nouvelle poignée de main à 24 h (réglable), l'autre en
+    secours 30 min plus tard. Après un abandon, nouvel essai 1 h plus tard ; l'ancienne session
+    reste utilisable. Aucune rafale. Les échéances se comptent au temps monotone ;
+  - remplacer une session âgée d'au moins (durée réglée − 10 min) est un renouvellement :
+    événement distinct, ni `LinkDown` ni `LinkUp`, crédit gardé ; l'hôte signale au moteur le
+    retour du lien (`Event::LinkRestored`, D-260), qui relance l'échange sans rien jeter. Avant,
+    c'est un redémarrage, relayé comme aujourd'hui. Aucun octet du format ne change ;
+  - après la première trame de données reçue sous la nouvelle session, l'ancienne reste lisible
+    10 s (réglable), 5 min au plus. Rien n'est émis sous elle.
+- **Limites acceptées** : un voisin redémarré après 23 h 50 n'est pas signalé par `LinkDown` ; un
+  `LinkDown` rare en trop juste après un renouvellement ; sur un lien lent avec pertes, la relance
+  peut retarder une révocation d'une période (`sync_period`) ; au-delà de 10 s d'écart de retard,
+  des trames se perdent au renouvellement ; sans réponse du voisin, une clé sert sans limite de
+  durée.
+- **Alternatives écartées** : un octet dans le message 3 (change le format) ; tout relayer (coupure
+  à chaque renouvellement) ; la règle sans relance (jusqu'à une période d'attente après un
+  redémarrage) ; garde de 30 s ; échéance sur l'horloge murale.
+- **Conséquences** :
+  - un hôte qui n'appelle pas le retour du lien ne perd rien mais attend après un redémarrage tardif
+    du voisin : jusqu'à 113 s en classe 0 et 23 s par défaut, sans perte (simulés, essai jetable) ;
+  - aucune valeur perdue par la règle sur 8 784 essais comparés (simulés, essai jetable) ;
+  - sous pertes, le rattrapage après un redémarrage reste plus lent que par un relais complet ;
+  - pour D-255, l'ancienne session reste lisible 10 s après la première trame de données de la
+    nouvelle au lieu de s'arrêter à cette trame, 5 min au plus en tout, et les séries
+    `long_series_after_a_given_up_request_on_a_*` rejouées avec cette règle redonnent ses chiffres.
+- **On y revient si** : une valeur se perd par la règle ou la relance ; le délai après redémarrage
+  sous pertes gêne un usage ; un contrôle doit voir chaque redémarrage ; un lien réel désordonne de
+  plus de 10 s ; avant un changement de format.
+
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
 
-- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
 - **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
   une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
   et laisse 267 essais sur 4 320 sans reprise.
@@ -6781,7 +6824,10 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - une trame qui ne peut pas être vérifiée, faute d'une référence (nom, parent) ou de son auteur,
     ne compte pas comme entendue. Une opération vérifiée dont des parents manquent compte ;
   - la relance automatique ne remplace pas une requête partie restée sans réponse : elle la
-    renvoie, dans les quatre renvois de D-266. L'appel de l'hôte, lui, ne change pas ;
+    renvoie, dans les quatre renvois de D-266. Une exception, quand la borne d'une par seconde l'a
+    reportée : une requête partie après la réception qui l'a demandée, dans une session à laquelle
+    le voisin a déjà répondu, n'est pas renvoyée et suit sa seule échéance. L'appel de l'hôte, lui,
+    ne change pas ;
   - le reste de D-260 ne change pas.
 - **Alternatives écartées** (chiffres simulés d'un essai jetable) : le seuil fixe de 3 s (jusqu'à
   +154 % d'octets, 267 essais sur 4 320 sans reprise) ; le renvoi de la requête sans tenir compte du
@@ -6803,7 +6849,13 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - qui peut envoyer ou rejouer une opération valide peut provoquer des relances, une par seconde au
     plus et par lien ; en régime établi une toutes les 5 s, 720 par heure au plus. À l'ouverture
     d'un lien, elles peuvent être plus rapprochées (à 3, 6 puis 11 s) ;
-  - aucun format de trame ne change ; mémoire, pile et Flash sont à mesurer en classe 0.
+  - l'exception évite des doublons à l'hôte qui appelle dès le retour : à 384 kbit/s après 10 min,
+    âge médian de la position de 4,0 s au lieu de 5,2 (simulé) ; au-delà d'un aller d'environ
+    0,5 s, la requête part avant la réception et le doublon reste ;
+  - sous 5 à 10 % de pertes, sans appel, le rattrapage médian de la trace après 10 min est plus
+    lent de 0,3 à 0,7 s, pour un pire égal ou meilleur (simulé) ;
+  - aucun format de trame ne change ; pour la mémoire, la pile et la Flash en classe 0, voir les
+    mesures de `docs/RESULTATS.md`.
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
   livre l'état des liens.

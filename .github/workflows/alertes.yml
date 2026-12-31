@@ -1,0 +1,23 @@
+# Alertes de sécurité des dépendances : chaque semaine sur `main`, et appelé par `ci.yml` pour une
+# pull request qui touche un `Cargo.lock` ou `deny.toml`. Une alerte neuve ne rougit donc pas les
+# autres pull requests.
+name: alertes
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  advisories:
+    name: advisories
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - run: sh scripts/alertes.sh

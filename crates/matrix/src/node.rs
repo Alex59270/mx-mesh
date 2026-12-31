@@ -14,6 +14,8 @@ use mx_store_mem::MemStore;
 
 use crate::builder::NeighborSetting;
 
+mod metrics;
+
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
 const WRITES_PER_STEP: usize = 64;
@@ -253,6 +255,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             stopped: None,
             notices: held,
         }
+    }
+
+    /// Le journal, en lecture seule : par exemple son nombre d'opérations, et la taille de son
+    /// fichier s'il en a un. Il porte aussi ce que le nœud n'a pas encore validé.
+    #[must_use]
+    pub fn store(&self) -> &S {
+        self.engine.store()
     }
 
     /// Fait tout ce qui est prêt à `now` puis rend la main : au premier appel, ouvre un lien par
