@@ -580,10 +580,11 @@ Elle est publiée, vide (`80`) comprise, dès qu'une opération de l'entité a e
 ## 10. Gel et évolution
 
 Le format v1 est **gelé** : la version d'opération (1, §2.3) et la version d'enveloppe (1,
-§3, commune aux six formes) ne changent plus, et tout ce qui part sur le fil est figé :
+§3, commune aux six formes) ne changent plus, et ce qui suit est figé :
 formes 0 à 5, contextes et fonction de hachage (§4), forme compressée (§5), règle de
 vérification (§6), borne de candidats (§7), contenus du registre (§9). Un octet d'une de ces
-règles qui change est une **nouvelle version**, jamais une modification de v1.
+règles qui change est une **nouvelle version**, jamais une modification de v1. Les trames (§11) ne
+sont pas figées (D-275).
 
 - Un décodeur v1 juge la version d'abord et refuse toute version inconnue par
   `CodecError::UnsupportedVersion`, pour chacune des six formes, sans paniquer (D-108).
