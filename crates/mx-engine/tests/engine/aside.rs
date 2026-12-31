@@ -373,6 +373,33 @@ fn a_compressed_write_that_waits_for_something_else_cites_no_other_cut_write() {
     );
 }
 
+/// `informed` au profil de classe 0, débit par voisin mis à part : tout arrive au même instant.
+fn informed_class_0() -> (TestEngine, OpId) {
+    let mut config = EngineConfig::class_0();
+    config.admission = EngineConfig::default().admission;
+    let mut engine = engine_with(MemStore::new(), base_registry(), config);
+    let valid = put(&mut engine, ENROLLED, 10, &[]);
+    revoke(&mut engine);
+    (engine, valid)
+}
+
+#[test]
+fn a_class_0_node_ranges_twelve_cut_writes() {
+    let (mut engine, valid) = informed_class_0();
+    let chain = cut_chain(valid, 12, 100);
+    let (above, above_id) = write_at(ENROLLED, 900, &[chain[11].1]);
+
+    receive(&mut engine, &above, ENROLLED);
+    let mut seen = Vec::new();
+    for (op, _) in chain.iter().rev() {
+        seen.extend(receive(&mut engine, op, CAPTURED).ingestions);
+    }
+
+    assert_eq!(kept_count(&seen), 12);
+    assert_eq!(seen.last(), Some(&Ingestion::Inserted(above_id)));
+    assert_eq!(journal(&engine).len(), 14);
+}
+
 #[test]
 fn an_observation_is_never_kept_aside() {
     let (mut engine, _) = informed();
