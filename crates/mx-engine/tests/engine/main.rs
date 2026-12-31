@@ -22,6 +22,7 @@ mod heads;
 mod hex;
 mod inactivity;
 mod leaf;
+mod leaf_registry;
 mod link_budget;
 mod link_restored;
 mod linkup;

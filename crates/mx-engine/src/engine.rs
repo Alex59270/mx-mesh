@@ -328,9 +328,10 @@ pub struct EngineConfig {
     /// ferme ou se rouvre : il n'est accusé de nouveau que si l'auteur réémet.
     pub custody_ack_delay: Millis,
     /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
-    /// parents, demandes de noms, relais d'opérations des autres, envoi de `_mx` sur écart
-    /// d'empreinte) pour les opérations des autres ; il continue d'émettre ses propres écritures,
-    /// d'annoncer son empreinte de registre et de recevoir et fusionner celles des autres.
+    /// parents, demandes de noms, relais à la réception) pour les opérations des autres ; il
+    /// continue d'émettre ses propres écritures, d'annoncer son empreinte de registre et de
+    /// recevoir et fusionner celles des autres. Le registre fait exception : quand l'empreinte d'un
+    /// voisin diffère, il envoie toutes les opérations `_mx` stockées, celles des autres comprises.
     /// `false` par défaut, `true` dans [`EngineConfig::class_0`].
     pub leaf: bool,
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
@@ -1765,7 +1766,7 @@ impl<
         };
         let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
         let held = bootstrap.into_held();
-        if sync_registry && !self.config.leaf {
+        if sync_registry {
             self.start_registry_sync(link, held_ids, held)?;
         } else {
             self.enqueue_held(link, held, sync_registry);

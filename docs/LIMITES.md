@@ -894,9 +894,8 @@ résorber : tant que l'empreinte du voisin diffère, les trois premiers envois s
 `sync_period`, puis l'attente double jusqu'à `sync_period_max`. Une insertion `_mx` nouvelle ou une
 empreinte égale remet le compte à zéro. **Conséquence.** Sous pertes, la queue du délai d'une
 révocation sur plusieurs sauts s'allonge (mesures : `docs/RESULTATS.md`, `#453`) ; au-delà des
-graines mesurées, elle n'est pas connue. Un nœud feuille ne renvoie jamais sa propre opération
-`_mx` perdue : il ne renvoie pas `_mx` sur écart d'empreinte, et seule la retransmission de garde
-(`k > 0`) peut la rattraper. Sur un lien lent, le côté qui reçoit encore voit aussi un écart et
+graines mesurées, elle n'est pas connue. Un nœud feuille répare de la même façon (D-270). Sur un
+lien lent, le côté qui reçoit encore voit aussi un écart et
 renvoie ce qu'il a déjà, un envoi à la fois : le trafic de retour peut dépasser un second registre
 (à 1 kbit/s et 100 opérations `_mx`, relecture de la PR #466 : 17 397 o contre 16 440 o émis avec
 une copie de retour). Une `sync_period` nulle ôte la borne d'un envoi par période : chaque empreinte

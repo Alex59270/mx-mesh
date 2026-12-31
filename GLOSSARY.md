@@ -291,7 +291,7 @@ _À éviter_ : reconnexion, réouverture du lien
 Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
 plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
 `_mx` sont toujours renvoyées, et un nœud relaie à ses autres liens celles qu'il vient
-d'insérer ; un nœud feuille ne relaie rien (D-028, D-138, D-165, D-195).
+d'insérer ; un nœud feuille ne relaie rien à la réception (D-028, D-138, D-165, D-195, D-270).
 _À éviter_ : liste noire
 
 **Relais `Flash`** :
@@ -763,8 +763,10 @@ D-159).
 _À éviter_ : custodian, dépositaire, réplique
 
 **Nœud feuille** (`leaf`) :
-Nœud qui ne garde ni ne relaie les opérations des autres. C'est un réglage, actif par défaut
-dans le profil de classe 0 et possible dans toute classe matérielle (D-131, D-165).
+Nœud qui ne garde pas les opérations des autres et ne les relaie ni à la réception ni sur demande.
+Le registre fait exception : quand l'empreinte d'un voisin diffère de la sienne, il envoie le sien
+en entier. C'est un réglage, actif par défaut dans le profil de classe 0 et possible dans toute
+classe matérielle (D-131, D-165, D-270).
 _À éviter_ : client, nœud passif
 
 **Accusé de garde** :

@@ -3783,7 +3783,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-165 : le mode feuille est un réglage, actif par défaut dans le profil de classe 0
 
 - **Statut** : acceptée (2026-12-20, cadrage de la tranche 5, choix de l'utilisateur) ; précise
-  D-131
+  D-131 ; amendée par D-270
 - **Contexte** : D-131 écrit « Classe 0 (MCU) en mode feuille (`leaf`, `custodian = false`,
   `relay = false`) ». On peut y lire qu'une classe 0 est toujours feuille, et seule à l'être.
 - **Décision** : une classe matérielle est un jeu de valeurs par défaut ; le mode feuille est un
@@ -4901,7 +4901,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200 et D-267
+  précise D-144 ; amendée par D-200, D-267 et D-270
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -6732,7 +6732,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-267 : une `05` de plus par période quand un envoi de `_mx` vient d'être accordé
 
-- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-195 et D-200
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-195 et D-200 ;
+  amendée par D-270
 - **Contexte** : au retour d'un lien (D-260), l'hôte d'un côté envoie sa `05`. Le voisin, s'il a
   émis la sienne depuis moins d'une période, se taisait : l'appelant ne voyait pas l'écart et son
   `_mx` attendait la prochaine annonce. Mesuré sur deux moteurs, sans perte à latence nulle,
@@ -6806,3 +6807,31 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
   livre l'état des liens.
+
+## D-270 : une feuille répare un écart de registre en envoyant tout `_mx`
+
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#521`) ; amende D-165, D-195 et D-267
+- **Contexte** : une feuille n'envoyait jamais `_mx` sur écart d'empreinte. Une révocation, un
+  enrôlement, un octroi ou un retrait d'accès qu'elle seule tenait n'atteignait alors jamais un
+  voisin qui l'avait manqué : simulé sur deux moteurs, le voisin acceptait encore la clé révoquée
+  après 24 h. Cela valait aussi pour les opérations que la feuille avait signées elle-même.
+- **Décision** : le registre fait exception à D-165. Une feuille n'envoie toujours rien des autres à
+  la réception ni sur demande, mais quand l'empreinte `05` d'un voisin diffère de la sienne, ou
+  après épuisement de ses relances d'empreinte, elle envoie les opérations `_mx` stockées, comme un
+  nœud complet et avec le même espacement (D-200, D-267). Une feuille répond donc à une empreinte
+  comme dit D-267, puis envoie `_mx`. Dans D-195, « un nœud feuille ne relaie jamais » se lit « à la
+  réception ».
+- **Alternatives écartées** : envoyer les seules opérations de la feuille, ou les seules
+  révocations : un voisin qui a aussi manqué l'enrôlement parent ne reçoit alors rien, et l'écart
+  ne se résorbe pas (simulé, 0 graine sur 30).
+- **Conséquences** :
+  - à registres égaux, rien ne change ; le format sur le fil ne change pas ;
+  - en cas d'écart, la feuille envoie tout le registre et non la seule opération manquante : air et
+    batterie, au plus un envoi par lien et par période, puis espacés ;
+  - un voisin qui écarte ce qu'il reçoit garde les registres différents : la relance ne s'arrête
+    pas, elle s'espace jusqu'à `sync_period_max` ;
+  - limites : un parent perdu en route n'est pas servi à la demande quand il est d'un autre auteur,
+    il attend l'envoi complet suivant ; une feuille ne relaie pas à la réception, donc deux sauts de
+    feuilles coûtent une période.
+- **On y revient si** : les envois de `_mx` d'une feuille pèsent plus de 5 % du trafic d'un scénario
+  mesuré, ou une révocation tarde plus d'une période dans une chaîne de feuilles d'un usage réel.

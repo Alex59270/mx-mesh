@@ -248,9 +248,8 @@ impl<
     /// l'écart dure. Aucun envoi ne part tant qu'un envoi précédent, celui d'amorçage compris,
     /// attend encore dans la file du lien ; l'attente se compte à partir de sa sortie. Un envoi
     /// accordé fait répondre aussi dans la période, pour que le voisin voie l'écart et envoie le
-    /// sien : une feuille, qui n'envoie rien, répond de même ; une période nulle ne le permet pas,
-    /// les deux nœuds se répondraient sans fin. Une réponse que le budget du lien ne porte pas est
-    /// abandonnée sans erreur.
+    /// sien ; une période nulle ne le permet pas, les deux nœuds se répondraient sans fin. Une
+    /// réponse que le budget du lien ne porte pas est abandonnée sans erreur.
     pub(super) fn on_registry_fingerprint(
         &mut self,
         from: LinkId,
@@ -273,11 +272,10 @@ impl<
             state.end_spacing();
         }
         let granted = due && state.take_resend(now, period, max);
-        let resend = granted && !self.config.leaf;
         if reply || (granted && period.0 > 0) {
             self.speak_fingerprint(from, now, actions);
         }
-        if resend {
+        if granted {
             self.start_registry_sync(from, BTreeSet::new(), Vec::new())?;
         }
         Ok(())

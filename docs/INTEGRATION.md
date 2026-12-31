@@ -416,10 +416,11 @@ rustflags = [
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
   base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
-  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris l'envoi
-  de `_mx` à l'amorçage ou sur écart d'empreinte) pour les opérations des autres. Il continue
-  d'émettre ses propres écritures locales et son empreinte de registre, et de recevoir et
-  fusionner les opérations des autres. Le mode
+  (réponse à une demande de parents ou de noms, relais à la réception) pour les opérations des
+  autres. Il continue d'émettre ses propres écritures locales et son empreinte de registre, et de
+  recevoir et fusionner les opérations des autres. Le registre fait exception : à l'amorçage ou sur
+  écart d'empreinte, il envoie les opérations `_mx` stockées, celles des autres comprises, comme un
+  nœud complet (D-270). Le mode
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
