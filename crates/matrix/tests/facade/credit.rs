@@ -9,7 +9,7 @@ use matrix::mx_core::{Millis, NodeId, Priority};
 use matrix::ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 use matrix::{BuildError, FrameBudget, Node, NodeBuilder};
 
-use crate::common::{at, config_for, neighbor, registry, write, Host};
+use crate::common::{at, config_for, neighbor, registry, write, Host, Wire};
 
 const ME: u8 = 1;
 const NEAR: u8 = 2;
@@ -19,6 +19,8 @@ const FAR: u8 = 3;
 struct RadioState {
     /// Voisin et taille de chaque trame remise à `send`.
     sent: Vec<(NodeId, usize)>,
+    /// Trames remises à `send`, qu'un essai à deux nœuds achemine.
+    wire: VecDeque<(NodeId, Frame)>,
     /// Annonces que `poll_released` rend, dans l'ordre.
     released: VecDeque<(NodeId, usize)>,
     refuses: bool,
@@ -64,6 +66,7 @@ impl Transport for Radio {
         };
         state.sent.push((*peer, frame.bytes.len()));
         state.opening.get_or_insert_with(|| frame.clone());
+        state.wire.push_back((*peer, frame.clone()));
         if state.refuses {
             return Err(TransportError::Unreachable);
         }
@@ -95,15 +98,33 @@ fn bench(
     frame_bytes: usize,
     tune: impl FnOnce(NodeBuilder<Host, Radio>) -> NodeBuilder<Host, Radio>,
 ) -> Bench {
+    bench_in([NEAR, FAR], frame_bytes, tune)
+}
+
+/// Nœud [`ME`] qui déclare ses voisins dans l'ordre de `declared`, avant tout pas.
+fn me(
+    declared: [u8; 2],
+    frame_bytes: usize,
+    tune: impl FnOnce(NodeBuilder<Host, Radio>) -> NodeBuilder<Host, Radio>,
+) -> Bench {
     let (host, radio) = (Host::default(), Radio::default());
     let extra = format!("[transport]\nframe_bytes = {frame_bytes}\n");
     let builder = NodeBuilder::new(config_for(ME, &extra))
         .adapter(host.clone())
         .transport(radio.clone())
         .registry(registry(&[ME, NEAR, FAR]))
-        .neighbor(neighbor(NEAR))
-        .neighbor(neighbor(FAR));
-    let mut node = tune(builder).build().expect("nœud");
+        .neighbor(neighbor(declared[0]))
+        .neighbor(neighbor(declared[1]));
+    (tune(builder).build().expect("nœud"), host, radio)
+}
+
+/// [`bench`], les voisins déclarés dans l'ordre de `declared`.
+fn bench_in(
+    declared: [u8; 2],
+    frame_bytes: usize,
+    tune: impl FnOnce(NodeBuilder<Host, Radio>) -> NodeBuilder<Host, Radio>,
+) -> Bench {
+    let (mut node, host, radio) = me(declared, frame_bytes, tune);
     node.step(at(0)).expect("ouverture");
     // Le même registre des deux côtés : l'empreinte reçue en retour termine l'amorçage.
     let opening = radio.0.borrow().opening.clone().expect("empreinte");
@@ -215,6 +236,88 @@ fn an_announcement_for_a_stranger_or_of_nothing_changes_nothing() {
     radio.release(NEAR, 500);
     node.step(at(1_000)).expect("pas");
     assert_eq!(radio.0.borrow().sent.len(), before);
+}
+
+#[test]
+fn an_announcement_of_a_link_without_credit_credits_no_other_link() {
+    for declared in [[NEAR, FAR], [FAR, NEAR]] {
+        let (mut node, host, radio) =
+            bench_in(declared, 200, |b| b.link_credit(neighbor(FAR), frames(2)));
+        alerts(&mut node, &host, 0, 40, 1_000);
+        let held = radio.bytes_to(FAR);
+        assert!(held <= 400, "{declared:?} {held}");
+        radio.release(NEAR, held);
+        node.step(at(2_000)).expect("pas");
+        assert_eq!(radio.bytes_to(FAR), held, "{declared:?}");
+    }
+}
+
+/// Octets partis vers [`NEAR`] à chaque pas, pendant qu'un vrai nœud lui réclame les versions
+/// qui lui manquent : les réponses attendent leur tour dans la file de ce lien. Chaque pas lit
+/// d'abord l'annonce `announced`.
+fn answers_to_near(declared: [u8; 2], credited: u8, announced: Option<(u8, usize)>) -> Vec<usize> {
+    let (mut node, host, radio) = me(declared, 300, |b| {
+        b.link_credit(neighbor(credited), frames(1_000))
+    });
+    let wire = Wire::alone(NEAR);
+    let mut peer = NodeBuilder::new(config_for(NEAR, "[transport]\nframe_bytes = 300\n"))
+        .adapter(Host::default())
+        .transport(wire.clone())
+        .registry(registry(&[ME, NEAR, FAR]))
+        .neighbor(neighbor(ME))
+        .build()
+        .expect("pair");
+    let mut steps = Vec::new();
+    for turn in 0..40 {
+        let now = at(turn * 100);
+        // La première version de chaque entité est perdue, la seconde arrive.
+        if turn == 10 || turn == 11 {
+            for n in 0..20 {
+                let name = format!("/t1/c42/state/unit/{n}");
+                host.push(write(&name, Priority::Immediate, &[0x82, 0x00, 0x41, 0x33]));
+            }
+        }
+        peer.step(now).expect("pas du pair");
+        radio
+            .0
+            .borrow_mut()
+            .incoming
+            .extend(wire.outbox.borrow_mut().drain(..));
+        if let Some((from, bytes)) = announced {
+            radio.release(from, bytes);
+        }
+        let before = radio.bytes_to(NEAR);
+        node.step(now).expect("pas");
+        steps.push(radio.bytes_to(NEAR) - before);
+        let sent = core::mem::take(&mut radio.0.borrow_mut().wire);
+        if turn != 10 {
+            wire.inbox.borrow_mut().extend(
+                sent.into_iter()
+                    .filter(|(to, _)| *to == neighbor(NEAR))
+                    .map(|(_, frame)| (neighbor(ME), frame)),
+            );
+        }
+    }
+    // Les réponses s'étalent sur plusieurs pas, sinon la comparaison ne verrait rien.
+    let spread = steps[12..].iter().filter(|bytes| **bytes > 0).count();
+    assert!(announced.is_some() || spread > 3, "{steps:?}");
+    steps
+}
+
+#[test]
+fn an_announcement_of_a_link_without_credit_does_not_hurry_its_own_queue() {
+    assert_eq!(
+        answers_to_near([NEAR, FAR], FAR, Some((NEAR, 500))),
+        answers_to_near([NEAR, FAR], FAR, None)
+    );
+}
+
+#[test]
+fn an_announcement_of_nothing_does_not_hurry_the_queue_of_a_credited_link() {
+    assert_eq!(
+        answers_to_near([NEAR, FAR], NEAR, Some((NEAR, 0))),
+        answers_to_near([NEAR, FAR], NEAR, None)
+    );
 }
 
 #[test]
