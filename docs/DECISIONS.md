@@ -2841,7 +2841,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147, D-153, D-169, D-171, D-174, D-175 et D-176 ; amendée par D-179 et D-180
+  complétée par D-147, D-153, D-169, D-171, D-174, D-175, D-176 et D-275 ; amendée par D-179 et
+  D-180
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -6309,7 +6310,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
 
 - **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
-  complète D-147 ; complétée par D-258
+  complète D-147 ; complétée par D-258 et D-275 ; amendée par D-273
 - **Contexte** : D-133 met dans la tranche 9a TAK Protobuf, la démo Docker et la phase 2 de la
   console. Au 2026-12-28, aucun de ces points n'est commencé, et le PRD de l'adaptateur CoT (#179)
   laisse Protobuf hors périmètre.
@@ -6858,3 +6859,40 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
   livre l'état des liens.
+
+## D-273 : contenu du MVP, complété pour les drones et les robots
+
+- **Statut** : acceptée (2026-12-31, choix de l'utilisateur) ; amende D-242
+- **Contexte** : les premiers utilisateurs visés ont des drones ou des robots sous Linux. `mx-node`
+  ne parle que TAK, une machine exclue lit encore les données neuves, et une position met de moins
+  d'une seconde à une minute pour traverser trois liens (mesuré en conteneurs, une seule machine).
+- **Décision** : entrent dans le MVP
+  - une entrée et une sortie en texte JSON dans `mx-node` (#714) ;
+  - une clé par machine, créée sur elle, le lien coupé à l'exclusion, deux clés d'administration dès
+    le départ (#473, #672, #676) ;
+  - le relais immédiat de la dernière position sur IP (#573) ;
+  - la réception sûre du registre en classe 0 (#704), le moteur sans les tris de `core` (#715), la
+    recherche de défauts au hasard (#716), la position binaire de l'exemple (#670), un avis avant
+    qu'un nœud soit plein (#583) ;
+  - `mx-node` prêt à télécharger, sans compiler (#718) ;
+  - en dernier : `MemStore` allégé (#583), le rattrapage en petites trames (#489), les trames de
+    contrôle doublées sur un lien très mauvais (#492).
+  Le reste de D-242 ne change pas.
+- **Alternatives écartées** : livrer sans ces points (2 à 4 jours de moins, estimés) ; effacer de
+  vieilles données dès le MVP.
+- **Conséquences** : environ dix PR de plus ; l'effacement signé (#583) et la reprise des
+  révocations d'un journal abîmé (#595) passent après le MVP.
+- **On y revient si** : le délai devient trop long ; les points « en dernier » sortent d'abord.
+
+## D-275 : les trames restent hors du gel, et un nœud annonce celles qu'il comprend
+
+- **Statut** : acceptée (2026-12-31, choix de l'utilisateur, #611) ; complète D-130 et D-242
+- **Contexte** : `format-v1.0` fige les données signées. Les trames, l'emballage entre deux voisins,
+  peuvent encore gagner en taille.
+- **Décision** : le tag ne fige pas les trames. Un nœud annonce à son voisin les versions de trames
+  qu'il comprend ; chacun n'envoie que ce que l'autre comprend, et le plus ancien jeu commun en cas
+  de doute.
+- **Alternatives écartées** : figer les trames avec le format.
+- **Conséquences** : la forme de l'annonce, sa taille et sa protection sont à concevoir et à montrer
+  avant le code (#611) ; deux versions du produit restent compatibles tant que ce jeu commun existe.
+- **On y revient si** : un autre logiciel que mx doit parler directement ces trames.

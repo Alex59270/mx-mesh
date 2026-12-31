@@ -601,6 +601,11 @@ son contenu. Elle ne fait pas partie de l'enveloppe et n'appartient pas au gel d
 format v1 de l'enveloppe ne change pas d'un octet. Sa taille ne dépasse pas le budget de
 trame ; l'en-tête de transport n'en fait pas partie.
 
+Le tag `format-v1.0` ne fige pas les trames (D-275). Un nœud annoncera à son voisin les versions de
+trames qu'il comprend ; chacun n'enverra que ce que l'autre comprend, et le plus ancien jeu commun
+en cas de doute. Cette annonce n'existe pas encore : sa forme, sa taille et sa protection sont à
+concevoir (#611).
+
 **Étiquette de trame.** Le premier octet est le **type de trame**. Une trame vide est refusée.
 
 | Type | Nom | Contenu après l'étiquette |
