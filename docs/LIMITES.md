@@ -1210,6 +1210,9 @@ arrive qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une 
 retirées chacun, simultanés, en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une
 heure. La simulation redonne les écritures en attente en phase, toutes les 2 min.
 
+Tant qu'aucun voisin n'occupe plus de 12 places, une retirée momentanément non atteinte par une
+attente peut encore être ôtée.
+
 **Conséquence.** Les écritures qui citent ces chaînes restent hors du journal. Un décalage entre les
 voisins ou la forme compressée suffisent souvent, sans garantie. Une chaîne incomplète occupe ses
 places jusqu'à ce que son attente soit abandonnée.

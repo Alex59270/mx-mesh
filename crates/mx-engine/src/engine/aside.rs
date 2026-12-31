@@ -110,7 +110,7 @@ impl Aside {
         } else {
             self.0.iter().find(|(link, _)| load(*link) == heaviest)?.0
         };
-        // Une retirée peut n'être atteinte par rien le temps que sa trame revienne.
+        // Une retirée peut n'être atteinte par rien le temps que revienne la trame qui la cite.
         let unreached = heaviest <= MAX_CUT_PARENTS && ranks.contains(&usize::MAX);
         self.0
             .iter()

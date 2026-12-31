@@ -392,7 +392,7 @@ fn a_compressed_chain_from_the_less_loaded_neighbor_enters() {
 #[test]
 fn cut_writes_that_nothing_waits_for_any_more_never_keep_a_chain_out() {
     let mut config = EngineConfig::default();
-    // Cent écritures au même instant.
+    // Environ deux cents écritures au même instant.
     config.admission.verif_budget = None;
     let mut engine = engine_with(MemStore::new(), base_registry(), config);
     let (valid, valid_id) = write_on(HONEST, TRACK, 10, &[]);
@@ -403,33 +403,11 @@ fn cut_writes_that_nothing_waits_for_any_more_never_keep_a_chain_out() {
         open_link(&mut engine, *link);
     }
     for (rank, link) in (0..96).zip(links.iter().cycle()) {
-        let (cut, cut_id) = write_on(CAPTURED, TRACK, 100 + rank, &[valid_id]);
-        let (_, never) = write_on(CAPTURED, TRACK, 300 + rank, &[valid_id]);
-        let (waiting, _) = write_on(HONEST, TRACK, 500 + rank, &[cut_id, never]);
-        receive(&mut engine, &waiting, HONEST);
-        let output = receive_on(&mut engine, &cut, CAPTURED, *link);
-        assert_eq!(output.ingestions, [Ingestion::KeptAside(cut_id)]);
+        keep_one_that_is_never_stored(&mut engine, valid_id, rank, *link);
     }
-    for second in 1..=1_200 {
-        let now = host(UnixMillis(NOW.0 + second * 1_000));
-        engine.handle(Event::Tick { now }).expect("tic");
-    }
+    abandon_every_wait(&mut engine);
 
-    let mut top = valid_id;
-    let chain: Vec<Operation> = (0..12)
-        .map(|rank| {
-            let (op, id) = write_on(CAPTURED, TRACK, 700 + rank, &[top]);
-            top = id;
-            op
-        })
-        .collect();
-    let (above, above_id) = write_on(HONEST, TRACK, 900, &[top]);
-    receive(&mut engine, &above, HONEST);
-    for op in chain.iter().rev() {
-        receive(&mut engine, op, CAPTURED);
-    }
-
-    assert!(engine.store().get(&above_id).expect("lecture").is_some());
+    assert_a_chain_of_twelve_enters(&mut engine, valid_id);
 }
 
 /// Quatre retirées d'un voisin dont l'attente est abandonnée cèdent leur place à la chaîne d'un
@@ -448,31 +426,46 @@ fn a_cut_write_that_nothing_waits_for_any_more_gives_up_its_place_first() {
     open_link(&mut engine, FROM);
     open_link(&mut engine, other);
     for rank in 0..4 {
-        let (cut, cut_id) = write_on(CAPTURED, TRACK, 100 + rank, &[valid_id]);
-        let (_, never) = write_on(CAPTURED, TRACK, 200 + rank, &[valid_id]);
-        let (waiting, _) = write_on(HONEST, TRACK, 300 + rank, &[cut_id, never]);
-        receive(&mut engine, &waiting, HONEST);
-        let output = receive_on(&mut engine, &cut, CAPTURED, other);
-        assert_eq!(output.ingestions, [Ingestion::KeptAside(cut_id)]);
+        keep_one_that_is_never_stored(&mut engine, valid_id, rank, other);
     }
+    abandon_every_wait(&mut engine);
+    assert_eq!(engine.abandoned(), 4);
+
+    assert_a_chain_of_twelve_enters(&mut engine, valid_id);
+}
+
+/// Garde à part une retirée de rang `rank` dont l'attente réclame aussi un parent qui ne vient
+/// jamais.
+fn keep_one_that_is_never_stored(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) {
+    let (cut, cut_id) = write_on(CAPTURED, TRACK, 100 + rank, &[valid]);
+    let (_, never) = write_on(CAPTURED, TRACK, 300 + rank, &[valid]);
+    let (waiting, _) = write_on(HONEST, TRACK, 500 + rank, &[cut_id, never]);
+    receive(engine, &waiting, HONEST);
+    let output = receive_on(engine, &cut, CAPTURED, from);
+    assert_eq!(output.ingestions, [Ingestion::KeptAside(cut_id)]);
+}
+
+/// Vingt minutes de tics : les relances s'épuisent.
+fn abandon_every_wait(engine: &mut TestEngine) {
     for second in 1..=1_200 {
         let now = host(UnixMillis(NOW.0 + second * 1_000));
         engine.handle(Event::Tick { now }).expect("tic");
     }
-    assert_eq!(engine.abandoned(), 4);
+}
 
-    let mut top = valid_id;
+fn assert_a_chain_of_twelve_enters(engine: &mut TestEngine, valid: OpId) {
+    let mut top = valid;
     let chain: Vec<Operation> = (0..12)
         .map(|rank| {
-            let (op, id) = write_on(CAPTURED, TRACK, 400 + rank, &[top]);
+            let (op, id) = write_on(CAPTURED, TRACK, 700 + rank, &[top]);
             top = id;
             op
         })
         .collect();
     let (above, above_id) = write_on(HONEST, TRACK, 900, &[top]);
-    receive(&mut engine, &above, HONEST);
+    receive(engine, &above, HONEST);
     for op in chain.iter().rev() {
-        receive(&mut engine, op, CAPTURED);
+        receive(engine, op, CAPTURED);
     }
 
     assert!(engine.store().get(&above_id).expect("lecture").is_some());

@@ -6878,6 +6878,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   ne se résorbe pas (simulé, 0 graine sur 30).
 - **Conséquences** :
   - à registres égaux, rien ne change ; le format sur le fil ne change pas ;
+  - en classe 0, le moteur gagne 708 o de Flash (446 288 → 446 996 o) ;
   - en cas d'écart, la feuille envoie tout le registre et non la seule opération manquante : air et
     batterie, au plus un envoi par lien et par période, puis espacés. L'envoi d'amorçage, à
     l'ouverture du lien, est hors compte (D-200) : une réouverture de lien avec un écart peut donc
