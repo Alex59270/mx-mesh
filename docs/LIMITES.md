@@ -1198,13 +1198,15 @@ même nombre, les états fusionnés gardés en mémoire.
 ## L-44 : l'antichambre a un nombre de places fixe (#521)
 
 **Constat.** Les écritures retirées en attente de rangement partagent les places de l'antichambre
-entre tous les voisins : 12 en mode feuille (classe 0), 96 sinon. Une chaîne n'est rangée que si
-elle y tient entière le temps de sa réception. Quand plusieurs voisins en donnent en même temps,
-chacun ne sachant répondre que pour la sienne, et que leur somme dépasse les places, il arrive
-qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une chaîne de 12.
+entre tous les voisins : 12 en mode feuille, 96 sinon. Le mode feuille (`leaf`) est le défaut de la
+classe 0 et se règle dans toute classe : la limite suit le mode, pas la classe. Une chaîne n'est
+rangée que si elle y tient entière le temps de sa réception. Quand plusieurs voisins en donnent en
+même temps, chacun ne sachant répondre que pour la sienne, et que leur somme dépasse les places, il
+arrive qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une chaîne de 12.
 
-**Simulé** (essai jetable) : en classe 0, deux voisins de 7 retirées chacun, simultanés,
-en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une heure.
+**Simulé** (essai jetable) : en mode feuille, avec les réglages de la classe 0, deux voisins de 7
+retirées chacun, simultanés, en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une
+heure. La simulation redonne les écritures en attente en phase, toutes les 2 min.
 
 **Conséquence.** Les écritures qui citent ces chaînes restent hors du journal. Un décalage entre les
 voisins ou la forme compressée suffisent souvent, sans garantie. Une chaîne incomplète occupe ses

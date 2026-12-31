@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use mx_core::{NodeId, OpId, Operation, UnixMillis};
+use mx_crypto::compress;
 use mx_engine::{
-    decode_frame, encode_envelope_frame, Action, EngineConfig, Event, FrameBody, Ingestion, LinkId,
-    Output, Refusal, ReleasedBytes,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, Action, EngineConfig, Event,
+    FrameBody, Ingestion, LinkId, Output, Refusal, ReleasedBytes,
 };
 use mx_ports::{Frame, Store};
 use mx_store_mem::MemStore;
@@ -168,7 +169,7 @@ fn a_write_over_a_long_pile_still_waits_for_its_missing_direct_parent() {
 
 /// Un voisin qui répond à chaque demande de parents, une trame à la fois.
 struct Neighbor {
-    held: BTreeMap<OpId, (Operation, [u8; 32])>,
+    held: BTreeMap<OpId, Frame>,
     queue: VecDeque<(LinkId, Frame)>,
 }
 
@@ -184,11 +185,9 @@ impl Neighbor {
                     FrameBody::Composite(composite) => bodies.extend(composite),
                     FrameBody::ParentsRequest(request) => {
                         for prefix in request.prefixes() {
-                            for (id, (op, seed)) in &self.held {
+                            for (id, frame) in &self.held {
                                 if id.prefix() == *prefix {
-                                    let frame = encode_envelope_frame(&sealed(op, *seed), 400)
-                                        .expect("tient");
-                                    self.queue.push_back((*to, frame));
+                                    self.queue.push_back((*to, frame.clone()));
                                 }
                             }
                         }
@@ -245,7 +244,8 @@ fn two_chains(len: u64, latency: u64, gap: u64, links: [LinkId; 2]) -> Option<u6
         receive(&mut engine, &valid, HONEST);
         for rank in 0..len {
             let (op, id) = write_on(CAPTURED, entity, 100 + rank, &[top]);
-            neighbor.held.insert(id, (op, CAPTURED));
+            let frame = encode_envelope_frame(&sealed(&op, CAPTURED), 400).expect("tient");
+            neighbor.held.insert(id, frame);
             top = id;
         }
         let (above, id) = write_on(HONEST, entity, 900, &[top]);
@@ -306,6 +306,130 @@ fn two_chains_of_twelve_that_start_apart_both_enter() {
 #[test]
 fn two_chains_from_two_neighbors_both_enter() {
     assert!(two_chains(12, 1_000, 0, [FROM, LinkId(8)]).is_some());
+}
+
+/// Une chaîne de `len` retirées de `entity`, que le voisin sait redonner en forme compressée,
+/// et l'écriture posée dessus et sur `beside`.
+fn compressed_chain(
+    neighbor: &mut Neighbor,
+    engine: &mut TestEngine,
+    entity: &str,
+    len: u64,
+    beside: &[OpId],
+) -> (Operation, OpId) {
+    let (valid, mut top) = write_on(HONEST, entity, 10, &[]);
+    receive(engine, &valid, HONEST);
+    for rank in 0..len {
+        let (op, id) = write_on(CAPTURED, entity, 100 + rank, &[top]);
+        neighbor.held.insert(id, compressed(&op, CAPTURED));
+        top = id;
+    }
+    let parents: Vec<OpId> = std::iter::once(top).chain(beside.iter().copied()).collect();
+    write_on(HONEST, entity, 900, &parents)
+}
+
+fn compressed(op: &Operation, seed: [u8; 32]) -> Frame {
+    let form = compress(&sealed(op, seed)).expect("compressible");
+    encode_compressed_frame(&form, 1_200).expect("tient")
+}
+
+/// Une seule file pour deux voisins, forme compressée, tampon de seize trames non vérifiées :
+/// l'un donne une chaîne de neuf, l'autre une nouvelle chaîne de douze toutes les cinq secondes,
+/// chacune sous une écriture qui attend aussi un parent pas encore reçu.
+#[test]
+fn a_compressed_chain_from_the_less_loaded_neighbor_enters() {
+    let other = LinkId(8);
+    let config = EngineConfig::default();
+    let mut engine = engine_with(MemStore::new(), base_registry(), config);
+    open_link(&mut engine, FROM);
+    open_link(&mut engine, other);
+    revoke(&mut engine);
+    let mut neighbor = Neighbor {
+        held: BTreeMap::new(),
+        queue: VecDeque::new(),
+    };
+    let (above, above_id) = compressed_chain(&mut neighbor, &mut engine, TRACK, 9, &[]);
+    let above = compressed(&above, HONEST);
+    let (_, late) = write_on(HONEST, OTHER, 90_000, &[]);
+    let start = NOW.0;
+    let (mut now, mut own_due, mut other_due, mut given) = (start, start, start, 0);
+    while engine.store().get(&above_id).expect("lecture").is_none() {
+        assert!(now - start < 600_000, "pas entrée en dix minutes");
+        if now >= other_due {
+            other_due = now + 5_000;
+            given += 1;
+            let entity = format!("/t1/c42/state/track/n{given}");
+            let (top, _) = compressed_chain(&mut neighbor, &mut engine, &entity, 12, &[late]);
+            let frame = encode_envelope_frame(&sealed(&top, HONEST), 400).expect("tient");
+            neighbor.queue.push_back((other, frame));
+        }
+        if now >= own_due {
+            own_due += 120_000;
+            neighbor.queue.push_back((FROM, above.clone()));
+        }
+        let event = if let Some((from, frame)) = neighbor.queue.pop_front() {
+            now += 100;
+            Event::FrameReceived {
+                peer: NodeId([0; 32]),
+                from,
+                frame,
+                now: host(UnixMillis(now)),
+            }
+        } else {
+            now += 100;
+            Event::Tick {
+                now: host(UnixMillis(now)),
+            }
+        };
+        let output = engine.handle(event).expect("événement");
+        let output = credited(&mut engine, output, now);
+        neighbor.answer(&output);
+    }
+}
+
+/// Huit voisins occupent les 96 places de retirées que plus rien n'attend ; la chaîne d'un
+/// neuvième entre quand même.
+#[test]
+fn cut_writes_that_nothing_waits_for_any_more_never_keep_a_chain_out() {
+    let mut config = EngineConfig::default();
+    // Cent écritures au même instant.
+    config.admission.verif_budget = None;
+    let mut engine = engine_with(MemStore::new(), base_registry(), config);
+    let (valid, valid_id) = write_on(HONEST, TRACK, 10, &[]);
+    receive(&mut engine, &valid, HONEST);
+    revoke(&mut engine);
+    let links: Vec<LinkId> = (20..28).map(LinkId).collect();
+    for link in &links {
+        open_link(&mut engine, *link);
+    }
+    for (rank, link) in (0..96).zip(links.iter().cycle()) {
+        let (cut, cut_id) = write_on(CAPTURED, TRACK, 100 + rank, &[valid_id]);
+        let (_, never) = write_on(CAPTURED, TRACK, 300 + rank, &[valid_id]);
+        let (waiting, _) = write_on(HONEST, TRACK, 500 + rank, &[cut_id, never]);
+        receive(&mut engine, &waiting, HONEST);
+        let output = receive_on(&mut engine, &cut, CAPTURED, *link);
+        assert_eq!(output.ingestions, [Ingestion::KeptAside(cut_id)]);
+    }
+    for second in 1..=1_200 {
+        let now = host(UnixMillis(NOW.0 + second * 1_000));
+        engine.handle(Event::Tick { now }).expect("tic");
+    }
+
+    let mut top = valid_id;
+    let chain: Vec<Operation> = (0..12)
+        .map(|rank| {
+            let (op, id) = write_on(CAPTURED, TRACK, 700 + rank, &[top]);
+            top = id;
+            op
+        })
+        .collect();
+    let (above, above_id) = write_on(HONEST, TRACK, 900, &[top]);
+    receive(&mut engine, &above, HONEST);
+    for op in chain.iter().rev() {
+        receive(&mut engine, op, CAPTURED);
+    }
+
+    assert!(engine.store().get(&above_id).expect("lecture").is_some());
 }
 
 /// Quatre retirées d'un voisin dont l'attente est abandonnée cèdent leur place à la chaîne d'un

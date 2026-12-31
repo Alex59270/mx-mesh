@@ -425,7 +425,9 @@ rustflags = [
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
-  l'assemblage et ne reçoit pas de réémission de garde.
+  l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
+  l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
+  quelle que soit la classe (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.

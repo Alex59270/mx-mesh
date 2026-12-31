@@ -20,13 +20,17 @@ use crate::pending::Pending;
 /// tiennent chacun une chaîne entière.
 const PLACES: usize = MAX_CUT_PARENTS.saturating_mul(8);
 
-/// En mode feuille, la mémoire ne permet qu'une chaîne.
+/// Places en mode feuille (`EngineConfig::leaf`, réglable dans toute classe) : une seule chaîne.
 const LEAF_PLACES: usize = MAX_CUT_PARENTS;
 
 /// Antichambre bornée ([`PLACES`], ou [`LEAF_PLACES`] en mode feuille), distincte des tampons
-/// d'attente, dans l'ordre d'arrivée, avec le voisin qui a donné chaque retirée. Pleine, elle ôte d'abord ce qu'aucune attente n'atteint ; sinon,
-/// chez le voisin qui en détient le plus, ce qui sert l'attente la plus récente, la dernière
-/// arrivée d'abord : la plus ancienne attente finit sa chaîne avant les suivantes.
+/// d'attente, dans l'ordre d'arrivée, avec le voisin qui a donné chaque retirée.
+///
+/// Pleine, elle ôte chez le voisin qui en détient le plus : d'abord ce qu'aucune attente
+/// n'atteint, puis ce qui sert l'attente la plus récente, la dernière arrivée d'abord. La plus
+/// ancienne attente finit ainsi sa chaîne avant les suivantes. Tant qu'aucun voisin n'en détient
+/// plus qu'une chaîne ([`MAX_CUT_PARENTS`]), ce qu'aucune attente n'atteint part d'abord, quel
+/// que soit le voisin.
 #[derive(Debug, Default)]
 pub(crate) struct Aside(Vec<(LinkId, VerifiedOp)>);
 
@@ -106,7 +110,8 @@ impl Aside {
         } else {
             self.0.iter().find(|(link, _)| load(*link) == heaviest)?.0
         };
-        let unreached = ranks.contains(&usize::MAX);
+        // Une retirée peut n'être atteinte par rien le temps que sa trame revienne.
+        let unreached = heaviest <= MAX_CUT_PARENTS && ranks.contains(&usize::MAX);
         self.0
             .iter()
             .zip(&ranks)

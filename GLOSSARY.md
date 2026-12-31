@@ -948,9 +948,10 @@ révocation (D-028, D-234). Sans rapport avec « retirer » un élément ou une 
 _À éviter_ : écriture supprimée, écriture révoquée
 
 **Antichambre** (`Aside`, `KeptAside`) :
-Places bornées en mémoire (12 en mode feuille, 96 sinon), distinctes des tampons d'attente et
-partagées entre les voisins, où une écriture retirée citée reste gardée à part : elle n'a pas de valeur publiée et n'entre au journal qu'avec une écriture qui en
-descend (D-234).
+Places bornées en mémoire, moins nombreuses en mode feuille (`docs/INTEGRATION.md`, « Mode
+feuille »), distinctes des tampons d'attente et partagées entre les voisins, où une écriture retirée
+citée reste gardée à part : elle n'a pas de valeur publiée et n'entre au journal qu'avec une
+écriture qui en descend (D-234).
 _À éviter_ : réserve (désigne ici l'étiquette de trame et le débit), tampon d'attente, quarantaine
 
 **Écriture bloquée** (`WriteBlocked`) :
