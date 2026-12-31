@@ -191,11 +191,56 @@ fn a_target_that_is_not_enrolled_is_refused() {
     for target in [9, ADMINS[1]] {
         let unknown = hex::encode(&revoked("t1", target, 7, 1).encode());
         let message = format!(
-            "F : la clé {} n'est pas enrôlée dans les droits : rien n'est signé",
+            "F : la clé {} n'est pas enrôlée dans les droits",
             hex::encode(&key(target).0)
         );
         assert_eq!(refusal(file_text(&[unknown])), message);
     }
+}
+
+#[test]
+fn adding_to_a_target_that_is_not_enrolled_says_nothing_was_signed() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    let refused = sign(&path, &rights, &revoked("t1", 9, 7, 1)).expect_err("refus");
+    let said = refused.to_string();
+    assert!(
+        said.ends_with("enrôlée dans les droits : rien n'est signé"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_missing_file_is_not_looked_for_in_the_configuration() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    let refused = read(&path, &rights).expect_err("refus");
+    let expected = format!(
+        "lecture de {path:?} impossible : fichier ou dossier introuvable ; vérifier le chemin et \
+         les droits du fichier"
+    );
+    assert_eq!(refused.to_string(), expected);
+}
+
+#[test]
+fn what_a_message_quotes_from_the_file_is_cut() {
+    let good = file_text(&[line(1)]);
+    let long = "a".repeat(1 << 19);
+    let theatre = good.replace("\"t1\"", &format!("\"{long}\""));
+    let field = format!("{good}{long} = 1\n");
+    for content in [theatre, field] {
+        let said = refusal(content);
+        assert!(said.ends_with('…'), "{}", said.len());
+        assert!(said.chars().count() < 250, "{}", said.len());
+    }
+    // Ni coupé ni suivi d'une marque tant qu'il tient dans la limite.
+    assert_eq!(cut(&"é".repeat(CITED)), "é".repeat(CITED));
+    assert_eq!(
+        cut(&"é".repeat(CITED + 1)),
+        format!("{}…", "é".repeat(CITED))
+    );
 }
 
 #[test]
@@ -320,7 +365,7 @@ fn a_refused_signature_leaves_the_file_as_it_was() {
 
 #[cfg(unix)]
 #[test]
-fn the_file_written_is_for_its_owner_and_replaces_a_link() {
+fn the_file_written_is_readable_by_all_and_replaces_a_link_and_a_leftover() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch();
     let rights = rights(&dir, 3);
@@ -328,10 +373,13 @@ fn the_file_written_is_for_its_owner_and_replaces_a_link() {
     let path = dir.0.join("lost.toml");
     fs::write(&target, file_text(&[line(1)])).expect("écriture");
     std::os::unix::fs::symlink(&target, &path).expect("lien");
+    let leftover = dir.0.join("lost.toml.new");
+    fs::write(&leftover, "reste").expect("écriture");
     sign(&path, &rights, &signature(2)).expect("seconde");
     let metadata = fs::symlink_metadata(&path).expect("fichier");
     assert!(metadata.is_file());
-    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o644);
+    assert!(!leftover.exists());
     let kept = fs::read_to_string(&target).expect("cible");
     assert_eq!(kept, file_text(&[line(1)]));
 }
@@ -345,6 +393,31 @@ fn a_file_that_cannot_be_read_is_not_replaced() {
         matches!(refused, RevokeError::File(FileError::NotAFile { .. })),
         "{refused:?}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_without_read_permission_is_not_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    let before = file_text(&[line(1)]);
+    fs::write(&path, &before).expect("écriture");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("mode");
+    // Un administrateur du système lit quand même : l'essai ne dirait rien.
+    if fs::read(&path).is_ok() {
+        return;
+    }
+    let refused = sign(&path, &rights, &signature(2)).expect_err("refus");
+    let denied = Cause(io::ErrorKind::PermissionDenied);
+    let expected = RevokeError::Unreadable {
+        path: path.clone(),
+        cause: denied,
+    };
+    assert_eq!(refused, expected);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("mode");
+    assert_eq!(fs::read_to_string(&path).expect("lecture"), before);
 }
 
 /// Le vrai disque, coupé à l'étape `cut` : l'écriture s'arrête à la moitié du contenu.
@@ -361,12 +434,12 @@ impl Cut {
 }
 
 impl Disk for Cut {
-    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+    fn write(&mut self, path: &Path, content: &[u8], mode: u32) -> io::Result<File> {
         if self.0 == "write" {
-            SystemDisk.write(path, &content[..content.len() / 2])?;
+            SystemDisk.write(path, &content[..content.len() / 2], mode)?;
         }
         self.at("write")?;
-        SystemDisk.write(path, content)
+        SystemDisk.write(path, content, mode)
     }
 
     fn sync(&mut self, file: &File) -> io::Result<()> {
@@ -400,6 +473,9 @@ fn a_write_cut_short_leaves_a_whole_file() {
             cause,
         };
         assert_eq!(refused, expected, "{step}");
+        let said = refused.to_string();
+        let advice = "; le fichier peut déjà porter la signature : le relire";
+        assert!(said.ends_with(advice), "{said}");
         let left = read(&path, &rights).expect(step);
         assert_eq!(left.signatures(), signatures, "{step}");
         sign(&path, &rights, &signature(3)).expect(step);

@@ -948,6 +948,10 @@ valides, les autres sont rejetées partout. Plusieurs révocations : le plus pet
 l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
 
+**Fichier d'exclusion** :
+Fichier qui porte une même révocation (même clé, même horizon de révocation), signée par un ou
+plusieurs administrateurs, une ligne chacun.
+
 **Écriture retirée** (`is_cut_write`) :
 Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation : jamais
 appliquée, et jamais citée par un nœud qui connaît la révocation (D-028, D-234). Sans rapport avec

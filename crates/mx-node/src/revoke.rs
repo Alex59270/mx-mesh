@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use matrix::mx_core::{Envelope, Hlc, PublicKey};
-use matrix::mx_registry::{RegistryError, DEFAULT_ADMIN_THRESHOLD};
+use matrix::mx_registry::RegistryError;
 use serde::{Deserialize, Serialize};
 
 use crate::cause::Cause;
@@ -52,29 +52,53 @@ pub(crate) enum RevokeError {
     File(#[from] FileError),
     #[error("{path:?} n'est pas un texte UTF-8")]
     NotText { path: PathBuf },
-    #[error("{path:?}, {fault}")]
+    #[error("{path:?}, {}", cut(.fault))]
     Syntax { path: PathBuf, fault: TomlFault },
     #[error("{path:?} : version {found} au lieu de {VERSION}")]
     Version { path: PathBuf, found: u64 },
-    #[error("{path:?} : {cause}")]
+    #[error("{path:?} : {}", cut(.cause))]
     Theatre { path: PathBuf, cause: RegistryError },
     #[error("{path:?} : `operations` est vide")]
     NoOperation { path: PathBuf },
-    #[error("{path:?} : opération {rank} : {fault}")]
+    #[error("{path:?} : opération {rank} : {}", cut(.fault))]
     Line {
         path: PathBuf,
         rank: OperationRank,
         fault: Box<LineFault>,
     },
     #[error(
-        "{path:?} : la clé {} n'est pas enrôlée dans les droits : rien n'est signé",
+        "{path:?} : la clé {} n'est pas enrôlée dans les droits{consequence}",
         hex::encode(&.key.0)
     )]
-    NotEnrolled { path: PathBuf, key: PublicKey },
+    NotEnrolled {
+        path: PathBuf,
+        key: PublicKey,
+        /// Vide à la lecture.
+        consequence: &'static str,
+    },
     #[error("{path:?} : cet administrateur a déjà signé : rien n'est ajouté")]
     AlreadySigned { path: PathBuf },
-    #[error("{path:?} : écriture impossible ({cause})")]
+    #[error(
+        "lecture de {path:?} impossible : {cause} ; vérifier le chemin et les droits du fichier"
+    )]
+    Unreadable { path: PathBuf, cause: Cause },
+    #[error(
+        "{path:?} : écriture impossible ({cause}) ; le fichier peut déjà porter la signature : le \
+         relire"
+    )]
     NotWritten { path: PathBuf, cause: Cause },
+}
+
+/// Caractères gardés de ce qu'un message cite du fichier.
+const CITED: usize = 200;
+
+fn cut(said: &impl core::fmt::Display) -> String {
+    let mut said = said.to_string();
+    if let Some((end, _)) = said.char_indices().nth(CITED) {
+        said.truncate(end);
+        said.push('…');
+    }
+    said
 }
 
 /// Ce que porte un fichier d'exclusion accepté.
@@ -137,17 +161,14 @@ fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation,
                     return Err(RevokeError::NotEnrolled {
                         path: path.to_owned(),
                         key,
+                        consequence: "",
                     });
                 }
                 accepted = Some(Revocation {
                     target: key,
                     horizon,
                     signers: vec![author],
-                    required: if rights.anchor().len() > DEFAULT_ADMIN_THRESHOLD {
-                        DEFAULT_ADMIN_THRESHOLD
-                    } else {
-                        1
-                    },
+                    required: registry.config().k_admin,
                 });
             }
             Some(first) => {
@@ -173,7 +194,13 @@ fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation,
 /// Les lignes du fichier, sa forme et son théâtre contrôlés.
 fn lines(path: &Path, rights: &Rights) -> Result<Vec<String>, RevokeError> {
     // Les droits du fichier ne comptent pas : chaque ligne est signée.
-    let bytes = files::read(path, TEXT_LIMIT)?;
+    let bytes = files::read(path, TEXT_LIMIT).map_err(|refused| match refused {
+        FileError::Read { path, kind } => RevokeError::Unreadable {
+            path,
+            cause: Cause(kind),
+        },
+        refused => refused.into(),
+    })?;
     let owned = || path.to_owned();
     let text = String::from_utf8(bytes).map_err(|_| RevokeError::NotText { path: owned() })?;
     let file: RevocationFile = toml::from_str(&text).map_err(|error| RevokeError::Syntax {
@@ -209,9 +236,9 @@ pub(crate) fn read(path: &Path, rights: &Rights) -> Result<Revocation, RevokeErr
 }
 
 /// Ajoute la signature `envelope` au fichier `path`, créé s'il n'existe pas, et rend ce qu'il
-/// porte alors. Le fichier est réécrit en entier, sans ses commentaires, lisible par son seul
-/// propriétaire sous Unix ; un lien symbolique est remplacé par un fichier, sa cible inchangée.
-/// Deux ajouts faits en même temps au même fichier ne sont pas protégés. `Ok` ne dit pas qu'il
+/// porte alors. Le fichier est réécrit en entier, sans ses commentaires ; sous Unix, il est créé en
+/// 0644, que l'umask de la machine peut encore restreindre. Un lien symbolique est remplacé par un fichier, sa
+/// cible inchangée, et un `<fichier>.new` déjà présent est remplacé. Deux ajouts faits en même temps au même fichier ne sont pas protégés. `Ok` ne dit pas qu'il
 /// porte assez de signatures.
 ///
 /// # Errors
@@ -233,10 +260,10 @@ fn sign_with(
     envelope: &Envelope,
 ) -> Result<Revocation, RevokeError> {
     let mut operations = match lines(path, rights) {
-        Err(RevokeError::File(FileError::Read {
-            kind: io::ErrorKind::NotFound,
+        Err(RevokeError::Unreadable {
+            cause: Cause(io::ErrorKind::NotFound),
             ..
-        })) => Vec::new(),
+        }) => Vec::new(),
         lines => lines?,
     };
     operations.push(hex::encode(&envelope.encode()));
@@ -248,6 +275,11 @@ fn sign_with(
                 path: path.to_owned(),
             }
         }
+        RevokeError::NotEnrolled { path, key, .. } => RevokeError::NotEnrolled {
+            path,
+            key,
+            consequence: " : rien n'est signé",
+        },
         refused => refused,
     })?;
     let file = RevocationFile {
@@ -257,7 +289,7 @@ fn sign_with(
     };
     toml::to_string_pretty(&file)
         .map_err(io::Error::other)
-        .and_then(|text| install(disk, path, text.as_bytes()))
+        .and_then(|text| install(disk, path, text.as_bytes(), 0o644))
         .map_err(|error| RevokeError::NotWritten {
             path: path.to_owned(),
             cause: Cause(error.kind()),

@@ -51,8 +51,9 @@ pub enum EpochFileError {
 
 /// Ce que l'écriture durable demande au système de fichiers.
 pub(crate) trait Disk: core::fmt::Debug + Send {
-    /// Crée `path`, à la place de ce qui s'y trouve, et y écrit `content`.
-    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File>;
+    /// Crée `path`, à la place de ce qui s'y trouve, et y écrit `content`. Sous Unix, `mode` est
+    /// demandé à la création : l'umask peut encore le restreindre.
+    fn write(&mut self, path: &Path, content: &[u8], mode: u32) -> io::Result<File>;
     fn sync(&mut self, file: &File) -> io::Result<()>;
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()>;
     fn sync_parent(&mut self, path: &Path) -> io::Result<()>;
@@ -62,13 +63,18 @@ pub(crate) trait Disk: core::fmt::Debug + Send {
 pub(crate) struct SystemDisk;
 
 impl Disk for SystemDisk {
-    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+    fn write(&mut self, path: &Path, content: &[u8], mode: u32) -> io::Result<File> {
         // Créé à neuf : un reste garderait son mode, et un lien symbolique serait suivi.
         match fs::remove_file(path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut file = owner_only().create_new(true).open(path)?;
+        let mut options = owner_only();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut file = options.create_new(true).open(path)?;
         file.write_all(content)?;
         Ok(file)
     }
@@ -205,9 +211,14 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Écrit `content` à `path` : à part, forcé sur le disque, renommé, puis le dossier forcé.
-pub(crate) fn install(disk: &mut dyn Disk, path: &Path, content: &[u8]) -> io::Result<()> {
+pub(crate) fn install(
+    disk: &mut dyn Disk,
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+) -> io::Result<()> {
     let new = beside(path, ".new");
-    let file = disk.write(&new, content)?;
+    let file = disk.write(&new, content, mode)?;
     disk.sync(&file)?;
     disk.rename(&new, path)?;
     disk.sync_parent(path)
@@ -283,7 +294,7 @@ pub(crate) fn reset(path: &Path, journal_exists: bool) -> Result<(), EpochFileEr
             Err(EpochFileError::NothingToRecover { path: path_buf() })
         }
         Stored::Absent | Stored::Damaged => {
-            install(&mut SystemDisk, path, encode(Epoch(0)).as_bytes()).map_err(|error| {
+            install(&mut SystemDisk, path, encode(Epoch(0)).as_bytes(), 0o600).map_err(|error| {
                 EpochFileError::Io {
                     path: path_buf(),
                     kind: error.kind(),
@@ -304,7 +315,13 @@ impl EpochStore for FileEpochStore {
         if self.issued.is_some_and(|issued| next <= issued) {
             return Err(EpochError::NotWritten);
         }
-        install(self.disk.as_mut(), &self.path, encode(next).as_bytes()).map_err(|error| {
+        install(
+            self.disk.as_mut(),
+            &self.path,
+            encode(next).as_bytes(),
+            0o600,
+        )
+        .map_err(|error| {
             self.failure = Some(error.kind());
             EpochError::NotWritten
         })?;

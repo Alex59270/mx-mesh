@@ -23,7 +23,7 @@ pub(crate) struct RightsFile {
     pub(crate) operations: Vec<String>,
 }
 
-/// Rang d'une opération dans le fichier des droits, à partir de 1.
+/// Rang d'une opération dans le fichier des droits ou dans un fichier d'exclusion, à partir de 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperationRank(pub usize);
 
@@ -33,7 +33,7 @@ impl core::fmt::Display for OperationRank {
     }
 }
 
-/// Pourquoi une opération du fichier des droits est refusée.
+/// Pourquoi une opération de l'un de ces fichiers est refusée.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OperationFault {
