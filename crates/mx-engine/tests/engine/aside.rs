@@ -196,6 +196,11 @@ fn a_thirteenth_cut_write_of_one_chain_has_no_place_and_nothing_is_stored() {
         ),
         "{seen:?}"
     );
+    // Douze retirées sur une absente : l'attente n'est pas rouverte.
+    let waits = seen
+        .iter()
+        .filter(|ingestion| matches!(ingestion, Ingestion::AwaitingParents { .. }));
+    assert_eq!(waits.count(), 1, "{seen:?}");
     assert_eq!(journal(&engine), vec![valid]);
 }
 
@@ -264,12 +269,13 @@ fn a_neighbor_that_floods_does_not_evict_the_cut_writes_of_another() {
 
 /// `from` donne une retirée de rang `rank`, citée par une écriture qui attend aussi un parent que
 /// personne n'envoie.
-fn fill(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) {
+fn fill(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) -> OpId {
     let (cut, cut_id) = write_at(CAPTURED, 200 + rank, &[valid]);
     let (_, never) = write_at(CAPTURED, 300 + rank, &[valid]);
     let (waiting, _) = write_at(HONEST, 400 + rank, &[cut_id, never]);
     receive(engine, &waiting, HONEST);
     receive_from(engine, &cut, CAPTURED, from);
+    cut_id
 }
 
 #[test]
@@ -297,6 +303,38 @@ fn a_full_aside_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
             Ingestion::Inserted(above_id)
         ]
     );
+}
+
+#[test]
+fn between_neighbors_holding_as_much_the_one_that_gives_loses_its_own_place() {
+    let (mut engine, valid) = informed();
+    let (other, third) = (LinkId(8), LinkId(9));
+    let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
+    let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
+    let (above, above_id) = write_at(HONEST, 900, &[first_id, second_id]);
+    receive(&mut engine, &above, HONEST);
+    receive_from(&mut engine, &first, CAPTURED, other);
+    let mut youngest_of_other = first_id;
+    for rank in 0..5 {
+        youngest_of_other = fill(&mut engine, valid, rank, other);
+    }
+    fill(&mut engine, valid, 5, third);
+    for rank in 6..11 {
+        fill(&mut engine, valid, rank, FROM);
+    }
+
+    let output = receive(&mut engine, &second, CAPTURED);
+    let (probe, probe_id) = write_at(HONEST, 950, &[youngest_of_other]);
+    let probed = receive(&mut engine, &probe, HONEST);
+
+    assert_eq!(
+        output.ingestions,
+        [
+            Ingestion::KeptAside(second_id),
+            Ingestion::Inserted(above_id)
+        ]
+    );
+    assert_eq!(probed.ingestions, [Ingestion::Inserted(probe_id)]);
 }
 
 #[test]
