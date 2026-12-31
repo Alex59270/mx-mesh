@@ -5,11 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::*;
 use crate::node::{builder, run};
-use matrix::mx_core::{Hlc, Millis, Operation, Priority, UnixMillis, VerifiedOp};
-use matrix::mx_crypto::{open, seal};
+use matrix::mx_core::{EntityName, Hlc, Millis, OpId, Operation, Priority, UnixMillis, VerifiedOp};
+use matrix::mx_crypto::{open, seal, Ed25519Signer};
 use matrix::mx_registry;
 use matrix::ports::Store;
 use matrix::{Action, EngineError, HostTime, Node, Notice};
+use mx_custody::StaticPolicy;
+use mx_engine::{encode_envelope_frame, Engine, EngineConfig, Event, LinkId, Uncommitted};
 use mx_store_redb::{RedbStore, ResetReport};
 
 /// Dossier propre à un test, supprimé à la fin.
@@ -412,7 +414,7 @@ fn a_revocation_and_the_removal_it_causes_are_on_disk_after_their_turn() {
         )
         .expect("opération");
         let envelope = seal(&revocation, &signer(0xad)).expect("scellement");
-        let frame = mx_engine::encode_envelope_frame(&envelope, 400).expect("tient");
+        let frame = encode_envelope_frame(&envelope, 400).expect("tient");
         wire.inbox.borrow_mut().push_back((neighbor(2), frame));
         node.step(at(now + 100)).expect("pas");
     }
@@ -486,4 +488,134 @@ fn a_cut_node_with_a_late_clock_is_ignored_until_its_neighbor_gives_back_what_it
 #[test]
 fn a_cut_node_with_a_late_clock_is_heard_at_once_when_the_lost_write_was_flash() {
     a_cut_node_with_a_late_clock(Priority::Flash, false);
+}
+
+/// Un moteur sur le journal de `scratch`, à qui l'on livre des trames sans jamais valider à sa
+/// place.
+struct Receiver(Engine<RedbStore, Ed25519Signer>);
+
+impl Receiver {
+    fn new(scratch: &Scratch) -> Self {
+        Self(Engine::new(
+            scratch.journal(),
+            signer(1),
+            registry(&[1, 2, 3]),
+            EngineConfig::default(),
+            StaticPolicy::unsecured(),
+        ))
+    }
+
+    /// Reçoit l'écriture de `seed` sur `entity`, datée `START + offset`, et rend son identifiant.
+    fn take(
+        &mut self,
+        seed: u8,
+        entity: EntityName,
+        offset: u64,
+        parents: &[OpId],
+        payload: Vec<u8>,
+    ) -> OpId {
+        let op = Operation::new(
+            entity,
+            parents.to_vec(),
+            Hlc::from_raw((START << 16) + offset),
+            key(seed),
+            // Une révocation n'est admise qu'en `Flash`.
+            Priority::Flash,
+            payload,
+        )
+        .expect("opération");
+        let envelope = seal(&op, &signer(seed)).expect("scellement");
+        let id = open(seal(&op, &signer(seed)).expect("scellement"))
+            .expect("ouverture")
+            .id();
+        let frame = encode_envelope_frame(&envelope, 400).expect("tient");
+        self.0
+            .handle(Event::FrameReceived {
+                from: LinkId(1),
+                peer: neighbor(2),
+                frame,
+                now: at(0),
+            })
+            .expect("réception");
+        id
+    }
+}
+
+/// Contenu canonique d'un ajout d'un octet à un ensemble : `[1, h'xx']` en CBOR.
+fn add(element: u8) -> Vec<u8> {
+    vec![0x82, 0x01, 0x41, element]
+}
+
+/// `V` et la révocation de la clé 3 validées, puis `X`, d'une clé honnête, sur une écriture
+/// retirée `W` : rend le nœud avant sa validation, et `(W, X)`.
+fn a_cut_parent_received_and_not_yet_committed(scratch: &Scratch) -> (Receiver, OpId, OpId) {
+    let entity: EntityName = "/t1/c42/state/set-track/a".parse().expect("nom");
+    let mut receiver = Receiver::new(scratch);
+    let valid = receiver.take(2, entity.clone(), 10, &[], add(b'v'));
+    let horizon = Hlc::from_raw((START << 16) + 50);
+    let (revoked, payload) = mx_registry::revocation("t1", &key(3), horizon).expect("révocation");
+    receiver.take(0xad, revoked, 60, &[], payload);
+    receiver.0.commit().expect("validation");
+
+    let cut_payload = add(b'w');
+    let cut = Operation::new(
+        entity.clone(),
+        vec![valid],
+        Hlc::from_raw((START << 16) + 100),
+        key(3),
+        Priority::Flash,
+        cut_payload.clone(),
+    )
+    .expect("opération");
+    let cut_id = open(seal(&cut, &signer(3)).expect("scellement"))
+        .expect("ouverture")
+        .id();
+    let above = receiver.take(2, entity.clone(), 900, &[cut_id], add(b'x'));
+    receiver.take(3, entity, 100, &[valid], cut_payload);
+    (receiver, cut_id, above)
+}
+
+fn holds(journal: &RedbStore, id: &OpId) -> bool {
+    journal.get(id).expect("lecture").is_some()
+}
+
+#[test]
+fn a_node_cut_before_the_commit_keeps_neither_the_cut_write_nor_its_child() {
+    let scratch = Scratch::new();
+    let (receiver, cut, above) = a_cut_parent_received_and_not_yet_committed(&scratch);
+    // Rien n'est à envoyer avant cette validation.
+    assert_eq!(receiver.0.uncommitted(), Uncommitted::State);
+    drop(receiver);
+
+    let journal = scratch.journal();
+    assert!(!holds(&journal, &cut) && !holds(&journal, &above));
+}
+
+#[test]
+fn a_ranged_cut_write_is_on_disk_with_its_child_and_never_published_after_a_restart() {
+    let scratch = Scratch::new();
+    let (mut receiver, cut, above) = a_cut_parent_received_and_not_yet_committed(&scratch);
+    receiver.0.commit().expect("validation");
+    drop(receiver);
+    {
+        let journal = scratch.journal();
+        assert!(holds(&journal, &cut) && holds(&journal, &above));
+    }
+
+    let host = Host::default();
+    let mut node = builder(1, &host, &Wire::alone(1))
+        .registry(registry(&[1, 2, 3]))
+        .store(scratch.journal())
+        .build()
+        .expect("nœud relancé");
+    node.step(at(1_000)).expect("pas");
+
+    // L'ensemble `{v, x}` : `w`, rangée au journal, n'y est pas.
+    assert_eq!(
+        host.published(),
+        [(
+            "/t1/c42/state/set-track/a".to_owned(),
+            vec![0x82, 0x41, b'v', 0x41, b'x']
+        )]
+    );
 }

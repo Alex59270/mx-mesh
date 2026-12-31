@@ -383,12 +383,7 @@ impl<K: PartialEq + Clone, V> Buffer<K, V> {
     /// Plein, évince la plus ancienne entrée du pair qui en détient le plus (`origin_of` donne le
     /// pair d'une entrée), l'entrée entrante comptée pour son pair ; à égalité, le pair
     /// entrant d'abord, sinon celui dont l'entrée est la plus ancienne.
-    fn insert_fair(
-        &mut self,
-        key: K,
-        value: V,
-        origin_of: fn(&V) -> LinkId,
-    ) -> InsertOutcome {
+    fn insert_fair(&mut self, key: K, value: V, origin_of: fn(&V) -> LinkId) -> InsertOutcome {
         let incoming = origin_of(&value);
         self.insert_evicting(key, value, |entries| {
             let mut loads: BTreeMap<LinkId, usize> = BTreeMap::new();
