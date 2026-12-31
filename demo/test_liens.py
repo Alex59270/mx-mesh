@@ -2,8 +2,10 @@
 
 import os
 import pathlib
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 LIENS = pathlib.Path(__file__).with_name("liens.sh")
@@ -94,6 +96,29 @@ class Gestes(unittest.TestCase):
         # Seul le bout sur `c` échoue ; les derniers liens réussissent.
         fait, journal = lancer("retablir", reponse="panne", sur="c")
         self.assertEqual((fait.returncode, len(journal)), (1, 8))
+
+    def test_aucun_fichier_temporaire_apres_une_interruption(self):
+        with tempfile.TemporaryDirectory() as dossier:
+            faux, pret = pathlib.Path(dossier, "docker"), pathlib.Path(dossier, "pret")
+            faux.write_text(
+                f'#!/bin/sh\n[ "$1" != run ] || {{ : >{pret}; exec sleep 30; }}\necho id\n'
+            )
+            faux.chmod(0o755)
+            tmp = pathlib.Path(dossier, "tmp")
+            tmp.mkdir()
+            env = dict(os.environ, PATH=f"{dossier}:{os.environ['PATH']}", TMPDIR=str(tmp))
+            script = subprocess.Popen(
+                ["sh", str(LIENS), "couper", "cd"],
+                env=env,
+                start_new_session=True,
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+            )
+            limite = time.monotonic() + 10
+            while not pret.exists() and time.monotonic() < limite:
+                time.sleep(0.05)
+            os.killpg(script.pid, signal.SIGINT)
+            script.wait(timeout=10)
+            self.assertEqual(os.listdir(tmp), [])
 
     def test_usage(self):
         for arguments in (["couper", "ac"], ["isoler", "z"], ["degrader", "cd", "x", "1"], []):

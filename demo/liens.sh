@@ -51,18 +51,19 @@ bout() {
     shift 2
     id=$(docker compose -p "$PROJET" -f compose.yml ps -q "$noeud")
     [ -n "$id" ] || { echo "le nœud $noeud ne tourne pas" >&2; return 1; }
-    erreur=$(mktemp)
     code=0
-    docker run --rm --init --pull never --label mx.demo=1 --label "$ETIQUETTE" --network "container:$id" --cap-drop ALL \
-        --cap-add NET_ADMIN --security-opt no-new-privileges --read-only mx-demo-liens \
-        sh -euc "$BOUT" bout "$ip" "$@" 2>"$erreur" || code=$?
-    if grep -q 'qdisc kind is unknown' "$erreur"; then
+    # L'erreur va dans une variable, sans fichier qu'une interruption laisserait ; la sortie passe.
+    { erreur=$(docker run --rm --init --pull never --label mx.demo=1 --label "$ETIQUETTE" \
+        --network "container:$id" --cap-drop ALL --cap-add NET_ADMIN \
+        --security-opt no-new-privileges --read-only mx-demo-liens \
+        sh -euc "$BOUT" bout "$ip" "$@" 2>&1 1>&3 3>&-) || code=$?; } 3>&1
+    case $erreur in
+    *'qdisc kind is unknown'*)
         echo "le noyau de cette machine n'a pas le module sch_netem (et n'a pas pu le charger) :" \
             "aucune coupure possible" >&2
-    else
-        cat "$erreur" >&2
-    fi
-    rm -f "$erreur"
+        ;;
+    ?*) echo "$erreur" >&2 ;;
+    esac
     [ $code -eq 0 ] || return 1
 }
 
@@ -117,7 +118,15 @@ retablir)
 nettoyer)
     # Un signal reçu pendant `docker run` peut laisser un conteneur créé, que `--rm` n'efface pas.
     restes=$(docker ps -aq --filter "label=$ETIQUETTE")
-    [ -z "$restes" ] || docker rm -f $restes >/dev/null
+    [ -n "$restes" ] || exit 0
+    erreur=$(docker rm -f $restes 2>&1 >/dev/null) || {
+        # Un conteneur que `--rm` efface déjà n'est pas un échec.
+        autres=$(printf '%s\n' "$erreur" | grep -v 'already in progress' || :)
+        [ -z "$autres" ] || {
+            echo "$autres" >&2
+            exit 1
+        }
+    }
     ;;
 etat)
     for l in $LIENS; do

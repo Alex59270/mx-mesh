@@ -159,10 +159,17 @@ pause() {
 # Un seul déroulé à la fois : deux se déferaient les liens. Le noyau lâche le verrou avec le
 # processus, même tué.
 verrouiller() {
-    [ -z "${verrou:-}" ] || return 0
-    verrou=/tmp/mx-demo.lock
-    [ -e $verrou ] || : >$verrou
-    exec 9<$verrou
+    [ -z "${verrouille:-}" ] || return 0
+    for outil in flock setsid; do
+        command -v $outil >/dev/null || {
+            echo "$outil introuvable : installer util-linux" >&2
+            exit 1
+        }
+    done
+    verrouille=1
+    verrou=${MX_DEMO_VERROU:-/tmp/mx-demo.lock}
+    [ -e "$verrou" ] || : >"$verrou"
+    exec 9<"$verrou"
     flock -n 9 || {
         echo "un autre scénario ou une autre mesure est déjà en cours : attendre sa fin" >&2
         exit 1
@@ -180,9 +187,12 @@ remettre() {
         rm -rf "$tmp"
     fi
     [ -z "${a_retablir:-}" ] && return
+    echo "remise en état des liens en cours, quelques secondes : patienter" >&2 || :
+    # `trap ''` ne protège pas `docker`, qui reprend SIGINT : dans une autre session, les signaux
+    # du terminal ne l'atteignent pas.
     r=0
-    sh liens.sh retablir || r=1
-    sh liens.sh nettoyer || :
+    setsid -w sh liens.sh retablir || r=1
+    setsid -w sh liens.sh nettoyer || :
     [ $r -eq 0 ] || {
         echo "ATTENTION : liens peut-être encore coupés. Si un nœud est arrêté, le redémarrer" \
             "d'abord (docker compose -p $PROJET -f demo/compose.yml start NOEUD), puis" \
@@ -194,9 +204,10 @@ remettre() {
 proteger() {
     verrouiller
     trap remettre EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+    # Ignorer d'abord : un second signal ne doit pas couper court à la sortie.
+    trap 'trap "" INT TERM HUP; exit 129' HUP
+    trap 'trap "" INT TERM HUP; exit 130' INT
+    trap 'trap "" INT TERM HUP; exit 143' TERM
 }
 
 # coupure CAS [SECONDES] [DELAI] : coupe, pose de chaque côté, prouve, rétablit, attend l'accord.
@@ -240,8 +251,9 @@ scenario() {
 mesurer_retour() {
     passages=${1:-10}
     cas "${2:-lien}"
-    tmp=$(mktemp -d)
+    # Le verrou d'abord : un refus ne laisse pas de dossier.
     proteger
+    tmp=$(mktemp -d)
     i=1
     while [ $i -le "$passages" ]; do
         # Durée au hasard : sinon le retour tombe toujours au même point du cycle des nœuds.
@@ -303,7 +315,14 @@ arreter() {
     # `down` ne retire pas les conteneurs brefs, que `restes` compte pourtant.
     sh liens.sh nettoyer
     dc down --volumes --remove-orphans --timeout 10
-    [ -z "$(restes)" ] || { echo "il reste des ressources du projet $PROJET" >&2; exit 1; }
+    # Un conteneur bref peut finir de s'effacer, ou naître d'un scénario encore en marche.
+    essais=0
+    while [ -n "$(restes)" ]; do
+        essais=$((essais + 1))
+        [ $essais -le 10 ] || { echo "il reste des ressources du projet $PROJET" >&2; exit 1; }
+        sleep 1
+        sh liens.sh nettoyer
+    done
     echo "conteneurs, réseaux et volumes effacés ; les images mx-demo-* restent"
 }
 

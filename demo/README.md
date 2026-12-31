@@ -18,9 +18,10 @@ exclusion d'un nœud, n'est montrée ici.
 
 ## Lancer, vérifier, arrêter
 
-Il faut Linux amd64, Docker et Docker Compose, le droit d'employer Docker (qui vaut un accès
-administrateur à la machine) et un accès réseau pour la première construction (images de base,
-paquets Python, dépendances Rust). Depuis la racine du dépôt :
+Il faut Linux amd64, Docker et Docker Compose, `flock` et `setsid` (paquet `util-linux`, pour les
+coupures), le droit d'employer Docker (qui vaut un accès administrateur à la machine) et un accès
+réseau pour la première construction (images de base, paquets Python, dépendances Rust). Depuis la
+racine du dépôt :
 
 ```sh
 sh demo/demo.sh lancer        # construit les images, crée les clés, démarre les dix conteneurs
@@ -83,8 +84,9 @@ sh demo/liens.sh retablir
 ```
 
 Ctrl+C, `SIGTERM` et `SIGHUP` pendant `coupure`, `scenario` ou `mesurer-retour` rétablissent les
-liens avant de sortir. Un `SIGKILL` ou l'arrêt de la machine ne le peuvent pas : `sh demo/liens.sh
-retablir`, ou `sh demo/demo.sh arreter`.
+liens avant de sortir. La remise en état dure quelques secondes et s'annonce à l'écran ; d'autres
+Ctrl+C pendant ce temps sont sans effet. Un `SIGKILL` ou l'arrêt de la machine ne le peuvent pas :
+`sh demo/liens.sh retablir`, ou `sh demo/demo.sh arreter`.
 
 `retablir` échoue tant qu'un nœud est arrêté (tué pendant une coupure, par exemple) : le redémarrer
 d'abord, ou tout effacer avec `arreter`.
