@@ -2,9 +2,9 @@
 
 > Statut : **normatif, format v1 gelé** (D-034, D-097). Référence : le tag `format-v1`, posé sur
 > le commit de fusion du gel (PR #142) ; le gel ne modifie aucun octet sur le fil.
-> Les versions d'opération et d'enveloppe valent 1 et sont figées : toute modification du fil est
-> une nouvelle version d'enveloppe, que le décodeur v1 refuse (§3, D-108). Ce document décrit ce
-> que fait le code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut
+> Les versions d'opération et d'enveloppe valent 1 et sont figées : toute modification de
+> l'opération ou de l'enveloppe est une nouvelle version d'enveloppe, que le décodeur v1 refuse
+> (§3, D-108) ; les trames (§11) ne sont pas figées (D-275). Ce document décrit ce que fait le code fusionné, octet par octet ; si le code et ce texte divergent, c'est un défaut
 > à signaler, pas une licence. Les mots DOIT, NE DOIT PAS et PEUT ont le sens de la RFC 2119.
 > Les `D-NNN` renvoient à [DECISIONS.md](DECISIONS.md), les `L-n` à [LIMITES.md](LIMITES.md).
 > Les exemples hexadécimaux de l'annexe A sont relus par un test
@@ -584,7 +584,8 @@ Le format v1 est **gelé** : la version d'opération (1, §2.3) et la version d'
 formes 0 à 5, contextes et fonction de hachage (§4), forme compressée (§5), règle de
 vérification (§6), borne de candidats (§7), contenus du registre (§9). Un octet d'une de ces
 règles qui change est une **nouvelle version**, jamais une modification de v1. Les trames (§11) ne
-sont pas figées (D-275).
+sont pas figées (D-275) ; le message signé de l'accusé de garde (`mx/v1/sig-custody`, §4) l'est,
+bien que cet accusé voyage dans une trame.
 
 - Un décodeur v1 juge la version d'abord et refuse toute version inconnue par
   `CodecError::UnsupportedVersion`, pour chacune des six formes, sans paniquer (D-108).

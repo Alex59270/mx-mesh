@@ -477,8 +477,8 @@ _À éviter_ : parent tronqué (la forme canonique garde l'`OpId` complet)
 **Format v1** :
 Format de l'opération et de l'enveloppe, gelé contre un budget de trame de 200 o (D-033, D-034,
 D-046, D-097) et maintenu en gel de travail (`v1-rc`) jusqu'au palier MVP T9a (D-130). Sa
-spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure du fil est une
-nouvelle version d'enveloppe (D-108).
+spécification normative est `docs/FORMAT.md` (D-095) ; une évolution majeure de l'opération ou de
+l'enveloppe est une nouvelle version d'enveloppe (D-108) ; les trames ne sont pas figées (D-275).
 
 ## Lien et transport
 
