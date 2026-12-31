@@ -49,6 +49,10 @@ const SCHEMA: SchemaVersion = SchemaVersion(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Arrival(pub u64);
 
+/// Taille d'un fichier, en octets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FileSize(pub u64);
+
 /// Journal sur disque, index en mémoire : chaque lecture vient d'un [`MemStore`] rempli à
 /// l'ouverture.
 ///
@@ -69,6 +73,8 @@ pub struct RedbStore {
     pending: Option<ResetReport>,
     /// Déclaré après `database` : relâché une fois la base fermée.
     lock: Option<File>,
+    /// Le fichier du journal, pour sa taille ; `None` sur un support sans fichier.
+    file: Option<File>,
 }
 
 impl RedbStore {
@@ -171,6 +177,34 @@ impl RedbStore {
         Ok((store, report))
     }
 
+    /// Nombre d'opérations que les lectures rendent, validées ou non. Une `obs` supplantée ou
+    /// enlevée n'en est plus.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.memory.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.memory.is_empty()
+    }
+
+    /// Taille du fichier du journal, telle que le système de fichiers la donne : `redb` la fait
+    /// grandir par paliers, ce qui n'est pas validé n'y est pas, et elle ne baisse pas forcément
+    /// après un retrait. Ce n'est ni la place occupée par les opérations, ni celle des autres
+    /// fichiers du journal.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Backend`] si le système ne la donne pas.
+    pub fn file_size(&self) -> Result<FileSize, StoreError> {
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| backend("journal sans fichier"))?;
+        Ok(FileSize(file.metadata().map_err(backend)?.len()))
+    }
+
     /// La remise à zéro que [`acknowledge_reset`](Self::acknowledge_reset) n'a pas encore
     /// confirmée : rendue après [`reset`](Self::reset) puis à chaque ouverture, même après un
     /// arrêt brutal.
@@ -224,6 +258,7 @@ impl RedbStore {
             .map_err(|error| redb::Error::from(redb::StorageError::from(error)))?;
         files::sync_parent(path)?;
         store.lock = Some(lock);
+        store.file = Some(File::open(path).map_err(files::io_error)?);
         Ok(store)
     }
 
@@ -257,6 +292,7 @@ impl RedbStore {
             failed: false,
             pending: None,
             lock: None,
+            file: None,
         };
         store.reload()?;
         Ok(store)
@@ -359,6 +395,7 @@ fn blank_beside(
     // Créé ici : `redb` laisserait à l'`umask` le choix de ses droits.
     let file = files::create_private(&new)?;
     let database = Database::builder()
+        .set_cache_size(gate::CACHE_BYTES)
         .create_with_backend(FileBackend::new(file))
         .map_err(redb::Error::from)?;
     initialise(&database, theatre, node)?;

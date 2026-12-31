@@ -5,7 +5,8 @@ l'adaptateur de transport. `AeadPskLink` chiffre avec des clés partagées, troi
 `XChaChaPskLink` fait de même pour un nœud sans stockage fiable ; `ExternalLink` laisse passer les
 trames d'un lien protégé ailleurs. `NoiseLink` est le mode `noise` avec un voisin :
 poignée de main `Noise_XX` (`Handshake`), trames de données de 25 o de surcoût, ouverture,
-remplacement et fermeture de la session de lien dits à l'hôte. Son répondeur ne garde aucun état
+remplacement, renouvellement et fermeture de la session de lien dits à l'hôte. La session est
+renouvelée toutes les 24 h (réglable), sans coupure pour le moteur. Son répondeur ne garde aucun état
 par demande. Une session de lien qu'aucune trame n'a prouvée peut être fermée ; une trame
 illisible après un silence fait émettre une nouvelle demande ; la session remplacée reste lisible
 un temps borné.
@@ -18,7 +19,7 @@ erreur.
 locale. **Pas essayé** : une vraie radio, une petite carte. Aucun mode n'est donc choisi par défaut,
 `noise` compris (D-240, D-256).
 
-Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255 et D-256 dans
+Sources : D-134, D-197, D-212, D-226, D-227, D-228, D-247, D-255, D-256 et D-268 dans
 [`docs/DECISIONS.md`](../../docs/DECISIONS.md), place du crate dans
 [`docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md), comportement dans la rustdoc.
 
@@ -84,12 +85,9 @@ Pour la poignée de main, l'aléa fourni par `Entropy` ne doit jamais se répét
 compris. La clé X25519 du lien est attestée par la clé du nœud, sans expiration : si elle est
 volée, l'identité est à révoquer.
 
-`snow` 0.10.3 n'efface aucune des clés qu'il garde : clé X25519 de longue durée, clé éphémère,
-clé de chaînage, clés de transport. `NoiseIdentity::new` et chaque état de poignée de main
-construit (demande, réponse, troisième message essayé) laissent en mémoire une copie de la clé
-X25519 de longue durée. La feature `zeroize` d'`aes-gcm` efface le programme de clés AES et la clé
-GHASH que `snow` fait reconstruire à chaque chiffrement ou déchiffrement, pas la clé de 32 o qu'il
-conserve.
+Le lien efface les clés de transport que détient son chiffre, mais `snow` laisse en mémoire des
+copies qui suffisent à les recalculer : cet effacement ne protège pas de qui lit la mémoire. Ce qui
+est effacé, quand, et ce qui reste : [`docs/SECURITE.md`](../../docs/SECURITE.md).
 
 Vecteurs de référence : `python crates/mx-crypto-link/vecteurs/aead_psk.py` et
 `python crates/mx-crypto-link/vecteurs/noise_xx.py`.

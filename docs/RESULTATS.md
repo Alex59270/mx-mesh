@@ -5887,6 +5887,135 @@ carte). « Avant » : `02fe1407`.
 | pic de pile, essai de profondeur (o) | 19 348 | 19 380 | +32 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
 
+## Taille du journal et cache de `redb` à 16 Mio (#546, 2026-12-30)
+
+### Verdict
+
+Le cache de `redb` passe de 1 Gio, sa valeur par défaut, à 16 Mio. À 100 000 opérations, la mémoire
+du tas après réouverture passe de 127 à 114 Mo, la réouverture de 806 à 843 ms en médiane (+4,6 %)
+et le débit de remplissage de 12 200 à 11 000 op/s (-10 %) ; dans une première série, ce débit était
+au contraire en hausse de 12 %. À 10 000 opérations, le fichier (4,5 Mo) tient dans 16 Mio : la
+mémoire est la même à l'octet près, et les écarts de temps sont du bruit. Octets écrits et taille
+du fichier sont identiques.
+
+### Conditions
+
+- « Avant » : `ac32df63` ; « après » : le même code avec `set_cache_size` à 16 Mio. Même banc
+  (`tools/mesure-alloc journal`), binaires alternés.
+- PC (Xeon E3-1505M v6, 16 Gio), Linux 7.0, `ext4` sur SSD SATA, `rustc` 1.101.0, profil `release`,
+  `nice 19`.
+  **Machine partagée** : charge à une minute de 2,9 au départ et 3,8 à la fin.
+  **Raspberry Pi et carte SD : non mesurés**, effet du cache réduit compris.
+- `state` de 100 o, chaînés, à tour de rôle sur 1 000 entités. Remplissage de N opérations par
+  validations de 100 lignes, puis 1 000 validations d'une ligne. La réouverture porte donc
+  N + 1 000 opérations.
+- 10 passes d'écriture, chacune son processus ; 30 réouvertures, chacune son processus, cache du
+  système chaud. p99 d'une réouverture ou d'un débit sur si peu de passes : c'est le pire.
+- Mémoire : pic et reste du tas comptés par l'allocateur du banc ; « RSS » : ce que l'ouverture
+  ajoute à `VmRSS`. Le journal en mémoire (`MemStore`) n'a ni fichier ni réouverture.
+
+### Écriture
+
+Médiane des 10 passes, puis la pire entre parenthèses. « Validation » : p50 et p99 de chaque passe.
+
+| N | journal | débit (op/s) | octets écrits/op, lots de 100 | validation d'un lot, p50 / p99 (ms) | validation d'une ligne, p50 / p99 (ms) | octets écrits par ligne seule |
+|---:|---|---:|---:|---:|---:|---:|
+| 10 000 | avant, 1 Gio | 11 978 (8 180) | 693 | 7,1 / 15,7 (53) | 4,14 / 8,2 (57) | 40 964 |
+| 10 000 | après, 16 Mio | 12 658 (9 440) | 693 | 6,5 / 20,0 (91) | 4,11 / 8,4 (50) | 40 964 |
+| 10 000 | en mémoire | 357 000 (346 000) | 0 | - | - | 0 |
+| 100 000 | avant, 1 Gio | 12 212 (7 070) | 705 | 6,6 / 15,1 (61) | 4,13 / 27,8 (155) | 40 964 |
+| 100 000 | après, 16 Mio | 11 014 (8 228) | 705 | 6,6 / 29,1 (107) | 4,11 / 12,9 (69) | 40 964 |
+| 100 000 | en mémoire | 319 000 à 344 000 (212 000) | 0 | - | - | 0 |
+
+Les p99 changent de sens d'un cas à l'autre et d'une série à l'autre : ils ne départagent pas les
+deux réglages.
+
+### Réouverture et mémoire
+
+| N | journal | réouverture p50 / p99 (ms) | tas après réouverture (Mo) | pic à la réouverture (Mo) | RSS ajoutée (Mo) | tas après remplissage (Mo) |
+|---:|---|---:|---:|---:|---:|---:|
+| 10 000 | avant | 140 / 166 | 14,9 | 14,9 | 17,1 | 13,3 |
+| 10 000 | après | 145 / 165 | 14,9 | 14,9 | 17,0 | 13,3 |
+| 10 000 | en mémoire | - | - | - | - | 10,2 |
+| 100 000 | avant | 806 / 1 276 | 127,4 | 127,4 | 134,6 | 117,2 |
+| 100 000 | après | 843 / 1 326 | 114,1 | 114,1 | 121,3 | 104,0 |
+| 100 000 | en mémoire | - | - | - | - | 86,7 |
+
+- Le fichier fermé fait 4,46 Mo à 11 000 opérations et 35,66 Mo à 101 000 (353 o par opération) ;
+  ouvert, voir « Taille du fichier par paliers ».
+- Tas par opération à 101 000, journal `redb` rouvert avec 16 Mio : 1 129 o. Journal en mémoire à
+  100 000 : 867 o.
+
+### Taille du fichier par paliers
+
+Le fichier ne grandit pas à proportion du journal : `redb` l'agrandit par paliers, et peut le
+réduire en se fermant. L'hôte d'un nœud en marche lit la taille du **fichier ouvert** (`file_size`).
+« Occupé » : blocs alloués sur `ext4` ; le reste du fichier est fait de trous, non réservés.
+
+Aux tailles d'une passe par point (`mesure-alloc journal ecrire`, même PC, 2026-12-31, code livré de
+`8ffcb348` ; N + 1 000 opérations) :
+
+| opérations | fichier fermé (Mo) | o par opération | fichier ouvert (Mo) | o par opération | ouvert, occupé (Mo) |
+|---:|---:|---:|---:|---:|---:|
+| 11 000 | 4,46 | 405 | 4,46 | 405 | 3,28 |
+| 51 000 | 17,83 | 350 | 17,83 | 350 | 15,17 |
+| 101 000 | 35,66 | 353 | 35,66 | 353 | 30,02 |
+| 151 000 | 70,03 | 464 | 71,31 | 472 | 44,89 |
+| 201 000 | 71,31 | 355 | 71,31 | 355 | 59,75 |
+| 251 000 | 74,60 | 297 | 142,61 | 568 | 74,60 |
+| 301 000 | 139,77 | 464 | 142,61 | 474 | 89,46 |
+| 401 000 | 142,61 | 356 | 142,61 | 356 | 119,17 |
+
+Paliers du fichier ouvert, taille lue après chaque validation jusqu'à 420 000 opérations, par
+validations de 100 lignes (`mesure-alloc journal paliers`) :
+
+| opérations | fichier ouvert (Mo) | o par opération | occupé (Mo) | o par opération, occupé |
+|---:|---:|---:|---:|---:|
+| 7 500 | 4,46 | 595 | 2,25 | 300 |
+| 15 000 | 8,92 | 594 | 4,48 | 298 |
+| 30 000 | 17,83 | 594 | 8,93 | 298 |
+| 60 000 | 35,66 | 594 | 17,84 | 297 |
+| 120 000 | 71,31 | 594 | 35,68 | 297 |
+| 240 000 | 142,61 | 594 | 71,34 | 297 |
+| 420 000 (fin, sans nouveau palier) | 142,61 | 340 | 124,83 | 297 |
+
+- Par validations d'une ligne, jusqu'à 62 000 opérations, le fichier atteint aussi 595 o par
+  opération à un palier (28,21 Mo à 47 433), puis la validation suivante le ramène à 446 o
+  (21,16 Mo).
+- Redémarrage à 251 000 opérations (remplies par lots de 100) : 142,61 Mo ouvert, 74,62 Mo fermé et
+  rouvert, puis **149,23 Mo à la première validation** (595 o par opération) ; la place occupée
+  reste à 74,6 Mo. À 151 000, le fichier rouvert reste à 70,05 Mo après une validation.
+- Au-delà de 420 000 opérations : non mesuré.
+
+### Mémoire par opération
+
+Tas des passes du premier tableau ci-dessus, divisé par le nombre d'opérations ; journal `redb`,
+cache de 16 Mio.
+
+| opérations | rouvert (o) | pic à l'ouverture (o) |
+|---:|---:|---:|
+| 11 000 | 1 356 | 1 356 |
+| 51 000 | 1 266 | 1 266 |
+| 101 000 | 1 129 | 1 129 |
+| 151 000 | 1 214 | 1 309 |
+| 201 000 | 1 045 | 1 045 |
+| 251 000 | 1 280 | 1 501 |
+| 301 000 | 1 155 | 1 252 |
+| 401 000 | 1 000 | 1 000 |
+
+### Première série
+
+Cinq passes d'écriture, faite alors que des essais du dépôt tournaient à côté pendant une partie de
+la mesure (charge de 3,4 à 4,5) : réouverture à 100 000 opérations 769 ms avant et 812 ms après,
+débit 9 706 et 10 907 op/s ; à 10 000, 297 et 254 ms, 13 210 et 12 416 op/s. Mêmes mémoires.
+
+```sh
+cargo build --release --manifest-path tools/mesure-alloc/Cargo.toml
+# « avant » : le même binaire compilé sans l'appel à `set_cache_size` dans `mx-store-redb`.
+MX_DIR=<dossier sur le support à mesurer> MX_ECRITURES=10 \
+  sh -c 'bash scripts/mesures-546.sh avant=<binaire> apres=<binaire>'
+```
+
 ## Relance automatique sur un lien IP (#670, D-269, 2026-12-30)
 
 `main` : `ac32df63`. Méthode : la tête de la PR. Essais **simulés ou en boucle locale, jetables**

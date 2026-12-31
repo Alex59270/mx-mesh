@@ -19,6 +19,12 @@ const JOURNAL: &str = "MX_STORE_REDB_CHILD";
 const FIRST: &str = "MX_STORE_REDB_CHILD_FIRST";
 /// Écritures d'un fils que personne ne tue.
 const WRITES: u64 = 10_000;
+/// Tours toujours joués.
+const ROUNDS: u64 = 40;
+/// Morts exigées pendant l'écriture de la reprise.
+const RECOVERY_KILLS: u32 = 3;
+/// Tours au plus, quand les premiers n'ont pas donné ces morts.
+const MOST_ROUNDS: u64 = 400;
 
 fn operation(number: u64) -> VerifiedOp {
     let signer = Ed25519Signer::from_seed([1; 32]);
@@ -149,7 +155,9 @@ fn killed_after(path: &Path, first: u64, writes: usize, round: u64) -> Vec<u64> 
 /// Les tours pairs tuent pendant l'écriture ; les impairs visent l'ouverture qui suit, à un instant
 /// tiré au sort dans la durée qu'a prise la même reprise sur une copie. Le contrôle après un tour
 /// pair se fait sur cette copie : ouvrir le journal lui-même achèverait la reprise avant qu'on la
-/// coupe. Une mort « en pleine reprise » laisse un fichier changé et pas d'annonce d'ouverture.
+/// coupe. Une mort « en pleine reprise » laisse un fichier changé et pas d'annonce d'ouverture. Elle
+/// dépend de la charge de la machine : au-delà de `ROUNDS`, les tours continuent jusqu'à en avoir
+/// `RECOVERY_KILLS`, sans dépasser `MOST_ROUNDS`.
 #[test]
 fn a_killed_process_never_loses_a_committed_operation() {
     let scratch = Scratch::new();
@@ -157,7 +165,8 @@ fn a_killed_process_never_loses_a_committed_operation() {
     let mut numbers = Vec::new();
     let mut recovery = Duration::ZERO;
     let mut killed_in_recovery = 0;
-    for round in 0..40_u64 {
+    let mut round = 0;
+    while round < ROUNDS || (killed_in_recovery < RECOVERY_KILLS && round < MOST_ROUNDS) {
         let first = round * WRITES;
         if round % 2 == 0 {
             let writes = 1 + usize::try_from(round / 2 % 7).expect("nombre");
@@ -183,12 +192,14 @@ fn a_killed_process_never_loses_a_committed_operation() {
             numbers.extend(announced(&lines));
             check(&path, &numbers, round);
         }
+        round += 1;
     }
     // Sans cela, la machine aurait tué chaque fils avant la première écriture de la reprise, ou
     // après la fin de l'ouverture, et la reprise ne serait pas éprouvée.
     assert!(
-        killed_in_recovery >= 3,
-        "{killed_in_recovery} morts pendant l'écriture de la reprise"
+        killed_in_recovery >= RECOVERY_KILLS,
+        "{killed_in_recovery} morts pendant l'écriture de la reprise en {round} tours, \
+         {RECOVERY_KILLS} exigées"
     );
 }
 

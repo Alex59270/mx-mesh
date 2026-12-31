@@ -28,6 +28,32 @@ que mx fait, ce qui est reporté.
   servir à l'émission, et un tiers qui coupe la réception provoque des essais. Seul le retrait d'une
   clé garantit qu'elle ne sert plus. En XChaCha20-Poly1305, au-delà de 68 ouvertures sous une même
   clé, des trames enregistrées peuvent être acceptées de nouveau.
+- **Clés du mode `noise` en mémoire (`#474`).** Le lien donne à `snow` son propre chiffre AES-GCM :
+  la clé de 32 o de chaque sens est effacée quand le chiffre est détruit. C'est le cas, pour la
+  session de lien remplacée, au plus tard au premier `NoiseLink::poll` qui suit sa durée de
+  garde ; puis à la fermeture, à l'abandon d'une poignée de main non confirmée, à un second
+  remplacement et à la destruction du lien. Un hôte qui n'appelle plus le lien sans le détruire
+  garde ces clés. De même, un lien au compteur d'envoi épuisé (2^64 trames, théorique) ne mène
+  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction.
+  **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible par qui lit la
+  mémoire.** Constaté par essai sur x86-64 en `--release` : la clé de chaînage d'une poignée de
+  main a été retrouvée en mémoire, et une clé de transport recalculée à partir d'elle. Ce que
+  `snow` 0.10.3 et ses primitives laissent, d'après la lecture des sources ; hors ce qui vient
+  d'être dit, rien de cette liste n'a été essayé :
+  - la clé de chaînage de chaque poignée de main, dont les deux clés de transport se recalculent,
+    ainsi que la clé du dernier chiffrement de poignée de main et le condensé ;
+  - la clé X25519 de longue durée (une copie par identité et par poignée de main construite) et la
+    clé éphémère, qui, ensemble et avec les messages captés, permettent aussi ce calcul ;
+  - sur la pile, les clés de transport au moment de leur dérivation, les secrets X25519 partagés
+    (`HandshakeState::dh`) et les valeurs intermédiaires de HMAC.
+
+  Constaté aussi par essai sur x86-64 en `--release`, et non seulement à la dérivation : chaque
+  trame lue laisse aussi sur la pile la clé de réception, en morceaux, y compris après la
+  destruction du lien, jusqu'à la réécriture de cette zone. La cause exacte n'est pas établie. Ni
+  ARM ni petite carte n'ont été essayés.
+
+  Ces copies sont dans de la mémoire libérée ou sur la pile : elles restent jusqu'à leur
+  réécriture, sans durée connue.
 - **Reporté.** Le chiffrement de bout en bout de groupe face à un relais compromis et le
   chiffrement d'en-tête v2 (tranche 15, D-108).
 - **Statut.** Parade partielle en T8 : `AEAD-PSK`, `external` et `noise` livrés, `noise` sans essai
@@ -278,6 +304,12 @@ que mx fait, ce qui est reporté.
   (200 graines par cas, 12 pour 3 579 s) ; sous un brouillage qui fait échouer chaque tentative,
   les nœuds sont encore séparés après 48 h (108 essais sur 108). Un troisième message capturé et
   jamais reçu reste utilisable jusqu'à la session suivante ou au redémarrage.
+- **Renouvellement (D-268).** La session de lien est renouvelée toutes les 24 h (réglable). Sans
+  réponse du voisin, la clé en place sert sans limite de durée. Quelqu'un qui supprime sur le
+  réseau les seuls messages de poignée de main empêche donc le renouvellement aussi longtemps qu'il
+  agit : les données passent toujours, la session en place continue de servir et l'hôte n'en est pas
+  averti. La session remplacée reste lisible 10 s après la première trame de données de la
+  nouvelle, 5 min au plus, et rien n'est émis sous elle.
 - **Fuite du secret de réponse.** Elle ne livre pas les sessions déjà établies. Elle permet en
   revanche, sans la clé X25519 du voisin, de se faire passer pour lui auprès de ce nœud, jusqu'au
   remplacement du secret.
@@ -287,3 +319,16 @@ que mx fait, ce qui est reporté.
   garde (L-38).
 - **Statut.** Poignée de main et trames de données livrées (`#472`), essayées en simulation et sur
   des sockets UDP locales, ni sur radio ni sur petite carte.
+
+## M-16 : journal sans borne de quantité (L-35 ; D-054, D-221)
+
+- **Menace.** Un nœud autorisé, fautif ou capturé, écrit des `state`, des `_mx` ou des `obs` sous
+  des noms toujours neufs (`#583`) jusqu'à remplir la mémoire ou le disque de ses pairs, qui
+  s'arrêtent alors (D-220 pour le disque). La révocation de sa clé arrête ses écritures
+  suivantes, mais n'enlève pas du journal ses `state`.
+- **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
+  seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
+  d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
+- **Reporté.** Quotas et purge, après le MVP (D-054, D-221).
+- **Statut.** Risque accepté pour le MVP pour les `state` et `_mx` (D-221). La part des `obs` de
+  noms toujours neufs est ouverte, suivie par `#583` (`docs/LIMITES.md` L-35).

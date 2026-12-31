@@ -70,6 +70,18 @@ impl MemStore {
         Self::default()
     }
 
+    /// Nombre d'opérations que les lectures peuvent rendre : une `obs` supplantée ou enlevée par
+    /// [`Store::remove_obs`] n'en est plus.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ops.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty()
+    }
+
     fn obs_rank(&self, id: &OpId) -> Option<(Hlc, PublicKey, OpId)> {
         let op = self.ops.get(id)?.op();
         Some((op.hlc(), op.author(), *id))
