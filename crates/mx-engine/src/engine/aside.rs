@@ -29,11 +29,11 @@ const TURN: Millis = Millis(60_000);
 /// Antichambre bornée ([`PLACES`], ou [`LEAF_PLACES`] en mode feuille), distincte des tampons
 /// d'attente, dans l'ordre d'arrivée, avec le voisin qui a donné chaque retirée.
 ///
-/// Pleine et hors mode feuille, elle ôte chez le voisin qui en détient le plus : d'abord ce qu'aucune attente
-/// n'atteint, puis ce qui sert l'attente la plus récente, la dernière arrivée d'abord. La plus
-/// ancienne attente finit ainsi sa chaîne avant les suivantes. Tant qu'aucun voisin n'en détient
-/// plus qu'une chaîne ([`MAX_CUT_PARENTS`]), ce qu'aucune attente n'atteint part d'abord, quel
-/// que soit le voisin.
+/// Pleine et hors mode feuille, elle ôte chez le voisin qui en détient le plus : d'abord ce
+/// qu'aucune attente n'atteint, puis ce qui sert l'attente la plus récente, la dernière arrivée
+/// d'abord. La plus ancienne attente finit ainsi sa chaîne avant les suivantes. Tant qu'aucun
+/// voisin n'en détient plus qu'une chaîne ([`MAX_CUT_PARENTS`]), ce qu'aucune attente n'atteint
+/// part d'abord, quel que soit le voisin.
 ///
 /// En mode feuille, elle sert un voisin à la fois : ce qu'aucune attente n'atteint part d'abord,
 /// puis ce qui vient d'un autre voisin, puis ce qui sert l'attente la plus récente, la dernière
