@@ -5941,29 +5941,68 @@ deux réglages.
 | 100 000 | après | 843 / 1 326 | 114,1 | 114,1 | 121,3 | 104,0 |
 | 100 000 | en mémoire | - | - | - | - | 86,7 |
 
-- Le fichier fait 4,46 Mo à 11 000 opérations et 35,66 Mo à 101 000 (353 o par opération).
+- Le fichier fermé fait 4,46 Mo à 11 000 opérations et 35,66 Mo à 101 000 (353 o par opération) ;
+  ouvert, voir « Taille du fichier par paliers ».
 - Tas par opération à 101 000, journal `redb` rouvert avec 16 Mio : 1 129 o. Journal en mémoire à
   100 000 : 867 o.
 
 ### Taille du fichier par paliers
 
-Le fichier ne grandit pas à proportion du journal : `redb` l'agrandit par paliers. Une passe par
-taille (`mesure-alloc journal ecrire`, `8ffcb348`, même PC, 2026-12-31) ; chaque fichier porte
-N + 1 000 opérations.
+Le fichier ne grandit pas à proportion du journal : `redb` l'agrandit par paliers, et peut le
+réduire en se
+fermant. L'hôte d'un nœud en marche lit la taille du **fichier ouvert** (`file_size`).
+« Occupé » : blocs alloués sur `ext4` ; le reste du fichier est fait de trous, non réservés.
 
-| opérations | fichier (Mo) | octets par opération |
+Aux tailles d'une passe par point (`mesure-alloc journal ecrire`, même PC, 2026-12-31, code livré de
+`8ffcb348` ; N + 1 000 opérations) :
+
+| opérations | fichier fermé (Mo) | o par opération | fichier ouvert (Mo) | o par opération | ouvert, occupé (Mo) |
+|---:|---:|---:|---:|---:|---:|
+| 11 000 | 4,46 | 405 | 4,46 | 405 | 3,28 |
+| 51 000 | 17,83 | 350 | 17,83 | 350 | 15,17 |
+| 101 000 | 35,66 | 353 | 35,66 | 353 | 30,02 |
+| 151 000 | 70,03 | 464 | 71,31 | 472 | 44,89 |
+| 201 000 | 71,31 | 355 | 71,31 | 355 | 59,75 |
+| 251 000 | 74,60 | 297 | 142,61 | 568 | 74,60 |
+| 301 000 | 139,77 | 464 | 142,61 | 474 | 89,46 |
+| 401 000 | 142,61 | 356 | 142,61 | 356 | 119,17 |
+
+Paliers du fichier ouvert, taille lue après chaque validation jusqu'à 420 000 opérations, par
+validations de 100 lignes (`mesure-alloc journal paliers`) :
+
+| opérations | fichier ouvert (Mo) | o par opération | occupé (Mo) | o par opération, occupé |
+|---:|---:|---:|---:|---:|
+| 7 500 | 4,46 | 595 | 2,25 | 300 |
+| 15 000 | 8,92 | 594 | 4,48 | 298 |
+| 30 000 | 17,83 | 594 | 8,93 | 298 |
+| 60 000 | 35,66 | 594 | 17,84 | 297 |
+| 120 000 | 71,31 | 594 | 35,68 | 297 |
+| 240 000 | 142,61 | 594 | 71,34 | 297 |
+| 420 000 (fin, sans nouveau palier) | 142,61 | 340 | 124,83 | 297 |
+
+- Par validations d'une ligne, jusqu'à 62 000 opérations, le fichier atteint aussi 595 o par
+  opération à un palier (28,21 Mo à 47 433), puis la validation suivante le ramène à 446 o
+  (21,16 Mo).
+- Redémarrage à 251 000 opérations (remplies par lots de 100) : 142,61 Mo ouvert, 74,62 Mo fermé et
+  rouvert, puis **149,23 Mo à la première validation** (595 o par opération) ; la place occupée
+  reste à 74,6 Mo. À 151 000, le fichier rouvert reste à 70,05 Mo après une validation.
+- Au-delà de 420 000 opérations : non mesuré.
+
+### Mémoire par opération
+
+Tas des passes du premier tableau ci-dessus, divisé par le nombre d'opérations ; journal `redb`,
+cache de 16 Mio.
+
+| opérations | rouvert (o) | pic à l'ouverture (o) |
 |---:|---:|---:|
-| 11 000 | 4,46 | 405 |
-| 51 000 | 17,83 | 350 |
-| 101 000 | 35,66 | 353 |
-| 151 000 | 70,03 | 464 |
-| 201 000 | 71,31 | 355 |
-| 251 000 | 74,60 | 297 |
-| 301 000 | 139,77 | 464 |
-| 401 000 | 142,61 | 356 |
-
-Entre 251 000 et 301 000 opérations, le fichier passe de 75 à 140 Mo. Seules ces tailles ont été
-relevées : un rapport plus haut entre deux d'entre elles, ou au-delà, n'est pas exclu.
+| 11 000 | 1 356 | 1 356 |
+| 51 000 | 1 266 | 1 266 |
+| 101 000 | 1 129 | 1 129 |
+| 151 000 | 1 214 | 1 309 |
+| 201 000 | 1 045 | 1 045 |
+| 251 000 | 1 280 | 1 501 |
+| 301 000 | 1 155 | 1 252 |
+| 401 000 | 1 000 | 1 000 |
 
 ### Première série
 

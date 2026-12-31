@@ -1,6 +1,7 @@
 //! Le journal à 10 000 et 100 000 opérations `state` : débit, octets écrits, réouverture et mémoire,
 //! sur `redb` et en mémoire. Une mesure par processus, pour que la mémoire lue soit la sienne.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::Instant;
 
@@ -85,10 +86,49 @@ fn fill(store: &mut impl Store, ops: &[VerifiedOp]) -> (f64, Vec<f64>) {
     (ms(start), commits)
 }
 
-/// `journal <ecrire|rouvrir|memoire> <opérations> <fichier>` ; rien n'est lu du fichier en mémoire.
+/// Taille du fichier, puis place qu'il occupe sur le support (un fichier peut avoir des trous).
+fn sizes(path: &Path) -> (u64, u64) {
+    let file = std::fs::metadata(path).expect("fichier");
+    (file.len(), file.blocks() * 512)
+}
+
+/// Remplit par lots de `batch` lignes et écrit chaque changement de taille du fichier ouvert, puis
+/// la taille après fermeture, après réouverture et après une validation de plus.
+fn steps(path: &Path, count: usize, batch: usize) {
+    let ops = operations(count + 1);
+    let (ops, last) = ops.split_at(count);
+    let mut store = journal(path);
+    let (mut size, mut written) = (0, 0);
+    for lot in ops.chunks(batch) {
+        for op in lot {
+            store.insert(op.clone()).expect("insertion");
+        }
+        store.commit().expect("validation");
+        written += lot.len();
+        let (now, blocks) = sizes(path);
+        if now != size {
+            size = now;
+            println!("PALIER lot={batch} ops={written} fichier={now} alloue={blocks}");
+        }
+    }
+    let show = |moment: &str| {
+        let (len, blocks) = sizes(path);
+        println!("FIN lot={batch} ops={written} {moment} fichier={len} alloue={blocks}");
+    };
+    show("ouvert");
+    drop(store);
+    show("ferme");
+    let mut store = journal(path);
+    show("rouvert");
+    store.insert(last[0].clone()).expect("insertion");
+    store.commit().expect("validation");
+    show("une_validation_de_plus");
+}
+
+/// `journal <ecrire|rouvrir|memoire|paliers> <opérations> <fichier>` ; rien n'est lu du fichier en mémoire.
 pub(crate) fn run(args: &[String]) {
     let [phase, count, path @ ..] = args else {
-        panic!("journal <ecrire|rouvrir|memoire> <opérations> [fichier]");
+        panic!("journal <ecrire|rouvrir|memoire|paliers> <opérations> [fichier] [lot]");
     };
     let count: usize = count.parse().expect("nombre d'opérations");
     match (phase.as_str(), path) {
@@ -113,11 +153,12 @@ pub(crate) fn run(args: &[String]) {
                 })
                 .collect();
             let single = (written_bytes() - wrote) / SINGLES as u64;
+            let (open, open_blocks) = sizes(Path::new(path));
             drop(store);
             println!(
                 "ECRIRE n={count} remplissage_ms={total:.0} ops_s={:.0} octets_op={} \
                  lot_p50={:.2} lot_p99={:.2} une_p50={:.2} une_p99={:.2} une_octets={single} \
-                 tas={held} pic={peak} fichier={}",
+                 tas={held} pic={peak} fichier={} ouvert={open} ouvert_alloue={open_blocks}",
                 count as f64 * 1_000.0 / total,
                 filled / count as u64,
                 percentile(&mut commits, 50),
@@ -143,6 +184,8 @@ pub(crate) fn run(args: &[String]) {
             );
             drop(store);
         }
+        ("paliers", [path]) => steps(Path::new(path), count, BATCH),
+        ("paliers", [path, batch]) => steps(Path::new(path), count, batch.parse().expect("lot")),
         ("memoire", []) => {
             let ops = operations(count);
             let before = crate::live();
@@ -156,6 +199,6 @@ pub(crate) fn run(args: &[String]) {
                 crate::peak() - before
             );
         }
-        _ => panic!("journal <ecrire|rouvrir|memoire> <opérations> [fichier]"),
+        _ => panic!("journal <ecrire|rouvrir|memoire|paliers> <opérations> [fichier] [lot]"),
     }
 }
