@@ -6884,12 +6884,12 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   alerte écrite plus de 8 s avant le retour ; reste ouvert pour les pertes).
 - **Conséquences** :
   - une réponse à la requête remplacée est ignorée ;
-  - sur un aller long, une session remplacée peut coûter un aller-retour de plus au rattrapage des
-    autres données : à 8 s d'aller, le pire des essais passe de 89,8 à 104,1 s pour le même voisin,
-    et une phase de 72,0 à 104,1 s ; aucune donnée n'est perdue
+  - sur un aller long, les sessions remplacées peuvent retarder le rattrapage des autres données :
+    à 8 s d'aller, le pire de douze phases passe de 89,8 à 104,1 s, et la plus touchée de 72,0 à
+    104,1 s, soit deux allers-retours ; aucune donnée n'est perdue
     (`alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut`) ;
   - restent à l'échange périodique : un voisin muet, un lien radio ou non déclaré (pas de relance),
     une requête encore en file quand l'alerte est écrite, et une alerte perdue hors coupure ;
   - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
-- **On y revient si** : une mesure montre un rattrapage des autres données plus long de plus d'un
-  aller-retour que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
+- **On y revient si** : une mesure montre un pire rattrapage des autres données plus long de plus
+  d'un aller-retour que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).

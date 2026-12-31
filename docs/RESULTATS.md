@@ -6158,3 +6158,57 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 
 La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
+## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
+
+`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien n'est
+mesuré sur un lien réel.
+
+### Alerte écrite 0,5 s avant la fin d'une coupure
+
+Deux moteurs, aller de 50 ms, sans perte, coupure sans `LinkDown`, voisin qui écrit chaque seconde,
+hôte qui tourne toutes les 100 ms, 60 phases. Délai de la fin de la coupure à l'arrivée
+(`cargo test -p mx-sim --test cut_alert`).
+
+| coupure | `main` pire (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 29,2 | 0,8 |
+| 20 s | 29,2 | 0,8 |
+
+### Aller long : les `state` d'une coupure de 20 s
+
+Deux moteurs, une alerte toutes les 2 ou 4 s après le retour, quatre rythmes du voisin, 12 phases.
+Pire délai du dernier `state` après le retour. Essai jetable, sauf la ligne gardée dans
+`mx-engine` (8 s, alerte toutes les 2 s, un rythme) : 89,8 → 104,1 s.
+
+| aller | `main` pire (s) | méthode (s) |
+|---:|---:|---:|
+| 1 s | 16 | 16 |
+| 5 s | 68 | 68 |
+| 8 s | 104 | 105 |
+
+Tous les `state` arrivent. Une phase prise à part peut perdre jusqu'à deux allers-retours.
+
+### Octets émis
+
+Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
+
+| cas | `main` (o) | méthode (o) |
+|---|---:|---:|
+| 24 h sans rien écrire | 396 762 | 396 762 |
+| 24 h, une `obs` toutes les 10 s, sans alerte | 1 920 228 | 1 920 228 |
+| 1 h, `obs` toutes les 1 s, alerte toutes les 10 s | 630 640 | 630 640 |
+| idem, coupure de 20 s toutes les 2 min | 666 318 | 665 104 (-0,2 %) |
+| 1 h, `obs` et alerte toutes les 10 s, mêmes coupures | 174 367 | 172 783 (-0,9 %) |
+| voisin hostile qui rejoue une opération, 1 h | 25 232 | 25 232 |
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte).
+
+| classe 0 | `main` | méthode | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 447 784 | 447 836 | +52 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+

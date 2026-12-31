@@ -562,10 +562,12 @@ fn write_alert(engine: &mut TestEngine, ms: u64) {
 fn messages(output: &Output) -> Vec<mx_ports::SyncMessage> {
     crate::link_restored::frames(output)
         .iter()
-        .flat_map(|frame| match mx_engine::decode_frame(frame).expect("trame") {
-            FrameBody::Composite(items) => items,
-            body => vec![body],
-        })
+        .flat_map(
+            |frame| match mx_engine::decode_frame(frame).expect("trame") {
+                FrameBody::Composite(items) => items,
+                body => vec![body],
+            },
+        )
         .filter_map(|body| match body {
             FrameBody::Sync(message) => Some(message),
             _ => None,
@@ -601,7 +603,12 @@ fn an_alert_received_since_the_unanswered_request_replaces_it() {
 #[test]
 fn a_routine_write_leaves_the_unanswered_request_to_be_sent_again() {
     let (mut engine, first) = unanswered();
-    write(&mut engine, "/t1/c42/obs/track/mine", Priority::Routine, 1_000);
+    write(
+        &mut engine,
+        "/t1/c42/obs/track/mine",
+        Priority::Routine,
+        1_000,
+    );
     let sent = messages(&receive(&mut engine, op(0), 3_000));
     let first: Vec<_> = first
         .iter()
@@ -654,7 +661,10 @@ fn a_replayed_alert_leaves_the_unanswered_request_to_be_sent_again() {
     let asked = requests(&restore(&mut engine, 1_100));
     let output = receive(&mut engine, alert(0), 4_500);
     assert!(
-        matches!(output.ingestions[..], [mx_engine::Ingestion::AlreadyPresent(_)]),
+        matches!(
+            output.ingestions[..],
+            [mx_engine::Ingestion::AlreadyPresent(_)]
+        ),
         "{output:?}"
     );
     assert_eq!(requests(&output), asked);
@@ -727,8 +737,8 @@ fn alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut(
         .map(|phase| states_of_the_cut_arrive_after(60_000 + phase * 700))
         .collect();
     println!("derniers state : {delays:?}");
-    // Sans la règle, le pire de ces phases est de 89,8 s ; une session remplacée coûte au plus un
-    // aller-retour de plus.
+    // Sans la règle, le pire de ces phases est de 89,8 s ; il ne doit pas s'allonger de plus d'un
+    // aller-retour.
     let worst = delays.iter().max().expect("douze phases");
     assert!(*worst <= 89_800 + 16_000, "{delays:?}");
 }
