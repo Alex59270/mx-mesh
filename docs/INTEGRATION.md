@@ -374,7 +374,8 @@ rustflags = [
   `link_restored` (§7).
   `Engine::set_link_auto_restore` l'ajoute à la réception sur un lien donné (lien IP ; coupée par
   défaut) : après un silence du voisin adapté à son rythme, et en renvoyant la requête restée sans
-  réponse au lieu d'en ouvrir une autre. La façade le règle par la nature du lien (§7).
+  réponse au lieu d'en ouvrir une autre, sauf si une alerte `Flash` a circulé depuis. La façade le
+  règle par la nature du lien (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -1289,13 +1290,15 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   que sa réponse arrive. Mesuré en simulation, aller de 5 s, les deux côtés appelant chaque
   seconde : rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui
   répète ralentit sans bloquer.
-- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269). Une
+- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269, D-271). Une
   opération que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au
   moins deux fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait
   l'appel, sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non
   remplacée. Quand la borne d'une relance par seconde a fait attendre celle-ci, une requête partie
   après la réception qui l'a demandée, dans une session à laquelle le voisin a déjà répondu, n'est
-  pas renvoyée : son échéance seule la renvoie. Un lien radio ou non déclaré n'a pas cette relance.
+  pas renvoyée : son échéance seule la renvoie. Dans les deux cas, si une alerte `Flash` a été
+  écrite ou reçue depuis que la requête a été faite, une session neuve la remplace (D-271). Un lien
+  radio ou non déclaré n'a pas cette relance.
   Une trame qui ne peut pas encore être vérifiée, faute d'une référence (nom, parent) ou de son
   auteur, ne compte pas comme entendue.
   **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
@@ -1303,9 +1306,8 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   - pour une seconde coupure proche de la première, la référence est encore l'écart de la
     première : la médiane du délai de reprise est plus longue que sans relance dans 10 cas sur 48
     (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
-  - la requête renvoyée est celle d'avant : une alerte `Flash` écrite après elle, pendant la
-    coupure, peut attendre l'échange périodique (simulé, coupure de 5 s : médiane 0,7 s, maximum
-    29,2 s ; de 20 s : 14,4 et 29,2 s ; jamais plus lent que sans relance) ;
+  - une alerte `Flash` peut encore attendre l'échange périodique : voisin muet ou lien radio (pas
+    de relance), alerte écrite alors que la requête est encore en file, alerte perdue hors coupure ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
   - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
     plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;

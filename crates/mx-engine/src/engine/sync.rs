@@ -81,6 +81,8 @@ struct Awaiting {
     floor: Option<Priority>,
     sent: Option<UnixMillis>,
     resends: u8,
+    // Une opération `Flash` est entrée au journal depuis la construction de la requête.
+    outdated: bool,
 }
 
 impl Awaiting {
@@ -285,7 +287,17 @@ impl SyncSchedule {
                 floor,
                 sent: None,
                 resends: 0,
+                outdated: false,
             });
+        }
+    }
+
+    /// Note qu'aucune des requêtes en attente ne dit plus toutes les opérations `Flash` du nœud.
+    pub(super) fn outdate_requests(&mut self) {
+        for sync in self.links.values_mut() {
+            if let Some(awaiting) = sync.awaiting.as_mut() {
+                awaiting.outdated = true;
+            }
         }
     }
 
@@ -607,7 +619,8 @@ impl<
     /// deux relances ferait sinon remplacer chaque requête avant sa réponse. Elle n'est pas
     /// renvoyée si elle est partie après la réception qui demande la relance, dans une session à
     /// laquelle le voisin a déjà répondu : sa réponse est attendue, le renvoi à l'échéance couvre
-    /// sa perte.
+    /// sa perte. Une requête partie est en revanche toujours remplacée, renvois épuisés ou non, si
+    /// une opération `Flash` est entrée au journal depuis sa construction.
     pub(super) fn reopen_sync(
         &mut self,
         link: LinkId,
@@ -618,7 +631,7 @@ impl<
         let heard = sync.as_ref().is_some_and(|sync| sync.heard);
         match (sync.and_then(|sync| sync.awaiting.as_mut()), demand) {
             (Some(awaiting), _) if awaiting.sent.is_none() => Ok(()),
-            (Some(awaiting), Demand::Reception { returned }) => {
+            (Some(awaiting), Demand::Reception { returned }) if !awaiting.outdated => {
                 let sent_since_the_return = returned
                     .zip(awaiting.sent)
                     .is_some_and(|(returned, sent)| sent > returned);
