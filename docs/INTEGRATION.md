@@ -1155,10 +1155,10 @@ pub fn run_tak_node<T: Transport>(
 tient dans aucun budget du nœud : le moteur la compare au plus grand, entre `transport.frame_bytes`
 et les `frame_budget` des voisins. Trop grande pour le budget d'un voisin, elle est admise et ne
 part pas sur ce lien ; **aucun avis ne le dit si un autre voisin peut la porter**, et
-`Notice::Action(NoLinkFits)` le dit si aucun ne le peut (§5, « Débit, budget et crédit »). Le contenu
-d'un objet TAK fait jusqu'à 179 o, auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des
-objets TAK valides ne passent pas**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des
-tests de l'adaptateur, identique sur tous les nœuds, si les liens la portent.
+`Notice::Action(NoLinkFits)` le dit si aucun ne le peut (§5, « Débit, budget et crédit »). Le
+contenu d'un objet TAK fait jusqu'à 179 o, auxquels s'ajoutent l'en-tête, le nom et la signature :
+**à 200 o, des objets TAK valides ne passent pas**. Réglez `frame_bytes = 1200`, la valeur de
+`mx-node` et des tests de l'adaptateur, identique sur tous les nœuds, si les liens la portent.
 
 **Un identifiant par serveur** : deux serveurs TAK différents demandent deux `ConnectionId` ; avec
 le même, rien ne passe de l'un à l'autre, sans avis (seul `status().publication.own_origin` monte

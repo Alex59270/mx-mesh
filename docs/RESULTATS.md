@@ -6241,5 +6241,5 @@ dans deux autres dossiers donne 446 632 et 446 404 o. Les 447 264 o, mesurés da
 n'ont pas été reproduits ici à l'octet près. Ne comparer que des mesures faites au même endroit.
 
 Refait après la fusion de `#703` dans `main` : 447 196 o à la base `f68497a9` comme à la tête
-(`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas (220 408 o)
-inchangés.
+(`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas
+(220 408 o) inchangés.
