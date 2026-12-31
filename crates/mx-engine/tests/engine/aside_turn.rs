@@ -313,3 +313,25 @@ fn a_single_cut_write_given_after_a_longer_chain_gets_the_next_turn() {
     assert_eq!(first, []);
     assert_eq!(second, [above]);
 }
+
+#[test]
+fn a_neighbor_that_gets_the_turn_while_holding_cut_writes_keeps_it_for_sixty_seconds() {
+    let (mut engine, valid) = cramped();
+    let stuck = Pile::endless(valid, 10, 100, FROM);
+    let next = Pile::new(valid, 7, 200, SECOND);
+    let other = Pile::new(valid, 7, 300, THIRD);
+    together(&mut engine, &[&stuck], 0);
+    for pile in [&next, &other] {
+        receive(&mut engine, &pile.above, HONEST);
+        give(&mut engine, &pile.cuts[0], CAPTURED, pile.from, 0);
+    }
+
+    // Le tour du premier a passé : le lien suivant le reçoit, à la réception d'un autre.
+    let early: Vec<Ingestion> = other.cuts[1..]
+        .iter()
+        .flat_map(|cut| give(&mut engine, cut, CAPTURED, other.from, 60_001))
+        .collect();
+
+    assert!(!early.contains(&Ingestion::Inserted(other.above_id)));
+    assert_eq!(together(&mut engine, &[&next], 60_001), [next.above_id]);
+}
