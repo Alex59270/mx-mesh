@@ -1,4 +1,3 @@
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -406,8 +405,8 @@ impl Responder<'_> {
         theirs: &[OpId],
     ) -> Result<(), StoreError> {
         let keys = self.view.keys_in(lower, count_of(digest), &mut self.work)?;
-        let theirs_set: BTreeSet<OpId> = theirs.iter().copied().collect();
-        let mine: BTreeSet<OpId> = keys.iter().map(|key| key.id).collect();
+        let theirs_set = mx_core::ordered::set(theirs.iter().copied());
+        let mine = mx_core::ordered::set(keys.iter().map(|key| key.id));
         let before = self.to_send.len();
         self.to_send.extend(
             keys.iter()

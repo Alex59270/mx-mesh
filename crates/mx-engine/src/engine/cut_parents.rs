@@ -55,7 +55,7 @@ impl CutCount {
         }
         let mut nodes = core::mem::take(&mut self.refused);
         nodes.extend(held.map(|op| (op.id(), Node::of(registry, op.op()))));
-        nodes.sort_unstable_by_key(|(id, _)| *id);
+        mx_core::ordered::sort_unstable_by_key(&mut nodes, |(id, _)| *id);
         Lineage(nodes).blocked()
     }
 

@@ -1777,7 +1777,7 @@ impl<
         let Some(bootstrap) = self.bootstraps.remove(&link) else {
             return Ok(());
         };
-        let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
+        let held_ids = mx_core::ordered::set(bootstrap.held_operation_ids());
         let held = bootstrap.into_held();
         if sync_registry {
             self.start_registry_sync(link, held_ids, held)?;
