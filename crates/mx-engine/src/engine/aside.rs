@@ -10,7 +10,7 @@ use mx_crdt::validate_payload;
 use mx_ports::{AccessPolicy, CustodyPolicy, Reconciler, Scheduler, Signer, Store, StoreError};
 use mx_registry::{Registry, RESERVED_CELL};
 
-use super::cut_parents::{climb, cut_parents_of, is_cut};
+use super::cut_parents::{is_cut, MAX_CUT_PARENTS};
 use super::{Engine, EngineError, Ingestion, LinkId, ParentCheck, Refusal, Uncommitted};
 use crate::frame::FrameBody;
 use crate::parents::ParentRequestEmission;
@@ -33,6 +33,8 @@ pub(crate) struct Under {
     pub(crate) missing: Vec<OpId>,
     /// Une écriture citée, au journal ou gardée, qui n'est pas de l'entité.
     pub(crate) foreign: Option<OpId>,
+    /// Retirées traversées, au journal ou gardées, chacune comptée une fois.
+    pub(crate) cut: usize,
 }
 
 impl Aside {
@@ -66,19 +68,19 @@ impl Aside {
             }
             count
         };
-        let mut at = None;
-        let mut heaviest = 0;
-        for (rank, (link, _)) in self.0.iter().enumerate() {
-            let count = load(*link);
-            if count > heaviest || (count == heaviest && *link == incoming) {
-                // À charge égale, la première de `incoming` passe devant, et le reste.
-                let held = at.and_then(|at: usize| self.0.get(at));
-                if count > heaviest || held.is_none_or(|(held, _)| *held != incoming) {
-                    at = Some(rank);
-                    heaviest = count;
-                }
-            }
+        let mut heaviest = load(incoming);
+        for (link, _) in &self.0 {
+            heaviest = heaviest.max(load(*link));
         }
+        let holds = self.0.iter().any(|(link, _)| *link == incoming);
+        let mine = holds && load(incoming) == heaviest;
+        let at = self.0.iter().position(|(link, _)| {
+            if mine {
+                *link == incoming
+            } else {
+                load(*link) == heaviest
+            }
+        });
         if let Some(at) = at {
             self.0.remove(at);
         }
@@ -139,24 +141,28 @@ impl Aside {
                 continue;
             }
             seen.push(id);
-            let kept = match store.get(&id)? {
-                Some(held) => {
-                    if held.op().id() != entity {
-                        under.foreign = Some(id);
-                    }
-                    continue;
-                }
+            let held = store.get(&id)?;
+            let kept = match &held {
+                Some(_) => None,
                 None => self.get(&id).filter(|kept| is_cut(registry, kept.op())),
             };
-            let Some(kept) = kept else {
+            let Some(op) = held.as_ref().or(kept).map(VerifiedOp::op) else {
                 under.missing.push(id);
                 continue;
             };
-            if kept.op().id() != entity {
+            if op.id() != entity {
                 under.foreign = Some(id);
+                continue;
             }
-            stack.push((id, true));
-            for parent in kept.op().parents().iter().rev() {
+            // La remontée s'arrête à une écriture qui n'est pas retirée.
+            if !is_cut(registry, op) {
+                continue;
+            }
+            under.cut = under.cut.saturating_add(1);
+            if kept.is_some() {
+                stack.push((id, true));
+            }
+            for parent in op.parents().iter().rev() {
                 stack.push((*parent, false));
             }
         }
@@ -265,11 +271,7 @@ impl<
             return Ok(ParentCheck::Foreign(foreign));
         }
         // Un voisin peut avoir donné plus de retirées qu'un nœud n'en redonne.
-        let too_many = climb(op.parents(), |id| match self.aside.get(id) {
-            Some(kept) if under.chain.contains(id) => Ok(Some(kept.op().parents().to_vec())),
-            _ => cut_parents_of(&self.store, &self.registry, id),
-        })?;
-        Ok(if too_many {
+        Ok(if under.cut > MAX_CUT_PARENTS {
             ParentCheck::TooManyCut
         } else {
             ParentCheck::Held {

@@ -15,7 +15,7 @@ use super::{Action, Engine, RESERVED_CELL};
 use crate::merge::{Effect, Target};
 
 /// Nombre d'écritures retirées au-delà duquel une écriture est bloquée.
-const MAX_CUT_PARENTS: usize = 12;
+pub(super) const MAX_CUT_PARENTS: usize = 12;
 
 /// Compte les écritures retirées d'une entité pendant qu'un recalcul les lit.
 #[derive(Debug)]
@@ -339,7 +339,7 @@ impl Retained {
 /// Remonte de `parents` à travers les écritures retirées, chacune comptée une fois.
 /// `cut_parents` rend les parents d'une écriture retirée, et `None` pour une autre, où la remontée
 /// s'arrête. Vrai, sans aller plus loin, dès que plus de [`MAX_CUT_PARENTS`] sont retirées.
-pub(super) fn climb<P: AsRef<[OpId]>, E>(
+fn climb<P: AsRef<[OpId]>, E>(
     parents: &[OpId],
     mut cut_parents: impl FnMut(&OpId) -> Result<Option<P>, E>,
 ) -> Result<bool, E> {
@@ -362,7 +362,7 @@ pub(super) fn climb<P: AsRef<[OpId]>, E>(
 }
 
 /// Les parents de l'écriture `id` du journal, si elle est retirée.
-pub(super) fn cut_parents_of<S: Store>(
+fn cut_parents_of<S: Store>(
     store: &S,
     registry: &Registry,
     id: &OpId,
