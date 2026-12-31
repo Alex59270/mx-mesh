@@ -204,12 +204,37 @@ fn twelve_cut_writes_are_given_and_thirteen_are_not() {
     assert!(given(&mut engine, &[above]).is_empty(), "bloquée");
 }
 
+/// Comme [`scene`], la révocation connue avant l'ouverture du lien, où le voisin n'a rien dit.
+fn scene_before_the_link(engine: &mut TestEngine) -> Vec<Written> {
+    let (_, valid) = write(engine, HONEST, 10, &[]);
+    let cut = write(engine, CAPTURED, 100, &[valid]);
+    write(engine, HONEST, 900, &[cut.1]);
+    revoke(engine);
+    engine
+        .handle(Event::LinkUp {
+            link: FROM,
+            now: host(NOW),
+        })
+        .expect("LinkUp");
+    vec![cut]
+}
+
 #[test]
 fn nothing_is_given_before_the_neighbor_said_its_registry() {
     let mut engine = node();
-    let (cut, _) = scene(&mut engine, 1);
+    let cut = scene_before_the_link(&mut engine);
 
     assert!(given(&mut engine, &cut).is_empty());
+}
+
+/// La première empreinte du voisin libère le lien de l'amorçage : elle est retenue quand même.
+#[test]
+fn the_registry_said_while_the_link_was_bootstrapping_counts() {
+    let mut engine = node();
+    let cut = scene_before_the_link(&mut engine);
+    hear(&mut engine, None);
+
+    assert_eq!(given(&mut engine, &cut), ids(&cut));
 }
 
 #[test]
@@ -327,18 +352,23 @@ fn a_revocation_of_the_same_frame_counts_for_the_next_request() {
     let (cut, _) = scene(&mut engine, 1);
     hear(&mut engine, None);
     let second = revocation_op(&key(HONEST), HORIZON, 3_000, Vec::new());
+    // Le voisin annonce le registre qui en résulte.
+    let mut other = node();
+    revoke(&mut other);
+    receive(&mut other, &second, ADMIN_SEED);
+    let after = own_fingerprint(&mut other);
 
     let sent = receive_together(
         &mut engine,
         vec![
             asking(&cut[0]),
             FrameBody::Envelope(sealed(&second, ADMIN_SEED)),
+            FrameBody::RegistryFingerprint(after),
             asking(&cut[0]),
         ],
     );
 
-    // Donnée avant, pas après : plus aucune écriture servie n'en descend, et le registre du
-    // voisin n'est plus le nôtre.
+    // Donnée avant, pas après : plus aucune écriture servie n'en descend.
     assert_eq!(
         sent.iter().filter(|op| **op == cut[0].0).count(),
         1,

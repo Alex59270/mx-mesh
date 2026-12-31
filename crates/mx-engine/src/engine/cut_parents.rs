@@ -234,7 +234,8 @@ pub(super) struct Retained {
     tick: u64,
     max_entities: usize,
     /// Les écritures retirées à redonner des entités demandées depuis le début de l'événement,
-    /// oubliées à chaque insertion et à chaque changement du registre.
+    /// oubliées à chaque insertion, seule voie par laquelle le registre change en cours
+    /// d'événement.
     given: Vec<(EntityName, Ids)>,
     /// La dernière entité servie dont les listes dépassent à elles seules la borne, jusqu'à la fin
     /// de l'événement.
@@ -256,7 +257,6 @@ impl Retained {
     /// À appeler à chaque changement du registre.
     pub(super) fn forget(&mut self) {
         self.entities.clear();
-        self.given.clear();
         self.ids = 0;
         self.oversized = None;
     }

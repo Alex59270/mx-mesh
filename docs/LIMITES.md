@@ -63,7 +63,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
-| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée n'atteint pas un nœud qui était coupé (D-028, D-138) | moyenne | nouvelle (`#486`, 2026-12-27) ; première partie livrée, ouverte, suivie par `#521` | 6 |
+| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée peut ne pas atteindre un nœud qui était coupé (D-234) | moyenne | nouvelle (`#486`, 2026-12-27) ; réduite, ouverte, suivie par `#521` | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
@@ -912,21 +912,21 @@ allongé (mesuré en simulation : 30 s après 45 s de coupure, 390 s après 10 m
 ## L-32 : après une révocation, une écriture honnête peut ne pas atteindre un nœud coupé (#486, #521)
 
 **Constat.** Un nœud écrit par-dessus une écriture que la révocation retire ensuite. Un nœud qui
-était coupé, et qui n'a jamais reçu l'écriture retirée, n'obtient jamais l'écriture honnête : son
-parent n'est plus redonné ni admis (D-028, D-138). **Conséquence.** Pour un opérateur : après une
-révocation, ce nœud peut garder une ancienne valeur alors que les autres en affichent une plus
-récente, sans alerte claire. Le nœud sait seulement qu'une trame attend des références. Simulé
-(S3, `docs/RESULTATS.md`, `#486`) : 11 graines sur 30 convergent depuis `#488` (13 avant ; sur 300
-graines, 103 contre 109, écart compatible avec le hasard) ; avant `#488`, 17 écritures honnêtes sur
-330 manquaient sur un nœud. Sans écriture posée sur une écriture retirée, les 30 graines convergent.
-Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en
-désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines
-convergent, et aucun nœud ne la publie là où plus aucun ne l'a. Aucune écriture d'après l'horizon
-ne reste visible à la fin. **Statut (2026-12-30) : ouverte, suivie par `#521`.** Première partie
-livrée : un nœud qui connaît la révocation ne cite plus d'écriture retirée ni bloquée, et ne met
-plus une écriture bloquée en file d'envoi ; ce qui y était déjà peut partir (D-234, D-252). Reste à
-faire : redonner et ranger l'écriture retirée dont dépend une écriture valide ; d'ici là, le cas
-ci-dessus demeure. `#521` bloque la tranche 9a ; d'ici là, la révocation se présente « garantie hors
+était coupé, et qui n'a jamais reçu l'écriture retirée, n'obtenait jamais l'écriture honnête : son
+parent n'était plus redonné ni admis (D-028, D-138). Simulé avant `#521` (S3, `docs/RESULTATS.md`,
+`#486`) : 11 graines sur 30 convergeaient. Depuis, l'écriture retirée est redonnée sur demande et
+rangée sans être appliquée (D-234) : les 30 graines de S3 convergent, et aucune écriture d'après
+l'horizon ne reste visible. **Des cas restent.** (1) Plus de 12 écritures retirées à traverser :
+l'écriture est bloquée, et l'hôte de ceux qui la détiennent est averti, pas celui à qui elle
+manque. (2) Tant que deux voisins n'ont pas le même registre, l'écriture attend, sans
+avertissement. (3) Un nœud feuille ne redonne pas l'écriture retirée d'un autre : seul voisin, il
+laisse sa propre écriture posée dessus en attente. (4) Une écriture posée sur une écriture qu'exclut
+une règle d'accès ou une expiration garde l'ancien défaut. **Non mesuré** : les séries sans perte,
+les longues piles et un nœud d'une version antérieure avec un nœud à jour. Cas voisin : une
+observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis
+que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud
+ne la publie là où plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`, ouverte.**
+`#521` bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie hors
 partition simultanée » (D-246).
 
 ---
