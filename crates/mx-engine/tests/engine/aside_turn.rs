@@ -262,7 +262,11 @@ fn a_served_neighbor_emptied_just_before_the_places_run_out_loses_its_turn() {
     }
     let (top, bottom) = served.cuts.split_at(1);
     let (early, late) = younger.cuts.split_at(5);
-    for (pile, cuts) in [(&served, top), (&older, &older.cuts[..6]), (&younger, early)] {
+    for (pile, cuts) in [
+        (&served, top),
+        (&older, &older.cuts[..6]),
+        (&younger, early),
+    ] {
         for cut in cuts {
             give(&mut engine, cut, CAPTURED, pile.from, 0);
         }

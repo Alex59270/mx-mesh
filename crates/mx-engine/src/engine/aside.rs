@@ -83,11 +83,7 @@ impl Aside {
         // Avant de garder `op` : un voisin servi qui n'a plus rien perd son tour, même s'il redonne.
         let served = leaf.map(|now| self.serve(from, now));
         self.kept.push((from, op));
-        let places = if leaf.is_some() {
-            LEAF_PLACES
-        } else {
-            PLACES
-        };
+        let places = if leaf.is_some() { LEAF_PLACES } else { PLACES };
         if self.kept.len() <= places {
             return true;
         }
@@ -154,7 +150,10 @@ impl Aside {
         let peer = if mine {
             incoming
         } else {
-            self.kept.iter().find(|(link, _)| load(*link) == heaviest)?.0
+            self.kept
+                .iter()
+                .find(|(link, _)| load(*link) == heaviest)?
+                .0
         };
         // Une retirée peut n'être atteinte par rien le temps que revienne la trame qui la cite.
         let unreached = heaviest <= MAX_CUT_PARENTS && ranks.contains(&usize::MAX);
