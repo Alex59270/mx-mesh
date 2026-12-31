@@ -222,6 +222,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use redb::backends::InMemoryBackend;
+    use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 
     use super::*;
 
@@ -265,6 +266,69 @@ mod tests {
         assert_eq!(syncs.load(Ordering::Relaxed), 0);
         gate.release().expect("rejeu");
         assert_eq!(syncs.load(Ordering::Relaxed), 2);
+    }
+
+    /// Support qui compte les lectures reçues.
+    #[derive(Debug)]
+    struct Reads {
+        inner: InMemoryBackend,
+        count: Arc<AtomicUsize>,
+    }
+
+    impl StorageBackend for Reads {
+        fn len(&self) -> Result<u64, BackendError> {
+            self.inner.len()
+        }
+        fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+            self.count.fetch_add(1, Ordering::Relaxed);
+            self.inner.read(offset, out)
+        }
+        fn set_len(&self, len: u64) -> Result<(), BackendError> {
+            self.inner.set_len(len)
+        }
+        fn sync_data(&self) -> Result<(), BackendError> {
+            self.inner.sync_data()
+        }
+        fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+            self.inner.write(offset, data)
+        }
+    }
+
+    /// Lectures du support au second parcours d'une table d'environ `mebibytes` Mio.
+    fn reads_of_a_second_scan(mebibytes: u64) -> usize {
+        const TABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("t");
+        let count = Arc::new(AtomicUsize::new(0));
+        let gate = Gate::over(Box::new(Reads {
+            inner: InMemoryBackend::new(),
+            count: count.clone(),
+        }));
+        let database = gate.database(false).expect("base");
+        gate.release().expect("rejeu");
+        let transaction = database.begin_write().expect("écriture");
+        {
+            let mut table = transaction.open_table(TABLE).expect("table");
+            for key in 0..mebibytes * 512 {
+                table.insert(key, [0; 2000].as_slice()).expect("ligne");
+            }
+        }
+        transaction.commit().expect("validation");
+        let scan = || {
+            let transaction = database.begin_read().expect("lecture");
+            let table = transaction.open_table(TABLE).expect("table");
+            for row in table.iter().expect("parcours") {
+                row.expect("ligne");
+            }
+        };
+        scan();
+        let first = count.load(Ordering::Relaxed);
+        scan();
+        count.load(Ordering::Relaxed) - first
+    }
+
+    #[test]
+    fn the_cache_holds_eight_mebibytes_of_rows_but_not_twenty_four() {
+        assert_eq!(reads_of_a_second_scan(8), 0);
+        assert_ne!(reads_of_a_second_scan(24), 0);
     }
 
     /// Support qui rend les erreurs `0` une à une, en partant de la dernière, puis réussit.
