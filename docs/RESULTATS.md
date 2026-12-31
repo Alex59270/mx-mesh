@@ -5997,3 +5997,16 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 
 La marge de Flash tombe à 2 736 o. Le firmware de mesure n'appelle pas
 `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
+
+## Recevoir une écriture retirée : classe 0 (#521, R1)
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine. Le pic avec
+12 écritures retirées reçues vient d'un firmware de mesure qui n'est pas dans le dépôt.
+
+| classe 0 | base `2b9a1b2c` | R1 | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 447 612 | 452 584 | +4 972 |
+| pic de pile, `20x12`, sans écriture retirée (o, plafond 24 576) | 22 444 | 22 484 | +40 |
+| pic de pile, `20x12`, 12 écritures retirées reçues (o) | 22 524 | 22 572 | +48 |
+
+La Flash dépasse de 2 584 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
