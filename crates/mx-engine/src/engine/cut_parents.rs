@@ -864,10 +864,10 @@ impl<
         let Some(held) = self.store.get(id)? else {
             return Ok(None);
         };
-        let entity = held.op().id();
-        if !has_lineage(entity) || !is_cut(&self.registry, held.op()) {
+        if !is_cut(&self.registry, held.op()) {
             return Ok(None);
         }
+        let entity = held.op().id();
         let at = match self
             .retained
             .given

@@ -402,6 +402,35 @@ fn a_request_for_several_cut_writes_of_one_entity_reads_its_history_once() {
     assert_eq!(reads.totals().2, 1);
 }
 
+/// Seules les écritures posées sur une retirée sont rejugées : le reste de l'historique n'est lu
+/// qu'une fois.
+#[test]
+fn a_long_valid_history_is_read_once_to_give_the_cut_write_above_it() {
+    let store = CountingStore::default();
+    let reads = Rc::clone(&store.reads);
+    let mut engine = engine_on(store);
+    let (_, mut top) = write(&mut engine, HONEST, 10, &[]);
+    for rank in 1..20 {
+        top = write(&mut engine, HONEST, 10 + rank, &[top]).1;
+    }
+    let cut = write(&mut engine, CAPTURED, 100, &[top]);
+    write(&mut engine, HONEST, 900, &[cut.1]);
+    open_link(&mut engine, FROM);
+    revoke(&mut engine);
+    hear(&mut engine, None);
+    reads.reset();
+
+    let request = ParentsRequest::new(vec![cut.1.prefix()], Vec::new()).expect("demande valide");
+    let frame = encode_parents_request_frame(&request, 400).expect("tient");
+    let actions = deliver(&mut engine, FROM, frame);
+
+    // Les 22 écritures de l'entité, puis celle demandée et celle du dessus. Lu avant tout
+    // décodage, qui relit le journal.
+    let read = reads.totals().0;
+    assert!(read <= 30, "{read}");
+    assert!(sent(&actions, engine.store()).contains(&cut.0));
+}
+
 #[test]
 fn a_cut_write_is_not_sent_with_a_local_write_above_it() {
     let mut engine = node();
