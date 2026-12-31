@@ -1,17 +1,18 @@
-use core::num::NonZeroUsize;
 use std::collections::{HashMap, VecDeque};
 
 use mx_core::{EntityName, Millis, NodeId, OpId, PublicKey, UnixMillis};
 use mx_crypto::Ed25519Signer;
 use mx_engine::{
-    decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, FrameBudget,
-    HostTime, Ingestion, LinkId, Output, ReleasedBytes, Uncommitted, DEFAULT_SYNC_PERIOD,
+    decode_frame, encode_frame_body, Action, Engine, EngineError, Event, FrameBody, HostTime,
+    Ingestion, LinkId, Output, ReleasedBytes, Uncommitted, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
     Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
     TransportError,
 };
 use mx_store_mem::MemStore;
+
+use crate::builder::NeighborSetting;
 
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
@@ -133,16 +134,6 @@ impl Notices {
     }
 }
 
-/// Réglages d'un voisin, donnés au moteur à l'assemblage.
-#[derive(Debug)]
-pub(crate) struct NeighborSetup {
-    pub(crate) id: NodeId,
-    pub(crate) relay: bool,
-    pub(crate) restore: bool,
-    pub(crate) budget: Option<FrameBudget>,
-    pub(crate) credit: Option<NonZeroUsize>,
-}
-
 /// Voisin déclaré et les trames reçues de lui que le moteur n'a pas encore.
 #[derive(Debug)]
 struct Neighbor {
@@ -220,26 +211,33 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         mut engine: NodeEngine<S>,
         adapter: A,
         transport: T,
-        neighbors: Vec<NeighborSetup>,
+        neighbors: Vec<NeighborSetting>,
         frame_bytes: usize,
         notices: Vec<Notice>,
     ) -> Self {
         let neighbors = (0..)
             .map(LinkId)
             .zip(neighbors)
-            .map(|(link, setup)| {
-                engine.set_link_flash_relay(link, setup.relay);
-                engine.set_link_auto_restore(link, setup.restore);
-                if let Some(budget) = setup.budget {
+            .map(|(link, setting)| {
+                let NeighborSetting {
+                    id,
+                    flash_relay,
+                    auto_restore,
+                    budget,
+                    credit,
+                } = setting;
+                engine.set_link_flash_relay(link, flash_relay);
+                engine.set_link_auto_restore(link, auto_restore);
+                if let Some(budget) = budget {
                     engine.set_link_frame_budget(link, budget);
                 }
-                if setup.credit.is_some() {
-                    engine.set_link_credit_frames(link, setup.credit);
+                if credit.is_some() {
+                    engine.set_link_credit_frames(link, credit);
                 }
                 Neighbor {
                     link,
-                    id: setup.id,
-                    credited: setup.credit.is_some(),
+                    id,
+                    credited: credit.is_some(),
                     queue: VecDeque::new(),
                     bytes: 0,
                     parts: VecDeque::new(),

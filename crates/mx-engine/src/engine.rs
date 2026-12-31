@@ -546,7 +546,9 @@ pub enum Event {
     /// faite par le premier `Tick` passé la seconde, à l'échéance qu'annonce
     /// [`Engine::next_deadline`] ; plusieurs demandes n'en font qu'une, et `LinkDown` l'oublie.
     /// Sans effet sur un lien jamais ouvert ou fermé. Rien ne confirme que le voisin a reçu quoi
-    /// que ce soit.
+    /// que ce soit. Pendant un amorçage, une empreinte que le budget du lien ne porte pas est
+    /// abandonnée sans erreur : [`EngineError::Frame`] sort au `Tick` qui atteint la relance
+    /// suivante de l'amorçage, [`EngineConfig::parents_retry_delay`] plus tard.
     LinkRestored {
         link: LinkId,
         now: HostTime,

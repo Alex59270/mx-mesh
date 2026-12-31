@@ -472,6 +472,58 @@ fn a_link_of_eight_seconds_one_way_still_catches_up_while_both_sides_write() {
     }
 }
 
+/// Aller de 50 ms, l'autre côté écrit chaque seconde, coupure de 62 à 67 s. A écrit une alerte
+/// `Flash` à 66,5 s, après avoir envoyé ou non une requête que la coupure a perdue. Rend le temps
+/// entre la fin de la coupure et l'arrivée de l'alerte chez B.
+fn alert_delay_after_a_cut(request_lost_in_the_cut: bool) -> u64 {
+    let mut pair = Delayed::new(50);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now }, 0, false);
+    }
+    let alert = "/t1/c42/obs/alert/x";
+    // Borne : 100 s de temps simulé.
+    for turn in 1..2_000_u64 {
+        let ms = turn * 50;
+        let cut = (62_000..67_000).contains(&ms);
+        if ms % 1_000 == 0 {
+            pair.write(1, "/t1/c42/obs/track/live", ms, cut);
+        }
+        if request_lost_in_the_cut && ms == 64_000 {
+            let now = after(ms);
+            pair.handle(0, Event::LinkRestored { link: LINK, now }, ms, cut);
+        }
+        if ms == 66_500 {
+            let write = LocalWrite {
+                entity: name(alert),
+                priority: Priority::Flash,
+                payload: vec![7; 40],
+            };
+            let now = after(ms);
+            pair.handle(0, Event::LocalWrite { write, now }, ms, cut);
+        }
+        pair.step(ms, cut);
+        if pair.nodes[1]
+            .store()
+            .latest_obs(&name(alert))
+            .expect("lu")
+            .is_some()
+        {
+            return ms - 67_000;
+        }
+    }
+    panic!("l'alerte n'est jamais arrivée");
+}
+
+#[test]
+fn an_alert_written_after_the_lost_request_waits_for_the_periodic_exchange() {
+    // Limite acceptée : la requête renvoyée telle quelle ne dit rien de l'alerte.
+    let delay = alert_delay_after_a_cut(true);
+    assert!((20_000..30_000).contains(&delay), "{delay} ms");
+    let delay = alert_delay_after_a_cut(false);
+    assert!(delay < 2_000, "{delay} ms");
+}
+
 /// Rejoue la même opération valide aux écarts de `cycle` pendant une heure ; `Tick` à chaque
 /// envoi. Rend le nombre de relances et les octets émis.
 fn replayed_for_an_hour(auto: bool, cycle: &[u64]) -> (usize, usize) {
@@ -505,18 +557,57 @@ fn a_hostile_neighbor_replaying_a_valid_operation_is_bounded() {
     let (restorations, with) = replayed_for_an_hour(true, &worst);
     println!("pire : {restorations} relances, {with} o contre {without} o");
     assert_eq!(quiet, 0);
-    assert_eq!(restorations, 720, "une toutes les 5 s");
+    assert_eq!(restorations, 720, "une toutes les 5 s en régime établi");
     // Moins de 60 o/s.
     assert!(with - without < 216_000, "{with} contre {without}");
+}
+
+/// Tous les cycles de trois écarts commençant par `first`, une heure chacun. Un cycle sans écart
+/// d'au moins 3 s est passé : aucun silence ne peut y relancer.
+fn no_cycle_starting_with_exceeds_the_worst(first: u64) {
     const STEPS: [u64; 5] = [100, 1_000, 3_000, 6_000, 24_000];
-    for a in STEPS {
-        for b in STEPS {
-            for c in STEPS {
-                let (restorations, _) = replayed_for_an_hour(true, &[a, b, c]);
-                assert!(restorations <= 720, "{a} {b} {c} : {restorations}");
+    for b in STEPS {
+        for c in STEPS {
+            if first.max(b).max(c) < 3_000 {
+                continue;
             }
+            let (restorations, _) = replayed_for_an_hour(true, &[first, b, c]);
+            assert!(restorations <= 720, "{first} {b} {c} : {restorations}");
         }
     }
+}
+
+// Un essai par premier écart : ils tournent en parallèle.
+#[test]
+fn replay_cycles_starting_at_100_ms_are_bounded() {
+    no_cycle_starting_with_exceeds_the_worst(100);
+}
+
+#[test]
+fn replay_cycles_starting_at_1_s_are_bounded() {
+    no_cycle_starting_with_exceeds_the_worst(1_000);
+}
+
+#[test]
+fn replay_cycles_starting_at_3_s_are_bounded() {
+    no_cycle_starting_with_exceeds_the_worst(3_000);
+}
+
+#[test]
+fn replay_cycles_starting_at_6_s_are_bounded() {
+    no_cycle_starting_with_exceeds_the_worst(6_000);
+}
+
+#[test]
+fn replay_cycles_starting_at_24_s_are_bounded() {
+    no_cycle_starting_with_exceeds_the_worst(24_000);
+}
+
+/// À l'ouverture du lien, deux relances peuvent se suivre à 3 s.
+#[test]
+fn the_opening_of_a_link_allows_restorations_closer_than_five_seconds() {
+    let seen = restorations(&[3_000, 6_000, 7_000, 8_000, 11_000]);
+    assert_eq!(seen, [true, true, false, false, true]);
 }
 
 #[test]

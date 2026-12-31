@@ -420,12 +420,14 @@ pas les autres.
 
 ### Liens déclarés IP
 
-`mx-node` déclare tous ses voisins en lien IP, sans réglage. Deux effets (D-195, D-260) :
+`mx-node` déclare tous ses voisins en lien IP, sans réglage. Deux effets (D-195, D-260, D-269) :
 
 - après un silence d'un voisin, sa première opération reçue relance l'échange avec lui, sans
   attendre l'échange périodique (30 s au plus) : silence d'au moins 3 s et d'au moins deux fois
-  ses deux derniers écarts d'une seconde ou plus. Le gain est plus faible sous pertes, presque nul
-  pour une seconde coupure proche de la première (chiffres dans `docs/RESULTATS.md`, `#670`) ;
+  le plus grand de ses deux derniers écarts d'une seconde ou plus. Une trame qui ne peut pas encore
+  être vérifiée ne compte pas. Le gain est plus faible sous pertes ; pour une seconde coupure proche
+  de la première, la médiane est même plus lente que sans relance dans 10 cas sur 48 (exemple : 6,0 s
+  sans, 18,1 s avec, pour un maximum plus bas ; `docs/RESULTATS.md`, `#670`) ;
 - une alerte `Flash` reçue d'un voisin repart aussitôt vers les autres. `mx-node` n'en écrit pas
   lui-même : cela vaut pour celles d'un autre programme de la chaîne. Sur un maillage à boucles,
   ou un transport qui route déjà, cela fait des doublons.

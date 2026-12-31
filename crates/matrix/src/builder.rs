@@ -11,7 +11,7 @@ use mx_store_mem::MemStore;
 
 use crate::config::FRAME_BYTES;
 use crate::identity;
-use crate::node::{NeighborSetup, Node, Notice};
+use crate::node::{Node, Notice};
 use crate::{FrameBudget, NodeConfig};
 
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
@@ -80,6 +80,18 @@ pub enum BuildError {
         #[source]
         cause: RegistryError,
     },
+}
+
+/// Réglages du lien d'un voisin déclaré.
+#[derive(Debug)]
+pub(crate) struct NeighborSetting {
+    pub(crate) id: NodeId,
+    pub(crate) flash_relay: bool,
+    pub(crate) auto_restore: bool,
+    /// Budget de trame du lien, à la place de celui du nœud.
+    pub(crate) budget: Option<FrameBudget>,
+    /// Trames de son budget admises en vol ; `None` : aucune borne.
+    pub(crate) credit: Option<NonZeroUsize>,
 }
 
 /// Nature du lien vers un voisin, déclarée par l'hôte : le [`Transport`] ne la dit pas. Elle
@@ -218,7 +230,8 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     /// après un silence d'au moins 3 s et d'au moins deux fois le plus grand de ses deux derniers
     /// écarts d'une seconde ou plus, relance l'échange avec lui comme
     /// [`Node::link_restored`], mais renvoie une requête restée sans réponse au lieu de la
-    /// remplacer. Cela ne dit pas que l'échange aboutit : sous pertes il peut se perdre.
+    /// remplacer. Une trame qui ne peut pas encore être vérifiée ne compte pas. Cela ne dit pas que
+    /// l'échange aboutit : sous pertes il peut se perdre.
     #[must_use]
     pub fn neighbor_over(mut self, neighbor: NodeId, kind: LinkKind) -> Self {
         self.neighbors.push((neighbor, Some(kind)));
@@ -276,31 +289,37 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
         let mut registry = self.registry.ok_or(BuildError::MissingRegistry)?;
         let path = self.config.identity().ok_or(BuildError::MissingIdentity)?;
         let signer = identity::read(path)?;
-        let mut neighbors: Vec<(NodeId, bool, bool)> = self
+        let mut neighbors: Vec<NeighborSetting> = self
             .neighbors
             .into_iter()
-            .map(|(neighbor, kind)| {
+            .map(|(id, kind)| {
                 let ip = match kind {
                     Some(LinkKind::Ip) => true,
                     Some(LinkKind::Radio) | None => false,
                 };
-                (neighbor, ip, ip)
+                NeighborSetting {
+                    id,
+                    flash_relay: ip,
+                    auto_restore: ip,
+                    budget: None,
+                    credit: None,
+                }
             })
             .collect();
-        for (index, (neighbor, ..)) in neighbors.iter().enumerate() {
-            if neighbors.iter().take(index).any(|(n, ..)| n == neighbor) {
-                return Err(BuildError::DuplicateNeighbor(*neighbor));
+        for (index, neighbor) in neighbors.iter().enumerate() {
+            if neighbors.iter().take(index).any(|n| n.id == neighbor.id) {
+                return Err(BuildError::DuplicateNeighbor(neighbor.id));
             }
         }
         for (id, forced) in self.forced_relays {
-            let (_, relay, _) = neighbors
+            let neighbor = neighbors
                 .iter_mut()
-                .find(|(n, ..)| *n == id)
+                .find(|n| n.id == id)
                 .ok_or(BuildError::UnknownNeighbor(id))?;
-            *relay = forced;
+            neighbor.flash_relay = forced;
         }
         let mut settings = self.frame_budgets.keys().chain(self.link_credits.keys());
-        if let Some(id) = settings.find(|id| !neighbors.iter().any(|(n, ..)| n == *id)) {
+        if let Some(id) = settings.find(|id| !neighbors.iter().any(|n| n.id == **id)) {
             return Err(BuildError::UnknownNeighbor(*id));
         }
         if let Some((&neighbor, &budget)) = self
@@ -310,16 +329,10 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
         {
             return Err(BuildError::FrameBudgetOutOfBounds { neighbor, budget });
         }
-        let neighbors: Vec<NeighborSetup> = neighbors
-            .into_iter()
-            .map(|(id, relay, restore)| NeighborSetup {
-                id,
-                relay,
-                restore,
-                budget: self.frame_budgets.get(&id).copied(),
-                credit: self.link_credits.get(&id).copied(),
-            })
-            .collect();
+        for neighbor in &mut neighbors {
+            neighbor.budget = self.frame_budgets.get(&neighbor.id).copied();
+            neighbor.credit = self.link_credits.get(&neighbor.id).copied();
+        }
         let notices = replay(&self.store, &mut registry)?;
         let mut config = self.config.engine();
         // La façade laisse au plus une trame différée par voisin : une place chacun, pour que le

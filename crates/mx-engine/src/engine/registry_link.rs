@@ -23,7 +23,8 @@ const RHYTHM_GAP: Millis = Millis(1_000);
 /// Envois de `_mx` séparés d'une seule période avant que l'attente ne double.
 const CLOSE_SENDS: u8 = 3;
 
-/// Suivi des empreintes `05` d'un lien ouvert.
+/// Suivi d'un lien ouvert : ses empreintes `05`, les relances de l'échange et le rythme auquel le
+/// voisin se fait entendre.
 #[derive(Debug)]
 pub(super) struct RegistryLink {
     // Dernière empreinte émise, annonce ou réponse ; à défaut, l'ouverture du lien.
