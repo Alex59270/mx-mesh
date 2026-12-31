@@ -6019,8 +6019,8 @@ MX_DIR=<dossier sur le support à mesurer> MX_ECRITURES=10 \
 ## Relance automatique sur un lien IP (#670, D-269, 2026-12-30)
 
 `main` : `ac32df63`. Méthode : la tête de la PR. Essais **simulés ou en boucle locale, jetables**
-(non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel. Les séries non datées du
-2026-12-31 précèdent l'exception faite à la relance reportée (`engins`, plus bas).
+(non gardés dans le dépôt) ; rien n'est mesuré sur un lien réel. Sauf celles datées du 2026-12-31,
+les séries précèdent l'exception faite à la relance reportée (`engins`, plus bas).
 
 ### Deux `mx-node` en boucle locale : reprise après 5 s de coupure
 
@@ -6082,8 +6082,9 @@ une session à laquelle le voisin a déjà répondu.
 
 Banc de l'exemple, temps simulé, fil à 384 kbit/s, latence de 20 ms, sans perte, coupure de
 10 min, 8 instants de coupure, médiane / pire. « avant » : la relance qui renvoie toujours la
-requête ; « sans relance » : variante jetable. Les octets varient d'environ 0,5 % d'un lancement à
-l'autre.
+requête ; « sans relance » : variante jetable. Les octets « vers le poste » sont ceux que les deux
+engins mettent sur le fil, en-têtes comptés, pendant les 300 s qui suivent la reprise ; ils varient
+d'environ 0,5 % d'un lancement à l'autre.
 
 | alertes | mesure | avant | sans relance | avec la règle |
 |---|---|---:|---:|---:|

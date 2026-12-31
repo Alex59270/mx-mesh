@@ -6811,7 +6811,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
 
-- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260
+- **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
 - **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
   une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
   et laisse 267 essais sur 4 320 sans reprise.
@@ -6852,7 +6853,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     0,5 s, la requête part avant la réception et le doublon reste ;
   - sous 5 à 10 % de pertes, sans appel, le rattrapage médian de la trace après 10 min est plus
     lent de 0,3 à 0,7 s, pour un pire égal ou meilleur (simulé) ;
-  - aucun format de trame ne change ; mémoire, pile et Flash sont à mesurer en classe 0.
+  - aucun format de trame ne change ; pour la mémoire, la pile et la Flash en classe 0, voir les
+    mesures de `docs/RESULTATS.md`.
 - **On y revient si** : les octets ajoutés dépassent 5 % du trafic d'un scénario mesuré, une alerte
   `Flash` d'un usage réel attend l'échange périodique après une coupure, ou quand `mx-link` (D-053)
   livre l'état des liens.

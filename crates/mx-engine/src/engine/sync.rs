@@ -605,8 +605,9 @@ impl<
     /// l'hôte ne l'a pas demandé, une requête partie et restée sans réponse est renvoyée au lieu
     /// d'être remplacée, tant qu'il lui reste des renvois : un aller plus long que l'écart entre
     /// deux relances ferait sinon remplacer chaque requête avant sa réponse. Elle n'est pas
-    /// renvoyée si la session avance et qu'elle est partie après la réception qui demande la
-    /// relance : sa réponse est attendue, le renvoi à l'échéance couvre sa perte.
+    /// renvoyée si elle est partie après la réception qui demande la relance, dans une session à
+    /// laquelle le voisin a déjà répondu : sa réponse est attendue, le renvoi à l'échéance couvre
+    /// sa perte.
     pub(super) fn reopen_sync(
         &mut self,
         link: LinkId,

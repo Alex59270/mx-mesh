@@ -8,8 +8,8 @@ use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
 use crate::link_restored::{
-    after, clock, deadline, engine, kinds, open, receive, restore, send, tick, tick_skewed, write,
-    TestEngine, LINK, PEER_SEED,
+    after, clock, deadline, engine, kinds, link_up, open, receive, restore, send, tick,
+    tick_skewed, write, TestEngine, LINK, PEER_SEED,
 };
 use crate::support::{name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC};
 
@@ -717,6 +717,30 @@ fn a_request_sent_and_lost_before_the_return_is_sent_again() {
     assert_eq!(lost.len(), 1);
     assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
     assert_eq!(requests(&tick(&mut engine, 5_000)), lost);
+}
+
+#[test]
+fn a_request_of_a_session_never_answered_is_sent_again_though_it_left_after_the_return() {
+    let mut engine = engine(config());
+    engine.set_link_auto_restore(LINK, true);
+    // Relance pendant l'amorçage : la session ne s'ouvre qu'à l'empreinte du voisin.
+    let fingerprint = crate::link_restored::frames(&link_up(&mut engine, 0)).remove(0);
+    assert_eq!(kinds(&restore(&mut engine, 4_000)), ["empreinte"]);
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    let lost = requests(&receive(&mut engine, fingerprint, 4_600));
+    assert_eq!(lost.len(), 1);
+    assert_eq!(requests(&tick(&mut engine, 5_000)), lost);
+}
+
+#[test]
+fn the_instant_of_a_return_is_forgotten_once_the_postponed_restoration_is_done() {
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    let sent = requests(&receive(&mut engine, reply, 4_600));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(kinds(&tick(&mut engine, 5_000)), ["empreinte"]);
+    // Nouveau silence, relance immédiate : la requête toujours sans réponse est renvoyée.
+    assert_eq!(requests(&receive(&mut engine, op(1), 8_000)), sent);
 }
 
 #[test]

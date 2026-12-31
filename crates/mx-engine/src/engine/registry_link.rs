@@ -315,9 +315,9 @@ impl<
     /// quatre renvois au plus, au lieu d'être remplacée. Quand la borne a fait attendre la
     /// relance, une requête partie après la réception qui l'a demandée, dans une session à
     /// laquelle le voisin a déjà répondu, n'est pas renvoyée : seule son échéance la renvoie.
-    /// Messages de réconciliation, empreintes,
-    /// accusés et demandes ne comptent pas, pas plus qu'une trame dont une référence manque
-    /// encore. Coupée par défaut, à réserver aux liens IP ; le réglage survit à `LinkDown`.
+    /// Messages de réconciliation, empreintes, accusés et demandes ne comptent pas, pas plus qu'une
+    /// trame dont une référence manque encore. Coupée par défaut, à réserver aux liens IP ; le
+    /// réglage survit à `LinkDown`.
     pub fn set_link_auto_restore(&mut self, link: LinkId, restore: bool) {
         if restore {
             self.auto_restores.insert(link);
