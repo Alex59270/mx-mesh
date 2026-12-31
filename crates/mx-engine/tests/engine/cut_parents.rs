@@ -635,6 +635,18 @@ fn a_restarted_node_reports_a_blocked_write_again_once() {
     assert_eq!(blocked(&tick(&mut engine).actions), Vec::new());
 }
 
+#[test]
+fn a_restarted_node_reports_the_write_above_twenty_and_sixty_cut_writes() {
+    for len in [20, 60] {
+        let mut engine = node();
+        let (_, above) = scene(&mut engine, len);
+        revoke(&mut engine);
+        let mut engine = restarted(engine.store());
+
+        assert_eq!(blocked(&tick(&mut engine).actions), vec![above], "{len}");
+    }
+}
+
 /// Une de plus qu'une page de noms lue au démarrage.
 #[test]
 fn a_restarted_node_reports_the_blocked_writes_of_seventeen_entities() {

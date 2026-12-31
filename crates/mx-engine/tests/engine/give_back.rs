@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use mx_core::{NodeId, OpId, Operation, Priority, UnixMillis};
+use mx_crypto::compress;
 use mx_engine::{
-    decode_frame, encode_frame_body, encode_parents_request_frame,
+    decode_frame, encode_compressed_frame, encode_frame_body, encode_parents_request_frame,
     encode_registry_fingerprint_frame, Action, EngineConfig, Event, FrameBody, LinkId,
     ParentsRequest, ReleasedBytes, MAX_REQUEST_REFS,
 };
@@ -458,4 +459,100 @@ fn a_cut_write_is_not_sent_with_a_local_write_above_it() {
 
     let sent = sent(&output.actions, engine.store());
     assert!(cut.iter().all(|(op, _)| !sent.contains(op)), "{sent:?}");
+}
+
+/// Les opérations retirées de `cut` que portent les envois de `actions`, une par envoi.
+fn cut_sends<S: Store>(actions: &[Action], held: &S, cut: &[Written]) -> usize {
+    sent(actions, held)
+        .iter()
+        .filter(|sent| cut.iter().any(|(op, _)| op == *sent))
+        .count()
+}
+
+/// Un nœud d'avant cette règle refuse la retirée qu'il a demandée et la redemande : ce voisin est
+/// imité ici par la même demande répétée.
+#[test]
+fn a_neighbor_that_refuses_a_cut_write_gets_it_once_per_request_and_never_unasked() {
+    let mut engine = node();
+    let (cut, _) = scene(&mut engine, 2);
+    hear(&mut engine, None);
+    let prefixes = cut.iter().map(|(_, id)| id.prefix()).collect();
+    let request = ParentsRequest::new(prefixes, Vec::new()).expect("demande valide");
+    let frame = encode_parents_request_frame(&request, 400).expect("tient");
+
+    for round in 0..3 {
+        let mut actions = deliver(&mut engine, FROM, frame.clone());
+        drain(&mut engine, &mut actions);
+
+        let sends = cut_sends(&actions, engine.store(), &cut);
+        assert_eq!(sends, cut.len(), "demande {round}");
+    }
+    let later = engine
+        .handle(Event::Tick {
+            now: host(UnixMillis(NOW.0 + 3_600_000)),
+        })
+        .expect("tic");
+    assert_eq!(cut_sends(&later.actions, engine.store(), &cut), 0);
+}
+
+fn frames(actions: Vec<Action>) -> Vec<Frame> {
+    actions
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::Send { frame, .. } => Some(frame),
+            _ => None,
+        })
+        .collect()
+}
+
+fn holds(engine: &TestEngine, id: &OpId) -> bool {
+    engine.store().get(id).expect("lecture").is_some()
+}
+
+/// Deux moteurs : la demande du receveur, les réponses en forme compressée, la retirée la plus
+/// haute gardée à part jusqu'à ce que l'autre arrive.
+#[test]
+fn a_cut_off_node_gets_cut_writes_and_their_child_in_compressed_frames() {
+    let mut giver = node();
+    let (cut, above) = scene(&mut giver, 2);
+    hear(&mut giver, None);
+    let mut taker = node();
+    let (_, valid) = write(&mut taker, HONEST, 10, &[]);
+    open_link(&mut taker, FROM);
+    revoke(&mut taker);
+    hear(&mut taker, None);
+    let child = compress(&sealed(&above.0, HONEST)).expect("compressible");
+    let child = encode_compressed_frame(&child, 400).expect("tient");
+
+    let mut asked = frames(deliver(&mut taker, FROM, child));
+    let mut answered = Vec::new();
+    let mut kept_aside = false;
+    let mut turns = 0;
+    while !asked.is_empty() {
+        turns += 1;
+        assert!(turns <= 8, "les demandes ne s'arrêtent pas");
+        let mut replies = Vec::new();
+        for frame in std::mem::take(&mut asked) {
+            if matches!(decode_frame(&frame), Ok(FrameBody::ParentsRequest(_))) {
+                replies.extend(deliver(&mut giver, FROM, frame));
+                drain(&mut giver, &mut replies);
+            }
+        }
+        for frame in frames(replies) {
+            answered.push(decode_frame(&frame).expect("trame"));
+            asked.extend(frames(deliver(&mut taker, FROM, frame)));
+            kept_aside |= answered.len() == 1 && !holds(&taker, &cut[1].1);
+        }
+    }
+
+    assert!(
+        answered
+            .iter()
+            .all(|body| matches!(body, FrameBody::CompressedUnit(_))),
+        "{answered:?}"
+    );
+    assert!(kept_aside, "la première retirée reçue reste à part");
+    for id in [valid, cut[0].1, cut[1].1, above.1] {
+        assert!(holds(&taker, &id), "{id:?}");
+    }
 }

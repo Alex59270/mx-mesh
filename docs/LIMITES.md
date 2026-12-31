@@ -917,17 +917,25 @@ parent n'était plus redonné ni admis (D-028, D-138). Simulé avant `#521` (S3,
 `#486`) : 11 graines sur 30 convergeaient. Depuis, l'écriture retirée est redonnée sur demande et
 rangée sans être appliquée (D-234) : les 30 graines de S3 convergent, et aucune écriture d'après
 l'horizon ne reste visible. **Des cas restent.** (1) Plus de 12 écritures retirées à traverser :
-l'écriture est bloquée, et l'hôte de ceux qui la détiennent est averti, pas celui à qui elle
-manque. (2) Tant que deux voisins n'ont pas le même registre, l'écriture attend, sans
-avertissement. (3) Un nœud feuille ne redonne pas l'écriture retirée d'un autre : seul voisin, il
-laisse sa propre écriture posée dessus en attente. (4) Une écriture posée sur une écriture qu'exclut
-une règle d'accès ou une expiration garde l'ancien défaut. **Non mesuré** : les séries sans perte,
-les longues piles et un nœud d'une version antérieure avec un nœud à jour. Cas voisin : une
-observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis
-que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud
-ne la publie là où plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`, ouverte.**
-`#521` bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie hors
-partition simultanée » (D-246).
+l'écriture est bloquée, et l'hôte de ceux qui la détiennent est averti, pas celui à qui elle manque.
+(2) Tant que deux voisins n'ont pas le même registre, l'écriture attend, sans avertissement. (3) Un
+nœud feuille ne redonne pas l'écriture retirée d'un autre : seul voisin, il laisse sa propre
+écriture posée dessus en attente. (4) Une écriture posée sur une écriture qu'exclut une règle
+d'accès ou une expiration garde l'ancien défaut. (5) Un nœud d'une version antérieure refuse la
+retirée qu'il a demandée et n'obtient toujours pas l'écriture ; le coût est borné (au plus 1,5 refus
+et moins de 400 octets de plus par période de 30 s). **Simulé** (`docs/RESULTATS.md`, `#521`, R3) :
+sans perte comme à 10 %, S3 converge sur ses 30 graines ; au-delà de 12 retirées, les écritures
+posées
+sur la pile avant la révocation n'atteignent jamais un nœud qui ne les avait pas. Sous la limite,
+l'accord peut demander jusqu'à deux heures sur un lien à 2,4 kbit/s (8 entités, 12 retirées, 10 % de
+pertes, tampon d'attente à 16 ; 26 minutes à 64). Au-delà, les journaux restent différents : sur une
+entité le trafic reste proche du témoin, sur 8 entités et des piles de 60 il revient par bouffées,
+jusqu'à douze fois le témoin sur 20 minutes à 10 % de pertes. Cas voisin : une observation du nœud
+révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis que l'`obs` retirée
+est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud ne la publie là où
+plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`, ouverte.** `#521` bloque la tranche
+9a ; tant qu'il est ouvert, la révocation se présente « garantie hors partition simultanée »
+(D-246).
 
 ---
 
@@ -1190,7 +1198,8 @@ connaît aucune révocation n'est pas concerné.
 ajout bloqué, une suppression qui en efface un, la première écriture d'une entité absente de l'état
 retenu. Pendant un recalcul, ou jusqu'au redémarrage quand la liste des bloquées déborde, tout ajout
 et toute suppression d'un ensemble ou d'un dictionnaire le relisent. La réponse à une demande
-d'écriture retirée le relit aussi, une fois par entité et par événement. Ces cas-là ne sont pas
+d'écriture retirée le relit aussi, une fois par entité et par événement, et de nouveau après
+chaque écriture rangée pendant l'événement. Ces cas-là ne sont pas
 mesurés en temps. Sur un registre, hors de ces cas, la première réception passe de 60 à 108 µs à
 60 à 124 µs, et les suivantes restent entre 58 et 66 µs.
 

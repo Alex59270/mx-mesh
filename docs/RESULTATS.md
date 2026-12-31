@@ -6193,3 +6193,165 @@ chemin qui redonne n'est pas mesurée.
 | pic de pile, essai de profondeur (o) | 19 428 | 19 436 | +8 |
 
 La Flash dépasse de 4 688 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
+
+## Redonner une écriture retirée : séries et mesures (#521, R3)
+
+Tout est **simulé** (`mx-sim`, ou moteurs reliés à la main), sauf la taille et la pile de classe 0,
+**mesurées** sur émulateur. Code mesuré : `be9ea9a1` (moteur inchangé depuis) ; « avant » :
+`origin/main` `d081b90d`, qui n'a rien de `#521`. Tampon d'attente des trames non vérifiées : 16
+(défaut du moteur et de `mx-sim`), sauf mention. Bancs jetables, hors dépôt : des essais ignorés de
+`mx-sim`, lancés par `cargo test -p mx-sim --release --test <banc> -- --ignored --nocapture`.
+
+### S3 sans perte et à 10 % de pertes
+
+`S3-compromission-revocation.toml`, graines 1 à 30, liens à 0 % puis 10 % de pertes ; « plus » :
+cinq écritures de `a` sur `shared` de 400 à 640 s. Délai : de la dernière reprise (300 s) au premier
+accord des journaux et des états des nœuds non révoqués, sur les seules graines qui convergent.
+« Plus » inclut donc l'attente des écritures encore à venir.
+
+| pertes | écritures | | graines qui convergent | écritures honnêtes manquantes | délai médian / max (s) |
+|---:|---|---|---:|---:|---:|
+| 0 % | S3 | avant | 0/30 | 30/1 320 | aucun accord |
+| 0 % | S3 | après | 30/30 | 0/1 320 | 34,5 / 35 |
+| 0 % | plus | avant | 0/30 | 180/1 920 | aucun accord |
+| 0 % | plus | après | 30/30 | 0/1 920 | 364 / 364 |
+| 10 % | S3 | avant | 11/30 | 19/1 320 | 7 / 65 |
+| 10 % | S3 | après | 30/30 | 0/1 320 | 34 / 87 |
+| 10 % | plus | avant | 11/30 | 114/1 920 | 363 / 398 |
+| 10 % | plus | après | 30/30 | 0/1 920 | 363 / 398 |
+
+Aucune graine n'échoue après. Avant, les graines en échec sont celles où le nœud coupé n'a jamais
+reçu l'écriture honnête. Les délais « avant » ne portent que sur les graines où `a` n'avait pas
+reçu la retirée au moment d'écrire.
+
+### Piles d'une clé capturée, limite à 12
+
+Topologie de S3. `a` écrit une valeur sur chaque entité ; `b` est coupé de 40 à 800 s ; `c` empile
+*n* écritures d'après l'horizon sur chaque entité, une toutes les 5 s dès 80 s ; `a` écrit trois
+fois par-dessus à 600 s ; révocation à 700 s ; `a` écrit cinq fois à 900 s. 30 graines par case.
+Témoin : *n* = 0. Octets : tout ce que les nœuds émettent pendant les 20 dernières minutes.
+
+Sur 1, 3 et 8 entités, à 0 et 10 % de pertes, durée 16 800 s :
+
+- **12 retirées au plus** : les 30 graines convergent, aucune écriture ne manque.
+- **13, 20 et 60** : aucune graine ne converge, et c'est voulu : les trois écritures posées sur la
+  pile sont bloquées, `b` ne les reçoit jamais. Chaque nœud honnête qui en détient une a été averti
+  (0 blocage non signalé, 0 avis de trop, 0 écart entre journaux qui ne soit une retirée ou une
+  bloquée). La dernière valeur honnête est la même partout et aucune retirée n'est visible.
+
+**Lenteur.** Sous la limite, l'accord peut être très long sur un lien à 2,4 kbit/s (délai depuis la
+reprise de `b`, médiane / maximum, secondes) :
+
+| pile, entités | 0 % de pertes | 10 % de pertes |
+|---|---:|---:|
+| 12 sur 1 | 253 / 253 | 253 / 283 |
+| 12 sur 3 | 703 / 935 | 991 / 1 486 |
+| 10 sur 8 | 1 772 / 2 340 | 3 581 / 4 748 |
+| 12 sur 8 | 2 395 / 4 039 | 5 371 / 7 564 |
+
+À 4 200 s de durée seulement, des cases à 8 entités paraissent donc ne pas converger. Le témoin à
+*n* = 0 s'accorde en 251 à 320 s.
+
+La lenteur vient en bonne part du tampon d'attente. Avec 64 au lieu de 16 (copie jetable, mêmes
+graines, 8 entités), toutes les graines convergent et les délais tombent à :
+
+| pile | 0 % de pertes | 10 % de pertes |
+|---:|---:|---:|
+| 10 | 940 / 1 252 | 441 / 989 |
+| 12 | 1 919 / 2 783 | 991 / 1 555 |
+
+Quadrupler les places de l'antichambre, tampon à 16, ne change aucun de ces chiffres.
+
+**Le trafic ne retombe pas toujours au niveau du témoin** (octets des 20 dernières minutes,
+médiane / maximum ; témoin : environ 27 000 à 28 000) :
+
+| piles de 13 à 60 | 0 % de pertes | 10 % de pertes |
+|---|---:|---:|
+| 1 entité | 24 600 à 28 500 | 23 800 à 26 500 / 29 800 |
+| 3 entités | 28 800 à 37 000 | 26 300 à 31 000 / 39 800 |
+| 8 entités | 35 300 à 67 800 | 30 700 à 93 100 / 311 400 |
+
+Sur 8 entités et des piles de 60, le trafic vient par bouffées qui ne s'éteignent pas : la fenêtre
+donne 23 500 à 67 800 octets sans perte selon la durée (4 200 à 67 200 s), et à 10 % de pertes une
+médiane de 45 000 à 93 000 et un maximum de 310 000 à 330 000 encore à 67 200 s. Sans perte, ce sont
+des trames de réconciliation (étiquette 6) entre journaux qui resteront différents ; à 10 % de
+pertes s'y ajoutent des trames composites (étiquette 2), environ 1 % des octets. Un tampon d'attente
+à 64 n'y change rien (16 800 s, 8 entités, piles de 60 : 67 800 octets sans perte, médiane 83 700 et
+maximum 248 500 à 10 % de pertes).
+
+Essais versionnés :
+`captured_key::a_captured_key_pile_of_twenty_is_reported_and_costs_no_lasting_traffic` et son
+pendant à 60 (une entité, trois graines, trafic au plus un quart au-dessus du témoin), et
+`cut_parents::a_restarted_node_reports_the_write_above_twenty_and_sixty_cut_writes` pour l'avis
+redonné au démarrage.
+
+### Piles de 13 et 20 écrites pendant que `a` écrit (relecture de R2)
+
+S3 à 10 % de pertes, graines 1 à 60 ; `c` écrit *n* fois sur `shared` dès 100 s, toutes les 1,5 s,
+et `a` écrit dessus à 146 s. Les pertes retardent parfois la pile.
+
+| pile | pertes | graines avec plus de 12 retirées sous l'écriture de `a` | graines sans convergence |
+|---:|---:|---:|---:|
+| 13 | 0 % | 60 | 60 |
+| 13 | 10 % | 32 | 32 |
+| 20 | 0 % | 60 | 60 |
+| 20 | 10 % | 27 | 27 |
+
+Ce sont les mêmes graines : la limite seule explique les échecs, et chaque blocage est signalé.
+
+### Autres valeurs de la limite
+
+Mêmes piles et mêmes entités, limite changée dans une copie jetable (les places de l'antichambre la
+suivent : 8 fois la limite hors mode feuille), 16 800 s. La limite reste 12.
+
+| limite | piles sans perte d'écriture | piles où les trois écritures posées dessus sont perdues pour `b` |
+|---:|---|---|
+| 8 | 0, 5 | 10, 12, 13, 20, 60 |
+| 12 | 0, 5, 10, 12 | 13, 20, 60 |
+| 15 | 0, 5, 10, 12, 13 | 20, 60 |
+
+Ce que 12 fait perdre : quand plus de 12 retirées s'empilent avant que la révocation soit connue,
+toute écriture honnête posée dessus dans l'intervalle, pour les nœuds qui ne l'avaient pas reçue.
+Les écritures faites après la révocation ne sont jamais perdues. La limite change peu le trafic.
+
+### Un nœud d'avant `#521` et un nœud à jour
+
+Deux moteurs sur un lien de 50 ms sans perte, réglages par défaut, quatre heures, l'un compilé
+depuis `d081b90d` (vrai ancien code, pas une imitation). Le donneur tient `V`, *n* retirées et `X` ;
+le receveur n'a que `V` ; les deux connaissent la révocation. Par heure (120 périodes de 30 s),
+octets émis par le donneur et refus du receveur :
+
+| *n* | donneur neuf, receveur ancien | ancien, ancien | refus par heure |
+|---:|---:|---:|---:|
+| 1 | 59 600 à 61 400 | 36 000 à 36 800 | 166 à 173 |
+| 5 | 75 400 à 80 600 | 44 500 à 44 900 | 44 à 45 |
+| 12 | 56 300 puis 20 400 | 10 300 puis 5 100 | 27 puis 9 |
+
+Le coût est borné et ne croît pas : au plus 1,5 refus et moins de 400 octets de plus par période. Le
+receveur ancien n'obtient jamais `X`, comme avant. Un donneur ancien ne change rien à un receveur
+neuf (mêmes octets qu'entre anciens, aucun refus). Entre deux nœuds à jour, le journal est complet
+en moins de 2 s. Essai versionné (imitation : la même demande répétée) :
+`give_back::a_neighbor_that_refuses_a_cut_write_gets_it_once_per_request_and_never_unasked`.
+
+### Forme compressée
+
+`give_back::a_cut_off_node_gets_cut_writes_and_their_child_in_compressed_frames` : l'écriture posée
+dessus arrive compressée, les retirées sont redonnées compressées, la première est gardée à part
+puis rangée avec l'autre. Une demande n'a qu'une forme : elle cite déjà des préfixes.
+
+### Classe 0 : Flash et pile, chemin qui redonne compris
+
+**Mesuré** sur émulateur Renode (pas de carte), même machine, même chemin de compilation.
+`mesure-taille-classe0.sh`, `mesures-mcu.sh`, et une passe jetable, hors dépôt : le nœud reçoit
+12 écritures retirées et l'écriture posée dessus, puis, non feuille, répond à un voisin de même
+registre qui les demande par préfixe. Tampon d'attente : réglages de la classe 0.
+
+| classe 0 | `d081b90d` | `be9ea9a1` | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 446 456 | 453 180 | +6 724 |
+| pic de pile, `20x12` sans passe (o, plafond 24 576) | 22 444 | 22 500 | +56 |
+| pic de pile en recevant les retirées (o) | 20 028 | 21 584 | +1 556 |
+| pic de pile en redonnant 12 retirées, `8x20` (o) | sans objet | 15 736 | |
+
+La Flash dépasse de 3 180 o le seuil d'alerte (D-250), non bloquant. Avant `#521`, les mêmes
+demandes ne font rien redonner. La pile reste sous 24 576 o dans toutes les passes.
