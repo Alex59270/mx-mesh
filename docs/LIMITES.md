@@ -925,17 +925,17 @@ d'accès ou une expiration garde l'ancien défaut. (5) Un nœud d'une version an
 retirée qu'il a demandée et n'obtient toujours pas l'écriture ; le coût est borné (au plus 1,5 refus
 et moins de 400 octets de plus par période de 30 s). **Simulé** (`docs/RESULTATS.md`, `#521`, R3) :
 sans perte comme à 10 %, S3 converge sur ses 30 graines ; au-delà de 12 retirées, les écritures
-posées sur la pile avant la révocation n'atteignent jamais un nœud qui ne les avait pas. Sous la
-limite, l'accord peut demander jusqu'à deux heures sur un lien à 2,4 kbit/s (8 entités, 12 retirées,
-10 % de pertes, tampon d'attente à 16 ; 26 minutes à 64). Au-delà, les journaux restent différents :
-sur une entité le trafic reste proche du témoin, sur 8 entités et des piles de 60 il revient par
-bouffées, jusqu'à douze fois le témoin sur 20 minutes à 10 % de pertes. La réception et le redonner
-n'y changent rien ; avant le blocage (`#694`), le trafic y était plus fort et continu. Cas voisin :
-une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ;
-depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et
-aucun nœud ne la publie là où plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`,
-ouverte.** `#521` bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie
-hors partition simultanée » (D-246).
+posées sur la pile avant la révocation n'atteignent jamais un nœud qui ne les avait pas, coupé ou
+resté connecté. Sous la limite, l'accord peut demander jusqu'à deux heures sur un lien à 2,4 kbit/s
+(8 entités, 12 retirées, 10 % de pertes, tampon d'attente à 16 ; 26 minutes à 64). Au-delà, les
+journaux restent différents : sur une entité le trafic reste proche du témoin ; avec plusieurs
+entités et de longues piles, il revient par bouffées bien au-dessus. La réception et le redonner n'y
+changent rien ; avant le blocage (`#694`), le trafic y était plus fort et continu. Cas voisin : une
+observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis
+que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud
+ne la publie là où plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`, ouverte.** `#521`
+bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie hors partition
+simultanée » (D-246).
 
 ---
 
