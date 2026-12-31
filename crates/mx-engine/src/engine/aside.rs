@@ -16,12 +16,15 @@ use crate::frame::FrameBody;
 use crate::parents::ParentRequestEmission;
 use crate::pending::Pending;
 
-/// Places de l'antichambre, partagées entre les voisins : une chaîne que le nœud range doit y
-/// tenir entière.
-const PLACES: usize = MAX_CUT_PARENTS;
+/// Places de l'antichambre hors mode feuille, partagées entre les voisins : huit d'entre eux y
+/// tiennent chacun une chaîne entière.
+const PLACES: usize = MAX_CUT_PARENTS.saturating_mul(8);
 
-/// Antichambre bornée, distincte des tampons d'attente, dans l'ordre d'arrivée, avec le voisin
-/// qui a donné chaque retirée. Pleine, elle ôte d'abord ce qu'aucune attente n'atteint ; sinon,
+/// En mode feuille, la mémoire ne permet qu'une chaîne.
+const LEAF_PLACES: usize = MAX_CUT_PARENTS;
+
+/// Antichambre bornée ([`PLACES`], ou [`LEAF_PLACES`] en mode feuille), distincte des tampons
+/// d'attente, dans l'ordre d'arrivée, avec le voisin qui a donné chaque retirée. Pleine, elle ôte d'abord ce qu'aucune attente n'atteint ; sinon,
 /// chez le voisin qui en détient le plus, ce qui sert l'attente la plus récente, la dernière
 /// arrivée d'abord : la plus ancienne attente finit sa chaîne avant les suivantes.
 #[derive(Debug, Default)]
@@ -46,14 +49,20 @@ impl Aside {
         self.0.iter().map(|(_, op)| op).find(|op| op.id() == *id)
     }
 
-    /// Faux si `op` n'a pas de place : elle n'est alors pas gardée.
-    pub(crate) fn keep(&mut self, op: VerifiedOp, from: LinkId, waiting: &Pending) -> bool {
+    /// Faux si `op` n'a pas de place parmi les `places` : elle n'est alors pas gardée.
+    pub(crate) fn keep(
+        &mut self,
+        op: VerifiedOp,
+        from: LinkId,
+        waiting: &Pending,
+        places: usize,
+    ) -> bool {
         let id = op.id();
         if self.get(&id).is_some() {
             return true;
         }
         self.0.push((from, op));
-        if self.0.len() <= PLACES {
+        if self.0.len() <= places {
             return true;
         }
         let out = self.victim(from, waiting);
@@ -65,14 +74,25 @@ impl Aside {
         let ids: Vec<OpId> = self.0.iter().map(|(_, op)| op.id()).collect();
         // Le rang de la plus ancienne attente que chaque retirée sert, à travers les autres.
         let mut ranks = waiting.cited_ranks(&ids);
-        for _ in &ids {
-            for (at, (_, op)) in self.0.iter().enumerate() {
-                let rank = ranks.get(at).copied().unwrap_or(usize::MAX);
-                for parent in op.op().parents() {
-                    let below = ids.iter().position(|id| id == parent);
-                    if let Some(below) = below.and_then(|below| ranks.get_mut(below)) {
-                        *below = rank.min(*below);
-                    }
+        // De la plus ancienne attente à la plus récente : chaque retirée transmet son rang à ses
+        // parents une seule fois.
+        let mut passed = Vec::new();
+        passed.resize(ids.len(), false);
+        while let Some(at) = (0..ids.len())
+            .filter(|at| passed.get(*at) == Some(&false))
+            .min_by_key(|at| ranks.get(*at))
+        {
+            if let Some(passed) = passed.get_mut(at) {
+                *passed = true;
+            }
+            let rank = ranks.get(at).copied().unwrap_or(usize::MAX);
+            let Some((_, op)) = self.0.get(at) else {
+                break;
+            };
+            for parent in op.op().parents() {
+                let below = ids.iter().position(|id| id == parent);
+                if let Some(below) = below.and_then(|below| ranks.get_mut(below)) {
+                    *below = rank.min(*below);
                 }
             }
         }
@@ -248,7 +268,12 @@ impl<
         let parents = op.parents().to_vec();
         let entity = op.id().clone();
         let priority = op.priority();
-        if !self.aside.keep(verified, origin, &self.pending) {
+        let places = if self.config.leaf {
+            LEAF_PLACES
+        } else {
+            PLACES
+        };
+        if !self.aside.keep(verified, origin, &self.pending, places) {
             return Ok(Ingestion::Refused(refusal));
         }
         // Redemandé à chaque réception : la relance de l'écriture en attente ne demande que son

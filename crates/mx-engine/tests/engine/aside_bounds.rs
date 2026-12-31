@@ -312,7 +312,10 @@ fn two_chains_from_two_neighbors_both_enter() {
 /// autre, pourtant plus chargé.
 #[test]
 fn a_cut_write_that_nothing_waits_for_any_more_gives_up_its_place_first() {
-    let mut engine = engine_with(MemStore::new(), base_registry(), EngineConfig::default());
+    // En classe 0 : douze places.
+    let mut config = EngineConfig::class_0();
+    config.admission = EngineConfig::default().admission;
+    let mut engine = engine_with(MemStore::new(), base_registry(), config);
     let (valid, valid_id) = write_on(HONEST, TRACK, 10, &[]);
     receive(&mut engine, &valid, HONEST);
     revoke(&mut engine);

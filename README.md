@@ -29,7 +29,7 @@ technologies et un parcours de lecture.
 | [docs/RESULTATS.md](docs/RESULTATS.md) | Mesures rejouables (surcoût, classe 0, rattrapage, scénarios simulés) |
 | [docs/SECURITE.md](docs/SECURITE.md) | Menaces, hypothèses de confiance et prérequis |
 | [SECURITY.md](SECURITY.md) | Signaler une faille, en privé |
-| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-43`), veille et audit |
+| [docs/LIMITES.md](docs/LIMITES.md) | Limites connues (`L-1` à `L-44`), veille et audit |
 
 ## Crates implémentés
 

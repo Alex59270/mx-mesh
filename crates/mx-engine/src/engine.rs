@@ -335,6 +335,9 @@ pub struct EngineConfig {
     /// recevoir et fusionner celles des autres. Le registre fait exception : quand l'empreinte d'un
     /// voisin diffère, il envoie toutes les opérations `_mx` stockées, celles des autres comprises.
     /// `false` par défaut, `true` dans [`EngineConfig::class_0`].
+    ///
+    /// Il fixe aussi les places de l'antichambre ([`Ingestion::KeptAside`]) : 12 en mode feuille,
+    /// 96 sinon.
     pub leaf: bool,
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
     /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
@@ -468,8 +471,8 @@ impl Default for EngineConfig {
 
 impl EngineConfig {
     /// Profil d'un nœud de classe 0 (microcontrôleur, 128 à 512 Ko de RAM) : tampons réduits,
-    /// peu de relances, vérifications et résolutions plafonnées, mode feuille actif. Les valeurs
-    /// sont celles de `docs/INTEGRATION.md` §4.
+    /// peu de relances, vérifications et résolutions plafonnées, mode feuille actif, donc 12
+    /// places d'antichambre. Les valeurs sont celles de `docs/INTEGRATION.md` §4.
     #[must_use]
     pub fn class_0() -> Self {
         let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);

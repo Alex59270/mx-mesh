@@ -75,6 +75,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 | L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 | L-43 | Après une révocation connue, des écritures locales et des réceptions relisent l'historique de leur entité | faible | nouvelle (`#521`, 2026-12-30) ; **acceptée** | 6 |
+| L-44 | Des chaînes d'écritures retirées reçues en même temps de plusieurs voisins peuvent n'entrer ni les unes ni les autres si elles dépassent l'antichambre | moyenne | nouvelle (`#521`, 2026-12-31) ; **acceptée** | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -1193,6 +1194,25 @@ en temps. Sur un registre, hors de ces cas, la première réception passe de 60 
 **Traitement.** Acceptée par le mainteneur le 2026-12-30. Un hôte qui écrit plus de 1 024 entités à
 tour de rôle peut relever `state_cache_capacity`, au prix de la mémoire ; ce réglage borne aussi, au
 même nombre, les états fusionnés gardés en mémoire.
+
+## L-44 : l'antichambre a un nombre de places fixe (#521)
+
+**Constat.** Les écritures retirées en attente de rangement partagent les places de l'antichambre
+entre tous les voisins : 12 en mode feuille (classe 0), 96 sinon. Une chaîne n'est rangée que si
+elle y tient entière le temps de sa réception. Quand plusieurs voisins en donnent en même temps,
+chacun ne sachant répondre que pour la sienne, et que leur somme dépasse les places, il arrive
+qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une chaîne de 12.
+
+**Simulé** (essai jetable) : en classe 0, deux voisins de 7 retirées chacun, simultanés,
+en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une heure.
+
+**Conséquence.** Les écritures qui citent ces chaînes restent hors du journal. Un décalage entre les
+voisins ou la forme compressée suffisent souvent, sans garantie. Une chaîne incomplète occupe ses
+places jusqu'à ce que son attente soit abandonnée.
+
+**Traitement.** Acceptée par le mainteneur le 2026-12-31.
+
+---
 
 ## Ce qui résiste
 

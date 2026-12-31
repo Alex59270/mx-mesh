@@ -99,6 +99,17 @@ fn informed() -> (TestEngine, OpId) {
     (engine, valid)
 }
 
+/// [`informed`] au profil de classe 0, débit par voisin mis à part : l'antichambre n'a que douze
+/// places.
+fn cramped() -> (TestEngine, OpId) {
+    let mut config = EngineConfig::class_0();
+    config.admission = EngineConfig::default().admission;
+    let mut engine = engine_with(MemStore::new(), base_registry(), config);
+    let valid = put(&mut engine, HONEST, 10, &[]);
+    revoke(&mut engine);
+    (engine, valid)
+}
+
 /// Une chaîne de `len` retirées sur `under`, de la plus basse à la plus haute.
 fn cut_chain(under: OpId, len: u64, offset: u64) -> Vec<(Operation, OpId)> {
     let mut top = under;
@@ -181,7 +192,7 @@ fn twelve_cut_writes_are_kept_and_stored_with_the_write_that_stands_on_them() {
 
 #[test]
 fn a_thirteenth_cut_write_of_one_chain_has_no_place_and_nothing_is_stored() {
-    let (mut engine, valid) = informed();
+    let (mut engine, valid) = cramped();
     let chain = cut_chain(valid, 13, 100);
     let (above, _) = write_at(HONEST, 900, &[chain[12].1]);
 
@@ -241,7 +252,7 @@ fn the_cut_writes_of_the_journal_count_with_the_given_ones() {
 
 #[test]
 fn a_neighbor_that_floods_does_not_evict_the_cut_writes_of_another() {
-    let (mut engine, valid) = informed();
+    let (mut engine, valid) = cramped();
     let other = LinkId(8);
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
@@ -287,7 +298,7 @@ fn fill(engine: &mut TestEngine, valid: OpId, rank: u64, from: LinkId) -> OpId {
 
 #[test]
 fn a_full_aside_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
-    let (mut engine, valid) = informed();
+    let (mut engine, valid) = cramped();
     let other = LinkId(8);
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
@@ -314,7 +325,7 @@ fn a_full_aside_shared_equally_takes_the_place_of_the_neighbor_that_gives() {
 
 #[test]
 fn between_neighbors_holding_as_much_the_one_that_gives_loses_its_own_place() {
-    let (mut engine, valid) = informed();
+    let (mut engine, valid) = cramped();
     let (other, third) = (LinkId(8), LinkId(9));
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
@@ -346,7 +357,7 @@ fn between_neighbors_holding_as_much_the_one_that_gives_loses_its_own_place() {
 
 #[test]
 fn a_thirteenth_neighbor_takes_the_place_of_the_oldest_cut_write() {
-    let (mut engine, valid) = informed();
+    let (mut engine, valid) = cramped();
     let (first, first_id) = write_at(CAPTURED, 100, &[valid]);
     let (second, second_id) = write_at(CAPTURED, 101, &[valid]);
     let (above, _) = write_at(HONEST, 900, &[first_id, second_id]);
@@ -444,6 +455,84 @@ fn a_class_0_node_stores_twelve_cut_writes() {
     assert_eq!(kept_count(&seen), 12);
     assert_eq!(seen.last(), Some(&Ingestion::Inserted(above_id)));
     assert_eq!(journal(&engine).len(), 14);
+}
+
+#[test]
+fn two_neighbors_giving_seven_cut_writes_at_once_both_get_stored() {
+    let (mut engine, valid) = informed();
+    let neighbors = [(FROM, 100, 900), (LinkId(8), 200, 901)];
+    let chains = neighbors.map(|(link, offset, top)| {
+        let chain = cut_chain(valid, 7, offset);
+        let (above, above_id) = write_at(HONEST, top, &[chain[6].1]);
+        receive_from(&mut engine, &above, HONEST, link);
+        (link, chain, above_id)
+    });
+
+    for depth in (0..7).rev() {
+        for (link, chain, _) in &chains {
+            receive_from(&mut engine, &chain[depth].0, CAPTURED, *link);
+        }
+    }
+
+    let stored = journal(&engine);
+    assert!(chains.iter().all(|(_, _, above)| stored.contains(above)));
+    assert_eq!(stored.len(), 17);
+}
+
+#[test]
+fn eight_neighbors_giving_twelve_cut_writes_at_once_all_get_stored() {
+    let (mut engine, valid) = informed();
+    let chains: Vec<_> = (0..8)
+        .map(|neighbor| {
+            let link = LinkId(20 + neighbor);
+            let chain = cut_chain(valid, 12, 1_000 + 100 * u64::from(neighbor));
+            let top = 3_000 + u64::from(neighbor);
+            let (above, above_id) = write_at(HONEST, top, &[chain[11].1]);
+            receive_from(&mut engine, &above, HONEST, link);
+            (link, chain, above_id)
+        })
+        .collect();
+
+    for depth in (0..12).rev() {
+        for (link, chain, _) in &chains {
+            receive_from(&mut engine, &chain[depth].0, CAPTURED, *link);
+        }
+    }
+
+    let stored = journal(&engine);
+    assert!(chains.iter().all(|(_, _, above)| stored.contains(above)));
+    // `V`, puis douze retirées et leur enfant par voisin.
+    assert_eq!(stored.len(), 105);
+}
+
+#[test]
+fn outside_leaf_mode_ninety_six_cut_writes_have_a_place_and_no_more() {
+    let (mut engine, valid) = informed();
+    let cuts: Vec<(Operation, OpId)> = (0..97)
+        .map(|rank| write_at(CAPTURED, 1_000 + rank, &[valid]))
+        .collect();
+    let (_, never) = write_at(CAPTURED, 2_000, &[valid]);
+    // Deux retirées par attente : le tampon d'attente n'en tient que soixante-quatre.
+    for (offset, pair) in (3_000..).zip(cuts.chunks(2)) {
+        let mut parents: Vec<OpId> = pair.iter().map(|(_, id)| *id).collect();
+        parents.push(never);
+        let (waiting, _) = write_at(HONEST, offset, &sorted(parents));
+        receive(&mut engine, &waiting, HONEST);
+    }
+
+    let seen: Vec<Ingestion> = cuts
+        .iter()
+        .flat_map(|(cut, _)| receive(&mut engine, cut, CAPTURED).ingestions)
+        .collect();
+
+    assert_eq!(kept_count(&seen), 96);
+    assert!(
+        matches!(
+            seen.last(),
+            Some(Ingestion::Refused(Refusal::Unauthorized { .. }))
+        ),
+        "{seen:?}"
+    );
 }
 
 #[test]

@@ -247,6 +247,7 @@ rustflags = [
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
+| places de l'antichambre (fixées par `leaf`) | 96 | 12 |
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
