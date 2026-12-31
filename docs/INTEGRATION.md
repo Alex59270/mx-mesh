@@ -664,7 +664,8 @@ let node = NodeBuilder::new(config)
 - **Un budget propre à un voisin ne borne pas les écritures.** Celles que le moteur admet se
   mesurent au plus grand budget du nœud, `transport.frame_bytes` compris même si aucun voisin ne
   l'utilise. Avec 200 o vers ce voisin et davantage ailleurs, une écriture de plus de 200 o une fois
-  mise en trame ne part jamais sur ce lien, sans avis, alertes comprises.
+  mise en trame ne part jamais sur ce lien, alertes comprises : sans avis si un autre voisin peut la
+  porter, avec `Notice::Action(NoLinkFits)` si aucun ne le peut.
 - **Le débit** se déclare au transport (`with_rate` en UDP, `LinkConfig::rate` en Zenoh) ; un
   transport à vous l'implémente par `poll_released`, qui rend un voisin et les octets de trames mx
   émis pour lui depuis l'appel précédent, surcoûts déduits, jusqu'à `None`.
@@ -1152,9 +1153,10 @@ pub fn run_tak_node<T: Transport>(
 
 **Taille de trame.** Une écriture est refusée par un avis `Notice::WriteRejected` quand elle ne
 tient dans aucun budget du nœud : le moteur la compare au plus grand, entre `transport.frame_bytes`
-et les `frame_budget` des voisins. Trop grande pour le budget d'un seul voisin, elle est admise, ne
-part pas sur ce lien, et **aucun avis ne le dit** (§5, « Débit, budget et crédit »). Le contenu d'un
-objet TAK fait jusqu'à 179 o, auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des
+et les `frame_budget` des voisins. Trop grande pour le budget d'un voisin, elle est admise et ne
+part pas sur ce lien ; **aucun avis ne le dit si un autre voisin peut la porter**, et
+`Notice::Action(NoLinkFits)` le dit si aucun ne le peut (§5, « Débit, budget et crédit »). Le contenu
+d'un objet TAK fait jusqu'à 179 o, auxquels s'ajoutent l'en-tête, le nom et la signature : **à 200 o, des
 objets TAK valides ne passent pas**. Réglez `frame_bytes = 1200`, la valeur de `mx-node` et des
 tests de l'adaptateur, identique sur tous les nœuds, si les liens la portent.
 
