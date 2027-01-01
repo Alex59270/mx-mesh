@@ -323,7 +323,9 @@ rustflags = [
   fait renvoyer les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant
   l'attente jusqu'à `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne
   part tant que le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez
-  par `LinkReady`. Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
+  par `LinkReady`. À la réception, une opération `_mx` déjà au journal est reconnue à son `OpId` sans
+  vérifier de signature, au prix d'un seizième de jeton de vérification du lien ; la copie reçue
+  n'est ni gardée ni relayée (#704). Une `sync_period` nulle coupe l'empreinte périodique. Coûts et délais mesurés :
   `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de `reconcile`. Un
   lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond à une
   empreinte au plus une fois par lien et par période, plus une fois quand un envoi du registre

@@ -1539,12 +1539,11 @@ fn history_reads_of_the_sends(cut: u64, revoked_key: bool) -> [usize; 5] {
 
 /// Ce qui reste lu, l'entité connue : la demande de nom la liste d'elle-même, et la
 /// réconciliation liste chaque entité, dont celle de `_mx` qui porte la révocation.
-const LISTED: [usize; 5] = [0, 1, 0, 0, 2];
+const LISTED: [usize; 5] = [0, 1, 0, 0, 1];
 
 #[test]
 fn with_no_cut_write_no_send_reads_the_history_of_a_known_entity() {
-    // Aucune retirée : la réconciliation liste une fois de moins que `LISTED`.
-    assert_eq!(history_reads_of_the_sends(0, true), [0, 1, 0, 0, 1]);
+    assert_eq!(history_reads_of_the_sends(0, true), LISTED);
     // Le voisin vide transmet la révocation à la réconciliation.
     assert_eq!(history_reads_of_the_sends(0, false), [0, 1, 0, 0, 0]);
 }

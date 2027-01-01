@@ -149,6 +149,22 @@ impl ShareBucket {
             .unwrap_or(0)
     }
 
+    /// Vrai si la part de `member` contient `millis` millièmes de jeton.
+    pub(crate) fn has_millis(&mut self, member: Member, millis: u64) -> bool {
+        self.join(member);
+        self.level(member).is_some_and(|level| level >= millis)
+    }
+
+    /// Retire `millis` millièmes de jeton de la part de `member`.
+    pub(crate) fn spend_millis(&mut self, member: Member, millis: u64) {
+        for (held, level) in &mut self.members {
+            if *held == member {
+                *level = level.saturating_sub(millis);
+            }
+        }
+        self.share_out(0);
+    }
+
     pub(crate) fn spend(&mut self, member: Member) {
         self.spend_many(member, 1);
     }
@@ -156,13 +172,7 @@ impl ShareBucket {
     /// Retire `count` jetons à `member`, ou ce que sa part contient ; la part ainsi ouverte
     /// reprend le reste.
     pub(crate) fn spend_many(&mut self, member: Member, count: u64) {
-        let cost = count.saturating_mul(TOKEN);
-        for (held, level) in &mut self.members {
-            if *held == member {
-                *level = level.saturating_sub(cost);
-            }
-        }
-        self.share_out(0);
+        self.spend_millis(member, count.saturating_mul(TOKEN));
     }
 
     /// Retire `count` jetons à `member` ; ce que sa part ne contient pas est dû, et les

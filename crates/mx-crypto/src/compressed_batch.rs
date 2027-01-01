@@ -483,6 +483,38 @@ pub fn open_compressed_proof(
     }
 }
 
+/// Comme [`recognise_compressed`](crate::recognise_compressed), pour une preuve de lot
+/// compressée : ni signature de racine ni preuve ne sont lues.
+///
+/// # Errors
+///
+/// Celle du résolveur ou de `known`.
+pub fn recognise_compressed_proof<R: TryResolver, T>(
+    proof: &CompressedBatchProof,
+    resolver: &R,
+    max_tries: usize,
+    wanted: impl Fn(&EntityName) -> bool,
+    mut known: impl FnMut(OpId) -> Result<Option<T>, R::Error>,
+) -> Result<Option<T>, R::Error> {
+    let entry = proof.entry();
+    let authors = resolver.author_candidates(entry.author())?;
+    let candidates = Candidates::of(entry, resolver)?;
+    if authors.len().saturating_mul(candidates.tries(entry)) > max_tries {
+        return Ok(None);
+    }
+    for author in authors {
+        let Ok(ops) = candidates.operations(entry, author) else {
+            return Ok(None);
+        };
+        for op in ops.iter().filter(|op| wanted(op.id())) {
+            if let Some(found) = known(op_id(op))? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn open_compressed_proof_try<R: TryResolver>(
     proof: &CompressedBatchProof,
     resolver: &R,

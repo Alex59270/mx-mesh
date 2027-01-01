@@ -151,6 +151,57 @@ pub fn open_compressed(
     }
 }
 
+/// Reconstruit, sans vérifier aucune signature, les opérations que `unit` peut désigner sous un
+/// nom que `wanted` retient, et rend la première réponse de `known` à leur `OpId`. Ce que `known`
+/// reconnaît n'est pas vérifié pour autant : la signature de `unit` n'est pas lue.
+///
+/// `None` si une référence manque ou si les candidats dépassent `max_tries`, comme à l'ouverture.
+///
+/// # Errors
+///
+/// Celle du résolveur ou de `known`.
+pub fn recognise_compressed<R: TryResolver, T>(
+    unit: &CompressedUnit,
+    resolver: &R,
+    max_tries: usize,
+    wanted: impl Fn(&EntityName) -> bool,
+    mut known: impl FnMut(OpId) -> Result<Option<T>, R::Error>,
+) -> Result<Option<T>, R::Error> {
+    let names = match unit.name() {
+        NameRef::Full(name) => vec![name.clone()],
+        NameRef::Short(short) => resolver.name_candidates(*short)?,
+    };
+    let authors = resolver.author_candidates(unit.author())?;
+    let mut parents = Vec::with_capacity(unit.parents().len());
+    for &prefix in unit.parents() {
+        parents.push(parent_candidates_of(resolver, prefix)?);
+    }
+    let combinations = parents.iter().fold(
+        authors.len().saturating_mul(names.len()),
+        |count, candidates| count.saturating_mul(candidates.len()),
+    );
+    if combinations > max_tries {
+        return Ok(None);
+    }
+    let choices: Vec<&[OpId]> = parents.iter().map(Vec::as_slice).collect();
+    for name in names
+        .iter()
+        .filter(|name| name.class() == unit.class() && wanted(name))
+    {
+        for &author in &authors {
+            for chosen in combinations_of(&choices) {
+                let Ok(op) = unit.rebuild(name.clone(), author, chosen) else {
+                    return Ok(None);
+                };
+                if let Some(found) = known(op_id(&op))? {
+                    return Ok(Some(found));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn open_compressed_try<R: TryResolver>(
     unit: &CompressedUnit,
     resolver: &R,

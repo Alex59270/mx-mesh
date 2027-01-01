@@ -56,6 +56,7 @@ use sync::{ResendDelays, SyncSchedule};
 mod aside;
 mod cut_parents;
 pub(crate) use cut_parents::CutCount;
+mod recognise;
 mod registry_link;
 mod relay;
 mod repeat;
@@ -2235,10 +2236,26 @@ impl<
         let mut names_learned = false;
         let mut ack_after = progress.ack_after;
         for (at, item) in items.into_iter().enumerate().skip(progress.done) {
-            let cut = if self.verifs.is_some()
+            // Reconnue, elle ne vérifie rien : ni jeton entier ni place dans la file.
+            let tried = self.may_recognise(&item, from);
+            let known = if tried {
+                self.recognise(&item, now)?
+            } else {
+                None
+            };
+            let cut = if let Some(known) = known {
+                self.pay_recognition(from);
+                let ingestion = self.accept_known(known, from, now, &mut output.actions)?;
+                output.ingestions.push(ingestion);
+                None
+            } else if self.verifs.is_some()
                 && self.costs_verification(&item)
                 && (behind || self.verifs_exhausted(from))
             {
+                // Un essai que ne suit aucune vérification se paie ici, sinon il serait gratuit.
+                if tried {
+                    self.pay_recognition(from);
+                }
                 Some(None)
             } else if let FrameBody::CustodyAck(ack) = item {
                 self.receive_custody_ack(&ack, from, ack_after.take(), now, &mut output.actions)?
@@ -3368,22 +3385,8 @@ impl<
             Err(other) => return Err(other.into()),
         };
         self.clock = clock;
-        if let (Some(meta), Some(from)) = (custody_meta, self.peers.get(&origin).copied()) {
-            let foreign = meta.author != self.signer.public_key();
-            if (!self.config.leaf || !foreign)
-                && self.custody.take_custody(&meta, &from, Millis(now.0))
-                && foreign
-            {
-                let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
-                if let Some((prefixes, priority)) =
-                    self.custody
-                        .queue_ack(origin, meta.id.prefix(), meta.priority, due)
-                {
-                    self.enqueue_ack(origin, prefixes, priority);
-                    // La trame traitée peut venir d'un autre lien que `origin`.
-                    self.relayed.insert(origin);
-                }
-            }
+        if let Some(meta) = custody_meta {
+            self.offer_custody(&meta, origin, now);
         }
         let inserted = insertion.inserted;
         if inserted == Inserted::New {
@@ -3439,6 +3442,29 @@ impl<
                     self.relay(&copy, origin);
                 }
                 Ok(Ingestion::Inserted(id))
+            }
+        }
+    }
+
+    /// Propose à la garde l'opération reçue sur `origin`, et met en file son accusé s'il en faut
+    /// un.
+    fn offer_custody(&mut self, meta: &OpMeta, origin: LinkId, now: UnixMillis) {
+        let Some(from) = self.peers.get(&origin).copied() else {
+            return;
+        };
+        let foreign = meta.author != self.signer.public_key();
+        if (!self.config.leaf || !foreign)
+            && self.custody.take_custody(meta, &from, Millis(now.0))
+            && foreign
+        {
+            let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
+            if let Some((prefixes, priority)) =
+                self.custody
+                    .queue_ack(origin, meta.id.prefix(), meta.priority, due)
+            {
+                self.enqueue_ack(origin, prefixes, priority);
+                // La trame traitée peut venir d'un autre lien que `origin`.
+                self.relayed.insert(origin);
             }
         }
     }

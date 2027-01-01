@@ -36,10 +36,12 @@ mod names;
 mod signer;
 
 pub use batch::{open_batch, open_proof, seal_batch, seal_batch_proof};
+pub use compressed::recognise_compressed;
 pub use compressed::{
     author_fingerprint, compress, compress_short, name_short_id, open_compressed, CompressError,
     ResolveError, MAX_RESOLUTION_TRIES,
 };
+pub use compressed_batch::recognise_compressed_proof;
 pub use compressed_batch::{
     compress_batch, compress_batch_short, compress_proof, compress_proof_short,
     open_compressed_batch, open_compressed_proof, BatchResolveError, UnresolvedEntry,
