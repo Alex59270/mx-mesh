@@ -365,20 +365,13 @@ fn a_leaf_receives_and_merges_another_authors_state() {
 }
 
 #[test]
-fn a_leaf_does_not_relay_another_authors_registry_operations_at_linkup() {
-    let leaf = released_operations(true);
-    assert_eq!(
-        leaf.len(),
-        1,
-        "seule l'écriture locale part, pas l'opération _mx d'autrui"
-    );
-    assert_eq!(leaf[0].author(), key(LEAF_SEED));
-    assert_eq!(leaf[0].payload(), set(&[7]));
-
-    let full = released_operations(false);
-    assert_eq!(
-        full.len(),
-        2,
-        "témoin : un nœud complet synchronise le registre puis son écriture"
-    );
+fn a_leaf_syncs_another_authors_registry_operations_at_linkup() {
+    for leaf in [true, false] {
+        let sent = released_operations(leaf);
+        assert_eq!(sent.len(), 2, "feuille : {leaf}");
+        assert_eq!(sent[0].author(), key(ADMIN_SEED), "feuille : {leaf}");
+        assert_eq!(sent[0].id().cell(), "_mx", "feuille : {leaf}");
+        assert_eq!(sent[1].author(), key(LEAF_SEED), "feuille : {leaf}");
+        assert_eq!(sent[1].payload(), set(&[7]), "feuille : {leaf}");
+    }
 }
