@@ -374,6 +374,28 @@ fn asked_for_0644(dir: &Path) -> u32 {
     file.metadata().expect("référence").permissions().mode()
 }
 
+/// La faute d'une ligne déjà écrite n'est pas mise sur le compte de la signature ajoutée.
+#[test]
+fn a_faulty_line_already_in_the_file_keeps_its_rank() {
+    let dir = scratch();
+    let rights = rights(&dir, 3);
+    let path = dir.0.join("lost.toml");
+    for (second, said) in [
+        (
+            line(1),
+            "opération 2 : même administrateur que l'opération 1",
+        ),
+        (
+            hex::encode(&revoked("t1", LOST, 8, 2).encode()),
+            "opération 2 : elle vise une autre clé (ou une autre date) que la première",
+        ),
+    ] {
+        fs::write(&path, file_text(&[line(1), second])).expect("écriture");
+        let refused = sign(&path, &rights, &signature(3)).expect_err("refus");
+        assert_eq!(refused.to_string(), format!("{path:?} : {said}"));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_file_written_is_readable_by_all_and_replaces_a_link_and_a_leftover() {

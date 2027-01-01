@@ -384,6 +384,11 @@ fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
     assert_eq!(trial.names(), before);
 
     assert_eq!(program(&trial, &["--force"]).status.code(), Some(2));
+    let other = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+        .args(["autre", "a", "b", "c", "d", "e"])
+        .output()
+        .expect("lancement");
+    assert_eq!(other.status.code(), Some(2));
     assert_eq!(trial.names(), before);
 
     let signed = program(&trial, &["--sign"]);

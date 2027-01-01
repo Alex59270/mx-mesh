@@ -473,7 +473,8 @@ pub fn prepare_revocation(
     }
     let stamp = |at: UnixMillis| Hlc::from_raw(at.0.saturating_mul(1 << COUNTER_BITS));
     // Toutes les écritures de la milliseconde demandée restent sous l'horizon.
-    let horizon = Hlc::from_raw(stamp(date).to_raw() | ((1 << COUNTER_BITS) - 1));
+    let last = (1 << COUNTER_BITS) - 1;
+    let horizon = Hlc::from_raw(stamp(date).to_raw().saturating_add(last));
     let (entity, payload) =
         mx_registry::revocation(rights.theatre(), &target, horizon).map_err(RevokeError::Build)?;
     let op = Operation::new(
