@@ -585,13 +585,13 @@ impl core::fmt::Display for PreparedRevocation {
                      1. Compléter d'abord la copie des droits donnée à cette commande avec les \
                      lignes `operations` de {file:?}, et lancer toute exclusion suivante avec \
                      cette copie complétée.\n  \
-                     2. puis ajouter ces lignes au fichier des droits d'un seul nœud en service et \
+                     2. Ajouter ensuite ces lignes au fichier des droits d'un seul nœud en service et \
                      relancer ce nœud : il les transmet aux autres. Si la machine exclue reliait \
                      seule deux parties du réseau, comme au milieu d'une chaîne, faire de même sur \
                      un nœud de chaque côté.\n\
                      Un nœud en marche ne lit pas le fichier ; un nœud coupé des autres ne \
                      l'apprend qu'à son retour. `mx-node` n'affiche pas les exclusions reçues : \
-                     dans le doute sur un nœud, lui ajouter aussi les lignes."
+                     dans le doute sur un nœud, lui ajouter aussi les lignes et le relancer."
                 )?;
             }
             held => {

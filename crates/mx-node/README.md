@@ -463,9 +463,9 @@ Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cet
 retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
 
 En venant d'une version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée
-en l'omettant seulement du fichier. La signer avec une copie des droits où elle figure encore (sans
-son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les lignes au
-fichier des droits de chaque nœud et le relancer.
+en l'omettant seulement du fichier. Signer la révocation avec une copie des droits où elle figure
+encore (sans son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les
+lignes au fichier des droits de chaque nœud et le relancer.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -499,7 +499,7 @@ Une fois la machine exclue à la date demandée :
 
 Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
 nœud ne défait pas l'exclusion. `mx-node` n'affiche pas les exclusions reçues : dans le doute sur un
-nœud, lui ajouter aussi les lignes.
+nœud, lui ajouter aussi les lignes et le relancer.
 
 Pour retirer un seul droit sans exclure la machine : un **retrait** signé
 (`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis

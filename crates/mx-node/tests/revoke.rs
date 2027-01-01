@@ -148,7 +148,7 @@ fn preparing_shows_everything_and_writes_nothing() {
         format!("{EXCLUDED}{DATE}"),
         "d'un seul nœud".to_owned(),
         "\n  1. Compléter d'abord".to_owned(),
-        "\n  2. puis ajouter ces lignes".to_owned(),
+        "\n  2. Ajouter ensuite ces lignes".to_owned(),
         "reliait seule deux parties du réseau, comme au milieu d'une chaîne".to_owned(),
         "un nœud de chaque côté".to_owned(),
         "n'affiche pas les exclusions reçues".to_owned(),
@@ -538,7 +538,7 @@ fn a_fourth_exclusion_in_a_row_sees_the_three_before() {
         let first = earlier
             .find("Compléter d'abord")
             .expect("Compléter d'abord");
-        let then = earlier.find("puis ajouter ces lignes").expect("ajout");
+        let then = earlier.find("Ajouter ensuite ces lignes").expect("ajout");
         assert!(first < then, "{earlier}");
     }
     assert!(said[3].contains(NOT_EXCLUDED), "{}", said[3]);
