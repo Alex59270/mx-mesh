@@ -494,7 +494,7 @@ fn cadence(third: Third) -> (Vec<u64>, Vec<u64>, Hub) {
     let (mut at_a, mut at_b) = (Vec::new(), Vec::new());
     let (mut seen_a, mut seen_b) = (0, 0);
     for ms in (0..60_000).step_by(10) {
-        if ms >= 2_000 && ms < 50_000 && ms % 500 == 0 {
+        if (2_000..50_000).contains(&ms) && ms % 500 == 0 {
             state(&a.host, &format!("de-a-{ms}"));
             state(&b.host, &format!("de-b-{ms}"));
         }
