@@ -6708,3 +6708,15 @@ isolées** et non un nœud entier, identifiants de 32 o, médiane de 15 séries,
 Le chemin compact est toujours plus lent, jusqu'à plusieurs dizaines de fois sur une grande liste
 déjà triée. Une cible sans système qui aurait beaucoup de données le paierait. Ces temps ne disent
 rien de ceux d'un Cortex-M4.
+
+## Délai entre deux programmes, mode texte de `mx-node` (#714)
+
+`sh scripts/mesures-714.sh` : deux `mx-node run --json` (`--release`) sur **une seule machine**,
+lien UDP chiffré en boucle locale. Un passage est le temps entre l'écriture d'une demande sur
+l'entrée de `a` et la lecture de la ligne `data` sur la sortie de `b`, pour une `obs` de nom neuf.
+Les passages sont espacés de 100 à 200 ms au hasard, toutes les `flash` puis toutes les `routine`.
+
+**Attendu, écrit avant la mesure** (calculé) : 20 à 40 ms en `flash` ; jusqu'à 100 ms de plus en
+`routine`.
+
+**Rien n'est mesuré entre deux machines** : ni réseau, ni radio, ni perte.

@@ -1208,6 +1208,10 @@ ancienne »). Le programme `mx-node` (`crates/mx-node/README.md`) fait ce montag
 lien UDP par voisin, chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code
 à écrire.
 
+Depuis un autre langage, et sans serveur TAK, `mx-node run --json` échange une ligne JSON par
+écriture et par valeur reçue : format, exemple en Python et limites dans `crates/mx-node/README.md`,
+« Mode texte ».
+
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :

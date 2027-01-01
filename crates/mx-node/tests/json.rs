@@ -14,7 +14,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{key, signer, trial, write, ADMIN, NODE_A};
+use common::{key, signer, trial, write, ADMIN, NODE_A, NODE_B};
 use matrix::mx_core::{Hlc, Operation, Priority};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
@@ -49,10 +49,16 @@ fn lines_of(from: impl Read + Send + 'static) -> Receiver<String> {
 
 impl Program {
     fn run(config: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_mx-node"))
-            .arg("run")
-            .arg(config)
-            .arg("--json")
+        Self::spawn(
+            Command::new(env!("CARGO_BIN_EXE_mx-node"))
+                .arg("run")
+                .arg(config)
+                .arg("--json"),
+        )
+    }
+
+    fn spawn(command: &mut Command) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -396,4 +402,160 @@ fn reset_epoch_does_not_require_the_right_to_write_cot_objects() {
     let (code, said) = command(&reset);
     assert_eq!(code, Some(0), "{said}");
     assert!(dir.join("a/link.epoch").exists());
+}
+
+/// L'exemple du dépôt, tel quel, sur un nœud ; `python3` est tué à la fin, et `mx-node` s'arrête
+/// avec son entrée.
+fn example(config: &Path) -> (Program, Receiver<String>) {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/echange.py");
+    let mut program = Program::spawn(
+        Command::new("python3")
+            .arg(script)
+            .arg(env!("CARGO_BIN_EXE_mx-node"))
+            .arg(config),
+    );
+    let output = std::mem::replace(&mut program.output, channel().1);
+    (program, output)
+}
+
+#[test]
+fn the_python_example_exchanges_an_observation_a_state_and_an_alert() {
+    let (_, [a, b]) = essai();
+    let nodes = [example(&a), example(&b)];
+    for ((program, output), other) in nodes.iter().zip([NODE_B, NODE_A]) {
+        let other: String = common::hex(&key(other).0[..4]);
+        let mut wanted = vec![
+            (format!("/t1/c1/obs/pos/{other} "), "routine"),
+            (format!("/t1/c1/state/mode/{other} "), ""),
+            (format!("/t1/c1/obs/alert/{other}-"), "flash"),
+        ];
+        let started = Instant::now();
+        while !wanted.is_empty() {
+            let left = LIMIT.saturating_sub(started.elapsed());
+            let line = output
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("{wanted:?} attendus : {}", program.said()));
+            wanted.retain(|(entity, priority)| {
+                !(line.starts_with(entity.as_str()) && line.ends_with(priority))
+            });
+        }
+    }
+}
+
+/// Lit la sortie de `program` jusqu'à ce que chaque texte attendu soit venu sur une ligne `data`.
+fn data_lines(program: &Program, mut wanted: Vec<(&str, bool)>) {
+    while !wanted.is_empty() {
+        let line = program.next(r#""type":"data""#);
+        wanted.retain(|(text, replay)| {
+            let found = line.contains(&format!(r#""text":"{text}""#))
+                && line.contains(r#""replay":true"#) == *replay;
+            !found
+        });
+    }
+}
+
+#[test]
+fn after_a_kill_what_was_known_is_replayed_and_what_was_missed_arrives() {
+    let (_, [a, b]) = essai();
+    let mut neighbor = Program::run(&b);
+    neighbor.next(r#""type":"ready""#);
+    let mut node = Program::run(&a);
+    node.send(&write_line("m", "state/mode/a", "routine", "avant"));
+    node.next(r#""type":"written","id":"m","durable":true"#);
+    neighbor.send(&write_line("n", "state/mode/b", "routine", "connu"));
+    data_lines(&node, vec![("connu", false)]);
+    node.signal(Signal::KILL);
+    let (status, _) = node.end();
+    assert_eq!(status.code(), None, "tué, sans arrêt propre");
+
+    for (id, entity, priority, text) in [
+        ("s", "state/task/b", "routine", "ordre du jour"),
+        ("f", "obs/alert/b-1", "flash", "alerte manquée"),
+        ("o", "obs/pos/b", "routine", "position manquée"),
+    ] {
+        neighbor.send(&write_line(id, entity, priority, text));
+        neighbor.next(&format!(r#""type":"written","id":"{id}""#));
+    }
+    let node = Program::run(&a);
+    data_lines(
+        &node,
+        vec![
+            ("avant", true),
+            ("connu", true),
+            ("ordre du jour", false),
+            ("alerte manquée", false),
+            ("position manquée", false),
+        ],
+    );
+}
+
+/// Un nœud dont personne ne lit la sortie.
+fn unread(config: &Path) -> Program {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+        .arg("run")
+        .arg(config)
+        .arg("--json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("lancement");
+    Program {
+        input: child.stdin.take(),
+        output: channel().1,
+        errors: channel().1,
+        child,
+    }
+}
+
+const NAMES: usize = 8;
+const ROUNDS: usize = 200;
+
+/// Le programme de `a` ne lit rien pendant que le voisin réécrit les mêmes noms : le nœud prend
+/// encore une écriture, et ne garde à écrire que la dernière valeur de chaque nom.
+#[test]
+fn a_program_that_does_not_read_does_not_stop_the_node_which_keeps_the_latest_values_only() {
+    let (_, [a, b]) = essai();
+    let mut neighbor = Program::run(&b);
+    neighbor.next(r#""type":"ready""#);
+    let mut node = unread(&a);
+    let padding = "x".repeat(900);
+    for number in 0..ROUNDS {
+        for name in 0..NAMES {
+            let text = format!("{number:04}-{name}-{padding}");
+            neighbor.send(&write_line(
+                "w",
+                &format!("obs/big/{name}"),
+                "routine",
+                &text,
+            ));
+        }
+        for _ in 0..NAMES {
+            neighbor.next(r#""type":"written""#);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    node.send(&write_line(
+        "alive",
+        "state/mode/a",
+        "routine",
+        "toujours là",
+    ));
+    data_lines(&neighbor, vec![("toujours là", false)]);
+
+    let output = lines_of(node.child.stdout.take().expect("sortie"));
+    let mut read = Vec::new();
+    while let Ok(line) = output.recv_timeout(Duration::from_secs(3)) {
+        if line.contains("/obs/big/") {
+            read.push(line);
+        }
+    }
+    let last = ROUNDS - 1;
+    for name in 0..NAMES {
+        let value = format!(r#""text":"{last:04}-{name}-"#);
+        assert!(read.iter().any(|line| line.contains(&value)), "{value}");
+    }
+    // Le tube retient une soixantaine de ces lignes, la file une par nom.
+    assert!(read.len() < NAMES * ROUNDS / 4, "{} lignes", read.len());
 }
