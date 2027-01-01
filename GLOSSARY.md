@@ -168,6 +168,10 @@ _À éviter_ : vue, cache (un cache d'états est un choix de mémoire, pas ce te
 Classe réservée, interface vide ; toute opération `order` est rejetée (D-011).
 _À éviter_ : commande
 
+**Renvoi** (d'une alerte) :
+Nouvel envoi d'une opération `Flash` sur un lien, au plus deux fois, sans attendre d'accusé.
+Distinct du relais, qui la porte plus loin, et de la réémission de garde, qui attend un accusé.
+
 **Priorité** (`Priority`) :
 `Flash` > `Immediate` > `Routine` ; codes sur le fil 2, 1, 0 (D-013, D-023).
 _À éviter_ : urgence, niveau

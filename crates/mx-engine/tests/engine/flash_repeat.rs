@@ -9,10 +9,12 @@ use mx_core::{EntityName, Hlc, Millis, NodeId, Operation, Priority};
 use mx_crypto::Ed25519Signer;
 use mx_custody::{GuardFactor, RetransmitConfig, RetransmitSeed, StaticPolicy};
 use mx_engine::{
-    encode_envelope_frame, Engine, EngineConfig, Event, FrameBudget, HostTime, Ingestion, LinkId,
-    Output, ReleasedBytes,
+    encode_envelope_frame, encode_parents_request_frame, encode_registry_fingerprint_frame, Engine,
+    EngineConfig, Event, FrameBudget, HostTime, Ingestion, LinkId, Output, ParentsRequest,
+    ReleasedBytes,
 };
-use mx_ports::{AccessPolicy, AllowAll, CustodyPolicy, Frame, LocalWrite, Signer};
+use mx_ports::{AccessPolicy, AllowAll, CustodyPolicy, Frame, LocalWrite, Signer, Store};
+use mx_registry::RegistryFingerprint;
 use mx_store_mem::MemStore;
 
 use crate::link_restored::{
@@ -20,7 +22,8 @@ use crate::link_restored::{
     PEER_SEED,
 };
 use crate::support::{
-    name, registry_enrolling, revocation_op, sealed, set, signer, ADMIN_SEED, REFERENCE_HLC,
+    enrolment_op, name, registry_enrolling, revocation_op, sealed, set, signer, ADMIN_SEED,
+    REFERENCE_HLC,
 };
 
 const NODE_SEED: [u8; 32] = [0x09; 32];
@@ -387,6 +390,252 @@ fn a_resend_is_not_queued_behind_waiting_flash_data() {
     assert_eq!(next.len(), 1);
     assert_ne!(next, due);
     assert_eq!(ready(&mut engine, 3_500), due);
+}
+
+/// Lien à crédit d'une trame de 200 o, une `Routine` en file à qui la réserve doit le tour
+/// suivant, et le renvoi d'`ALERT` dû. Rend la trame de cette alerte.
+fn reserve_owes_a_routine() -> (Node, Vec<Frame>) {
+    let mut engine = credited();
+    engine.set_link_frame_budget(LINK, FrameBudget(200));
+    ready(&mut engine, 0);
+    write(&mut engine, "/t1/c42/obs/track/r1", Priority::Routine, 50);
+    let due = data(&alert(&mut engine, ALERT, 100));
+    assert_eq!(due.len(), 1, "l'alerte part, la `Routine` attend : {due:?}");
+    assert_eq!(ticked(&mut engine, 3_200), 0, "aucun crédit");
+    (engine, due)
+}
+
+#[test]
+fn an_immediate_written_behind_the_routine_reserve_passes_before_a_due_resend() {
+    let (mut engine, due) = reserve_owes_a_routine();
+    let routine = ready(&mut engine, 3_300);
+    assert_ne!(routine, due, "le tour de la réserve `Routine`");
+    let urgent = write(
+        &mut engine,
+        "/t1/c42/obs/track/now",
+        Priority::Immediate,
+        3_400,
+    );
+    assert_eq!(data(&urgent), Vec::<Frame>::new());
+    let next = ready(&mut engine, 3_500);
+    assert_eq!(next.len(), 1);
+    assert_ne!(next, due, "l'`Immediate` d'abord");
+    assert_eq!(ready(&mut engine, 3_600), due);
+}
+
+#[test]
+fn a_fresh_flash_passes_before_a_resend_the_routine_reserve_held_back() {
+    let (mut engine, due) = reserve_owes_a_routine();
+    ready(&mut engine, 3_300);
+    let fresh = alert(&mut engine, "/t1/c42/obs/alert/fresh", 3_400);
+    assert_eq!(data(&fresh), Vec::<Frame>::new());
+    assert_ne!(ready(&mut engine, 3_500), due, "la `Flash` d'abord");
+    assert_eq!(ready(&mut engine, 3_600), due);
+}
+
+#[test]
+fn a_link_down_leaves_no_deadline_behind() {
+    let mut engine = node(|_| {});
+    alert(&mut engine, ALERT, 100);
+    send(&mut engine, Event::LinkDown { link: LINK });
+    assert!(
+        deadline(&engine).is_none_or(|at| at > 8_100),
+        "{:?}",
+        deadline(&engine)
+    );
+}
+
+#[test]
+fn a_link_up_again_forgets_what_the_former_session_still_owed() {
+    let mut engine = node(|_| {});
+    alert(&mut engine, ALERT, 100);
+    let fingerprint = frames(&link_up(&mut engine, 1_000)).remove(0);
+    receive(&mut engine, fingerprint, 1_000);
+    assert_eq!(ticked(&mut engine, 3_100), 0);
+    assert_eq!(ticked(&mut engine, 8_100), 0);
+}
+
+#[test]
+fn urgent_answers_waiting_for_their_share_pass_before_a_due_resend() {
+    let mut engine = node(|_| {});
+    engine.set_link_frame_budget(LINK, FrameBudget(200));
+    let mut wanted = Vec::new();
+    for n in 0..4 {
+        let entity = format!("/t1/c42/obs/track/asked{n}");
+        write(&mut engine, &entity, Priority::Immediate, 50);
+        let held = engine.store().latest_obs(&name(&entity)).expect("lu");
+        wanted.push(held.expect("écrite").id().prefix());
+    }
+    let due = data(&alert(&mut engine, ALERT, 100));
+    let request = ParentsRequest::new(wanted, Vec::new()).expect("demande valide");
+    let request = encode_parents_request_frame(&request, 200).expect("tient");
+    // La part d'une fenêtre ne porte qu'une réponse : les autres attendent hors de la file.
+    assert_eq!(data(&receive(&mut engine, request, 3_050)).len(), 1);
+    for ms in [3_100, 3_200] {
+        let answer = data(&tick(&mut engine, ms));
+        assert_eq!(answer.len(), 1, "à {ms} ms");
+        assert_ne!(answer, due, "à {ms} ms");
+    }
+    let last = data(&tick(&mut engine, 3_300));
+    assert_eq!(
+        last.len(),
+        2,
+        "la dernière réponse, puis le renvoi : {last:?}"
+    );
+    assert_eq!(last.last(), due.first());
+}
+
+/// Trames qui portent `ALERT`.
+fn of_the_alert(output: &Output) -> usize {
+    data(output)
+        .iter()
+        .filter(|f| f.bytes.windows(10).any(|w| w == b"alert/mine"))
+        .count()
+}
+
+/// Lien ouvert dont le journal tient cinq enrôlements, et un envoi du registre qui en part un par
+/// `Tick`.
+fn registry_to_send() -> (Node, Frame) {
+    let mut engine = node(|config| config.parents_answer_capacity = NonZeroUsize::MIN);
+    for n in 0..5 {
+        let key = signer([0x31 + n; 32]).public_key();
+        let op = enrolment_op(&key, 1_000 + u64::from(n));
+        let frame = encode_envelope_frame(&sealed(&op, ADMIN_SEED), 1_200).expect("tient");
+        receive(&mut engine, frame, 0);
+    }
+    let other = RegistryFingerprint::new([9; 32]);
+    let differs = encode_registry_fingerprint_frame(&other, 1_200).expect("tient");
+    (engine, differs)
+}
+
+#[test]
+fn a_resend_waits_while_the_registry_is_being_sent() {
+    let (mut engine, differs) = registry_to_send();
+    receive(&mut engine, differs, 100);
+    assert_eq!(of_the_alert(&alert(&mut engine, ALERT, 200)), 1);
+    assert_eq!(of_the_alert(&tick(&mut engine, 3_200)), 0, "envoi en cours");
+    let later: usize = (1..=10)
+        .map(|n| of_the_alert(&tick(&mut engine, 3_200 + n)))
+        .sum();
+    assert_eq!(later, 1);
+}
+
+#[test]
+fn an_alert_held_during_the_registry_send_keeps_its_resends() {
+    let (mut engine, differs) = registry_to_send();
+    send(&mut engine, Event::LinkDown { link: LINK });
+    link_up(&mut engine, 100);
+    assert_eq!(of_the_alert(&alert(&mut engine, ALERT, 200)), 0, "retenue");
+    let mut sent = of_the_alert(&receive(&mut engine, differs, 300));
+    for n in 1..=10 {
+        sent += of_the_alert(&tick(&mut engine, 300 + n));
+    }
+    assert_eq!(sent, 1, "son premier envoi");
+    assert_eq!(of_the_alert(&tick(&mut engine, 3_400)), 1, "puis le renvoi");
+}
+
+#[test]
+fn a_relayed_alert_the_custody_does_not_send_itself_is_repeated_to_a_guardian() {
+    let guardian = signer([0x0c; 32]).public_key();
+    let custody = StaticPolicy::with_retransmit(
+        signer(NODE_SEED).public_key(),
+        [guardian],
+        GuardFactor::new(1),
+        RetransmitConfig::new(Millis(60_000), Millis(60_000), RetransmitSeed(1)),
+    )
+    .expect("politique de garde");
+    let mut engine = node_with(config(), custody, AllowAll);
+    for (link, peer) in [
+        (LINK, crate::link_restored::peer()),
+        (OTHER, NodeId(guardian.0)),
+    ] {
+        let up = Event::LinkUp {
+            link,
+            now: after(0),
+        };
+        let fingerprint = frames(&engine.handle(up).expect("LinkUp")).remove(0);
+        let heard = Event::FrameReceived {
+            from: link,
+            peer,
+            frame: fingerprint,
+            now: after(0),
+        };
+        engine.handle(heard).expect("empreinte");
+    }
+    engine.set_link_flash_relay(OTHER, true);
+    engine.set_link_flash_repeat(OTHER, true);
+    let op = Operation::new(
+        name("/t1/c42/state/alert/theirs"),
+        Vec::new(),
+        Hlc::from_raw(REFERENCE_HLC),
+        signer(PEER_SEED).public_key(),
+        Priority::Flash,
+        set(b"v"),
+    )
+    .expect("state sans parent");
+    let received = Event::FrameReceived {
+        from: LINK,
+        peer: crate::link_restored::peer(),
+        frame: encode_envelope_frame(&sealed(&op, PEER_SEED), 1_200).expect("tient"),
+        now: after(100),
+    };
+    assert_eq!(targets(&engine.handle(received).expect("reçue")), [OTHER]);
+    let due = engine.handle(Event::Tick { now: after(3_100) });
+    assert_eq!(targets(&due.expect("Tick")), [OTHER]);
+}
+
+#[test]
+fn an_alert_the_custody_has_given_up_on_is_repeated() {
+    let absent = signer([0x0c; 32]).public_key();
+    let custody = StaticPolicy::with_retransmit(
+        signer(NODE_SEED).public_key(),
+        [signer(PEER_SEED).public_key(), absent],
+        GuardFactor::new(2),
+        RetransmitConfig::new(Millis(60_000), Millis(60_000), RetransmitSeed(1)),
+    )
+    .expect("politique de garde");
+    let mut engine = node_with(config(), custody, AllowAll);
+    engine.set_link_flash_repeat(LINK, true);
+    let up = Event::LinkUp {
+        link: LINK,
+        now: after(0),
+    };
+    let fingerprint = frames(&engine.handle(up).expect("LinkUp")).remove(0);
+    let heard = Event::FrameReceived {
+        from: LINK,
+        peer: crate::link_restored::peer(),
+        frame: fingerprint,
+        now: after(0),
+    };
+    engine.handle(heard).expect("empreinte");
+    // Un des deux gardiens révoqué : `k = 2` est hors de portée, la garde n'émettra plus rien.
+    let enrolled = enrolment_op(&absent, REFERENCE_HLC - 2);
+    let enrolled = Event::FrameReceived {
+        from: LINK,
+        peer: crate::link_restored::peer(),
+        frame: encode_envelope_frame(&sealed(&enrolled, ADMIN_SEED), 1_200).expect("tient"),
+        now: after(40),
+    };
+    engine.handle(enrolled).expect("enrôlement");
+    let op = revocation_op(&absent, REFERENCE_HLC - 1, REFERENCE_HLC, Vec::new());
+    let revoked = Event::FrameReceived {
+        from: LINK,
+        peer: crate::link_restored::peer(),
+        frame: encode_envelope_frame(&sealed(&op, ADMIN_SEED), 1_200).expect("tient"),
+        now: after(50),
+    };
+    engine.handle(revoked).expect("révocation");
+    let write = LocalWrite {
+        entity: name(STATE_ALERT),
+        priority: Priority::Flash,
+        payload: set(b"v"),
+    };
+    let now = after(100);
+    engine
+        .handle(Event::LocalWrite { write, now })
+        .expect("écriture");
+    let later = Event::Tick { now: after(3_100) };
+    assert_eq!(data(&engine.handle(later).expect("Tick")).len(), 1);
 }
 
 #[test]

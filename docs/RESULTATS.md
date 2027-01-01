@@ -6248,12 +6248,12 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 
 | classe 0 | avant | après | écart |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | 447 092 | 449 284 | +2 192 |
+| Flash du moteur (o, plafond 450 000) | 447 092 | 449 224 | +2 132 |
 | pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 556 | +112 |
 | pic de pile, essai de profondeur (o) | 19 420 | 19 452 | +32 |
 | pic de tas, `m_pic`, essai `20x12` (o) | 220 408 | 220 408 | 0 |
 
-Il reste 716 o sous le plafond de Flash.
+Il reste 776 o sous le plafond de Flash.
 
 ## Renvoi borné d'une alerte `Flash` (#564, D-272, 2026-12-31)
 

@@ -74,7 +74,7 @@ pub(super) enum Demand {
 /// trop pourrait partir ; rien d'autre ne dépend de cette trace.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct QueuedBody {
-    len: usize,
+    pub(super) len: usize,
     digest: u64,
 }
 

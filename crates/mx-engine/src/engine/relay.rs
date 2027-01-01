@@ -23,9 +23,11 @@ impl<
     /// Coupé par défaut ; le réglage survit à `LinkDown` et ne change rien à ce qui est déjà en
     /// file. Le relais de `_mx` n'en dépend pas, et un nœud feuille ne relaie jamais.
     ///
-    /// Le relais n'est ni acquitté ni réémis : une opération que le budget de `link` ne porte pas
-    /// est passée sans erreur, comme une trame perdue ensuite, de même qu'une opération que le
-    /// journal illisible ne permet pas de dire non bloquée. Seule la réconciliation la rattrape.
+    /// Le relais n'attend aucun accusé. Avec le renvoi des alertes actif sur `link`
+    /// ([`Engine::set_link_flash_repeat`]), la copie relayée repart au plus deux fois ; sans lui,
+    /// elle n'est pas réémise. Une opération que le budget de `link` ne porte pas est passée sans
+    /// erreur et n'est pas renvoyée, de même qu'une opération que le journal illisible ne permet
+    /// pas de dire non bloquée : seule la réconciliation les rattrape.
     /// Une opération bloquée ([`super::Action::WriteBlocked`]) n'est jamais relayée.
     pub fn set_link_flash_relay(&mut self, link: LinkId, relay: bool) {
         if relay {

@@ -201,6 +201,11 @@ impl LinkScheduler {
         !self.flash.is_empty() || !self.immediate.is_empty()
     }
 
+    /// Vrai si la réserve `Routine` prendrait la trame suivante à un `Flash` ou `Immediate`.
+    fn reserve_due(&self) -> bool {
+        !self.routine.is_empty() && self.debt > 0 && !self.last_was_reserve
+    }
+
     fn replace_obs_in_place(
         &mut self,
         priority: Priority,
@@ -456,7 +461,7 @@ impl Counts {
 
 impl Scheduler for LinkScheduler {
     fn holds_urgent(&self) -> bool {
-        self.has_high_priority()
+        self.has_high_priority() || self.reserve_due()
     }
 
     fn enqueue(&mut self, item: Outgoing) {
@@ -497,8 +502,7 @@ impl Scheduler for LinkScheduler {
         self.drop_oversized(budget_bytes);
         let high_pending = self.has_high_priority();
         let routine_pending = !self.routine.is_empty();
-        let reserve_turn =
-            high_pending && routine_pending && self.debt > 0 && !self.last_was_reserve;
+        let reserve_turn = high_pending && self.reserve_due();
         let mut counts = Counts::default();
         let mut stopped = false;
         if reserve_turn {
