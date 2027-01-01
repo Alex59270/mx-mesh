@@ -453,26 +453,22 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Ok(true)
     }
 
-    /// Comme [`read`](Self::read), chaque événement relayé avant la trame qui le suit. Les
-    /// événements et les lectures sans trame ont leur borne, bien plus basse.
+    /// Comme [`read`](Self::read), avec les événements, que le port fait passer avant toute
+    /// nouvelle trame. Les lectures sans trame ont leur borne, bien plus basse.
     fn read_session(&mut self, session: Session<T>, now: HostTime) -> Result<bool, NodeError> {
         let (mut reads, mut idle, mut overflowed) = (0, 0, 0);
         while reads < READS_PER_STEP && idle < SESSION_IDLE_READS_PER_STEP {
-            if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
-                idle += 1;
-                self.link_changed(peer, change, now)?;
-            } else if let Some((peer, frame)) = self.transport.poll_recv() {
+            if let Some((peer, frame)) = self.transport.poll_recv() {
                 reads += 1;
                 self.enqueue(peer, frame, &mut overflowed, now)?;
-            } else if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
-                // La lecture s'est arrêtée à cet événement.
-                idle += 1;
+                continue;
+            }
+            if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
                 self.link_changed(peer, change, now)?;
-            } else if (session.more_to_read)(&self.transport) {
-                idle += 1;
-            } else {
+            } else if !(session.more_to_read)(&self.transport) {
                 return Ok(false);
             }
+            idle += 1;
         }
         Ok(true)
     }

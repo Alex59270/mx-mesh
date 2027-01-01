@@ -393,27 +393,24 @@ fn open_links() -> [Link; 2] {
 }
 
 #[test]
-fn one_step_reads_every_data_frame_waiting_on_an_open_link() {
-    let [la, mut lb] = open_links();
-    let inbox = la.inner().inbox.clone();
-    inbox.borrow_mut().clear();
-    for n in 0..256_u16 {
-        lb.send(
-            &Destination::Peer(neighbor(A)),
-            Frame {
-                bytes: n.to_le_bytes().to_vec(),
-            },
-        )
-        .expect("envoi");
+fn one_step_reads_as_many_data_frames_on_an_open_link_as_on_an_ordinary_one() {
+    for (waiting, left) in [(256, 0), (1_025_u16, 1)] {
+        let [la, mut lb] = open_links();
+        let inbox = la.inner().inbox.clone();
+        inbox.borrow_mut().clear();
+        for n in 0..waiting {
+            let bytes = n.to_le_bytes().to_vec();
+            lb.send(&Destination::Peer(neighbor(A)), Frame { bytes })
+                .expect("envoi");
+        }
+        let host = Host::default();
+        let mut a = builder(A, B, &host)
+            .session_transport(la)
+            .build()
+            .expect("nœud");
+        a.step(at(200)).expect("pas");
+        assert_eq!(inbox.borrow().len(), left, "{waiting} trames");
     }
-    assert_eq!(inbox.borrow().len(), 256);
-    let host = Host::default();
-    let mut a = builder(A, B, &host)
-        .session_transport(la)
-        .build()
-        .expect("nœud");
-    a.step(at(200)).expect("pas");
-    assert_eq!(inbox.borrow().len(), 0);
 }
 
 /// Un fil qui apporte `left` demandes de session différentes, et compte les lectures.
