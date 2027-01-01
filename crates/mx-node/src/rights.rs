@@ -214,6 +214,10 @@ pub struct Rights {
     theatre: String,
     anchor: Vec<PublicKey>,
     rights: Vec<Right>,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "lu au démarrage de `run`, Linux seulement")
+    )]
     operations: Vec<VerifiedOp>,
     registry: Registry,
 }
@@ -304,6 +308,7 @@ impl Rights {
     }
 
     /// Les opérations signées, dans l'ordre du fichier.
+    #[cfg(target_os = "linux")]
     pub(crate) fn operations(&self) -> &[VerifiedOp] {
         &self.operations
     }
