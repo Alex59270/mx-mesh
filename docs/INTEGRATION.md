@@ -659,7 +659,9 @@ nœuds doivent recevoir les opérations de tous les auteurs** : un nœud refuse 
 que son registre ne connaît pas. La clé d'administration n'a rien à faire sur les nœuds : signez
 ailleurs, et transportez les octets de `seal(...)?.encode()`, que le nœud relit par
 `open(Envelope::decode(&octets)?)?`. Une opération donnée au seul `registry` n'est **pas**
-transmise aux voisins : seul ce qui est au journal l'est (§11).
+transmise aux voisins : seul ce qui est au journal l'est (§11). `mx-node` range pour cette raison au
+journal, au démarrage, les opérations de son fichier des droits (`Store::insert`, puis `commit` ;
+D-277).
 
 ### Transport et `NodeId`
 

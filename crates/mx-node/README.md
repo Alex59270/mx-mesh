@@ -18,8 +18,9 @@ ou lignes JSON, jusqu'à un arrêt demandé.
   rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
   d'époque : les objets que les autres nœuds n'ont pas sont alors perdus, et les révocations
   oubliées (L-33 de `docs/LIMITES.md`).
-- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud au fichier des
-  droits d'un essai : le recréer avec le bon nombre.
+- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud à un essai :
+  en créer un autre avec le bon nombre, dans un dossier neuf, et repartir de ses clés, de ses
+  droits et de journaux neufs. Des droits signés autrement s'ajoutent par un fichier (« Droits »).
 - **Au-delà d'un voisin direct, c'est lent.** Une position peut mettre jusqu'à 90 s pour traverser la
   chaîne de cinq (calculé, sans perte). Essayé en boucle locale au temps simulé, pas sur cinq
   machines.
@@ -76,9 +77,11 @@ autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avan
 est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur chaque nœud), le
-théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
-invisible (#607).
+**Lien sain mais rien n'arrive** : vérifier que le receveur a l'enrôlement et le droit de l'auteur,
+par son fichier des droits ou reçus d'un voisin, sans révocation ni retrait qui les vise (des
+fichiers différents d'un nœud à l'autre sont normaux ; `mx-node rights` n'affiche que le fichier,
+pas ce que le journal a reçu), le théâtre et l'heure ; puis `link.key`, `key_id` et
+`link.neighbor`. Un refus chez le receveur reste invisible (#607).
 
 **Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
 est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
@@ -287,7 +290,7 @@ cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
-| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
+| « écriture refusée (nom) » | vérifier le droit de ce nœud sur ce nom (`mx-node rights` sur son fichier ; une révocation ou un retrait reçu d'un voisin ne s'y voit pas), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
 | « observations récemment écrites ici ou reçues » | panne du journal : des observations récentes, même affichées ou envoyées, peuvent y manquer ; hors celles nommées par « écriture non confirmée », les autres ne sont pas nommées |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
@@ -434,17 +437,35 @@ en double, aucune opération, une opération illisible, mal signée ou refusée 
 de 1 Mio.
 
 `check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit d'un
-autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
+autre nœud est accepté, et les écritures de celui-ci sont alors refusées tant que ces opérations
+ne sont pas arrivées par un voisin.
 
-Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
-reçoivent le même fichier.
+Au démarrage, `run` range au journal les opérations du fichier qu'il n'a pas, et le nœud les
+**transmet à ses voisins** (D-277) ; un journal déjà garni les reçoit en plus de ses données. Une
+machine neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à
+déclarer le lien chez son voisin et à relancer celui-ci. Les propres droits de la machine neuve
+suffisent dans son fichier : ses voisins lui transmettent ceux qu'ils ont au journal. Un fichier
+réduit ne limite donc pas ce qu'elle lit. Exception : un voisin d'une version antérieure n'a pas
+ses droits au journal, et la machine neuve ne voit alors pas ce que les autres écrivent ; lui
+donner dans ce cas un fichier complet.
+
+Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
+les voisins (« Exclure une machine perdue »).
 
 `create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
-droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Le même
-fichier est à donner à tous les nœuds : un voisin dont le fichier n'a pas ce droit écarte le
-`state` reçu sans le dire.
+droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Un voisin
+qui n'a pas encore reçu ce droit, ni par son fichier ni par le réseau, écarte le `state` reçu sans
+le dire.
 
 ## Exclure une machine perdue
+
+Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cette machine et ne
+retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
+
+En venant d'une version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée
+en l'omettant seulement du fichier. La signer avec une copie des droits où elle figure encore (sans
+son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les lignes au
+fichier des droits de chaque nœud et le relancer.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -462,20 +483,34 @@ dans le registre des droits. **Lire l'effet**, puis relancer la même commande a
 Si la machine n'est pas exclue, ou si la date demandée n'est pas retenue, donner `exclusion.toml` à
 un autre administrateur, qui lance la même commande avec sa clé, la même clé visée et exactement la
 même date. `--sign` réécrit `exclusion.toml` en entier : ses commentaires sont perdus, et un
-`exclusion.toml.new` déjà présent est remplacé.
+`exclusion.toml.new` déjà présent est remplacé. Quand une seule signature ne suffit pas :
+`docs/INTEGRATION.md` §11, « Qui signe ».
 
-Une fois la machine exclue à la date demandée, ajouter les lignes `operations` de `exclusion.toml` à
-celles du fichier des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne
-lit pas le fichier. Compléter d'abord la copie des droits donnée à `revoke` avec ces lignes, et
-lancer toute exclusion suivante avec cette copie complétée : sans elles, la commande ne voit pas les
-exclusions précédentes et peut annoncer une exclusion qui ne tiendra pas.
+Une fois la machine exclue à la date demandée :
+
+1. compléter d'abord la copie des droits donnée à `revoke` avec les lignes `operations` de
+   `exclusion.toml`, et lancer toute exclusion suivante avec cette copie complétée : sans elles, la
+   commande ne voit pas les exclusions précédentes et peut annoncer une exclusion qui ne tiendra
+   pas ;
+2. ajouter ces lignes au fichier des droits d'**un seul** nœud en service, puis relancer ce nœud :
+   un nœud en marche ne lit pas le fichier. Il les range au journal et les transmet aux autres, qui
+   n'ont ni à être relancés ni à changer de fichier (D-277). Si la machine exclue reliait seule deux
+   parties du réseau, comme au milieu d'une chaîne, faire de même sur un nœud de chaque côté.
+
+Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
+nœud ne défait pas l'exclusion. `mx-node` n'affiche pas les exclusions reçues : dans le doute sur un
+nœud, lui ajouter aussi les lignes.
+
+Pour retirer un seul droit sans exclure la machine : un **retrait** signé
+(`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis
+de la même façon. Révocation et retrait sont **définitifs** : un octroi plus récent ne rétablit pas
+un droit retiré pour le même couple clé et préfixe.
 
 Ce que l'exclusion ne fait pas :
 
 - la machine **reçoit toujours** tant que son lien et la clé partagée ne changent pas ;
 - qui détient sa clé peut dater ses écritures d'avant l'exclusion ;
-- elle se présente comme une « révocation garantie hors partition simultanée » : un nœud coupé des
-  autres ne l'applique qu'après l'avoir reçue, ou après relance avec les lignes.
+- elle se présente comme une « révocation garantie hors partition simultanée ».
 
 ## Configuration
 
