@@ -86,11 +86,7 @@ impl<
     /// L'opération du journal que `item` désigne, si le registre l'a déjà appliquée et que son
     /// admission passe encore. Une opération que le journal tient sans que le registre l'ait
     /// suit le chemin complet, qui la lui donne.
-    fn recognise(
-        &self,
-        item: &FrameBody,
-        now: UnixMillis,
-    ) -> Result<Option<Known>, EngineError> {
+    fn recognise(&self, item: &FrameBody, now: UnixMillis) -> Result<Option<Known>, EngineError> {
         // Un journal illisible laisse la trame au chemin complet, qui dit la panne.
         let held = |id: OpId| Ok(self.store.get(&id).ok().flatten());
         let reserved = |name: &mx_core::EntityName| name.cell() == RESERVED_CELL;
