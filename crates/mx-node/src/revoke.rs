@@ -132,7 +132,7 @@ pub enum RevokeError {
     #[error(
         "{path:?} : la signature est peut-être déjà écrite, mais le fichier ne se relit pas : \
          {cause} ; rétablir l'accès à ce fichier, puis relancer la même commande sans `--sign` : \
-         elle le relit"
+         elle le relit, et la réponse « a déjà signé » confirme alors l'écriture"
     )]
     NotReadBack {
         path: PathBuf,
@@ -581,12 +581,17 @@ impl core::fmt::Display for PreparedRevocation {
                 )?;
                 writeln!(
                     f,
-                    "À faire, dans cet ordre. Compléter d'abord avec les lignes `operations` de \
-                     {file:?} la copie des droits donnée à cette commande, et lancer toute \
-                     exclusion suivante avec cette copie complétée ; puis ajouter ces lignes au \
-                     fichier des droits d'un seul nœud en service et le relancer : il les transmet \
-                     aux autres. Un nœud en marche ne lit pas le fichier ; un nœud coupé des \
-                     autres ne l'apprend qu'à son retour."
+                    "À faire, dans cet ordre :\n  \
+                     1. Compléter d'abord la copie des droits donnée à cette commande avec les \
+                     lignes `operations` de {file:?}, et lancer toute exclusion suivante avec \
+                     cette copie complétée.\n  \
+                     2. puis ajouter ces lignes au fichier des droits d'un seul nœud en service et \
+                     relancer ce nœud : il les transmet aux autres. Si la machine exclue reliait \
+                     seule deux parties du réseau, comme au milieu d'une chaîne, faire de même sur \
+                     un nœud de chaque côté.\n\
+                     Un nœud en marche ne lit pas le fichier ; un nœud coupé des autres ne \
+                     l'apprend qu'à son retour. `mx-node` n'affiche pas les exclusions reçues : \
+                     dans le doute sur un nœud, lui ajouter aussi les lignes."
                 )?;
             }
             held => {

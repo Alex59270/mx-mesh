@@ -501,9 +501,9 @@ fn a_new_node_with_its_own_complete_file_is_read_by_three_and_reads_them() {
     read_by(&mut c, "c", &[&d]);
 }
 
-/// Exclut `node` comme le dit le mode d'emploi : `revoke --sign` sur une copie des droits, puis
-/// les lignes du fichier d'exclusion ajoutées au fichier des droits de `a`, seul.
-fn exclude_by_a(dir: &Path, node: u8) {
+/// Signe l'exclusion de `node` comme le dit le mode d'emploi, avec `revoke --sign` sur une copie
+/// des droits, et rend le fichier d'exclusion.
+fn exclusion_of(dir: &Path, node: u8) -> PathBuf {
     let copy = dir.join("admin/rights.toml");
     write(
         &copy,
@@ -523,21 +523,28 @@ fn exclude_by_a(dir: &Path, node: u8) {
         "--sign".as_ref(),
     ]);
     assert_eq!(code, Some(0), "{said}");
+    exclusion
+}
+
+/// Ajoute les lignes de `exclusion` au fichier des droits du nœud `node`.
+fn add_to_rights(dir: &Path, node: &str, exclusion: &Path) {
+    let file = dir.join(node).join("rights.toml");
     let table = |file: &Path| {
         let text = std::fs::read_to_string(file).expect("lecture");
         toml::from_str::<toml::Table>(&text).expect("TOML")
     };
-    let mut rights = table(&dir.join("a/rights.toml"));
-    let added = table(&exclusion)["operations"]
+    let mut rights = table(&file);
+    let added = table(exclusion)["operations"]
         .as_array()
         .expect("liste")
         .clone();
     let operations = rights["operations"].as_array_mut().expect("liste");
     operations.extend(added);
-    write(&dir.join("a/rights.toml"), rights.to_string());
+    write(&file, rights.to_string());
 }
 
-/// Passe à `b` ce que `c` lui envoie ; ce que `b` envoie à `c` est perdu.
+/// Relais d'un lien : passe au port `to_b` ce qui vient de `from_c` ; tout autre datagramme est
+/// perdu.
 fn one_way(relay: u16, from_c: u16, to_b: u16) {
     let socket = UdpSocket::bind(("127.0.0.1", relay)).expect("relais");
     socket
@@ -577,7 +584,7 @@ fn a_write_after_the_relaunch_of_a(revoked: bool) {
 
     stopped(a);
     if revoked {
-        exclude_by_a(&dir, chain::NODES[2]);
+        add_to_rights(&dir, "a", &exclusion_of(&dir, chain::NODES[2]));
     }
     let mut a = started(&dir, "a");
     if revoked {
@@ -619,6 +626,62 @@ fn a_revocation_added_to_one_file_reaches_the_others() {
 #[test]
 fn without_the_revocation_the_later_write_is_read() {
     a_write_after_the_relaunch_of_a(false);
+}
+
+/// `reader` rend le repère que `writer` écrit maintenant sans avoir rendu `absent` avant lui,
+/// sauf si le repère a doublé ce qui était parti plus tôt, ce que rien n'exclut.
+fn not_read_before_a_mark(writer: &mut Program, mark: &str, reader: &Program, absent: &str) {
+    let entity = format!("state/mode/{mark}");
+    writer.send(&write_line(mark, &entity, "flash", "x"));
+    loop {
+        let line = reader.next("");
+        assert!(!line.contains(absent), "{line}");
+        if line.contains(&entity) {
+            break;
+        }
+    }
+}
+
+/// Chaîne `a` à `e`, `c` exclue et ne recevant plus rien : elle reliait seule les deux côtés. Les
+/// lignes ajoutées à `a` ne valent que de son côté ; ajoutées aussi à `d`, plus personne ne lit
+/// `c`.
+#[test]
+fn an_excluded_middle_of_a_chain_needs_the_lines_on_each_side() {
+    let dir = chain::trial(5);
+    let ports = on_free_ports(&[&dir], &chain::NAMES);
+    // Ce que `b` puis `d` envoient à `c` est perdu ; l'autre sens passe.
+    for (neighbour, of_c, of_neighbour) in [("b", 3, 2), ("d", 4, 5)] {
+        let relay = free_port();
+        for (node, remote) in [("c", ports[of_neighbour]), (neighbour, ports[of_c])] {
+            change(
+                &dir.join(node).join("node.toml"),
+                &format!("remote = \"127.0.0.1:{remote}\""),
+                &format!("remote = \"127.0.0.1:{relay}\""),
+            );
+        }
+        one_way(relay, ports[of_c], ports[of_neighbour]);
+    }
+    let [mut a, b, mut c, d, mut e] = chain::NAMES.map(|node| started(&dir, node));
+    let exclusion = exclusion_of(&dir, chain::NODES[2]);
+
+    stopped(a);
+    add_to_rights(&dir, "a", &exclusion);
+    a = started(&dir, "a");
+    c.send(&write_line("un", "state/mode/un", "flash", "x"));
+    c.next(r#""type":"written","id":"un""#);
+    d.next("state/mode/un");
+    e.next("state/mode/un");
+    not_read_before_a_mark(&mut a, "repere-a", &b, "state/mode/un");
+
+    stopped(d);
+    add_to_rights(&dir, "d", &exclusion);
+    let mut d = started(&dir, "d");
+    e.next(r#""type":"retracted""#);
+    c.send(&write_line("deux", "state/mode/deux", "flash", "x"));
+    c.next(r#""type":"written","id":"deux""#);
+    not_read_before_a_mark(&mut a, "repere-b", &b, "state/mode/deux");
+    not_read_before_a_mark(&mut d, "repere-d", &e, "state/mode/deux");
+    not_read_before_a_mark(&mut e, "repere-e", &d, "state/mode/deux");
 }
 
 /// Nombre d'opérations de registre au journal de `a`.

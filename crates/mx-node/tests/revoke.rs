@@ -147,7 +147,11 @@ fn preparing_shows_everything_and_writes_nothing() {
         "signatures        : 1\n".to_owned(),
         format!("{EXCLUDED}{DATE}"),
         "d'un seul nœud".to_owned(),
-        "Compléter d'abord".to_owned(),
+        "\n  1. Compléter d'abord".to_owned(),
+        "\n  2. puis ajouter ces lignes".to_owned(),
+        "reliait seule deux parties du réseau, comme au milieu d'une chaîne".to_owned(),
+        "un nœud de chaque côté".to_owned(),
+        "n'affiche pas les exclusions reçues".to_owned(),
         "ne l'apprend qu'à son retour".to_owned(),
         "reçoit toujours".to_owned(),
         "dernier contact sûr".to_owned(),
@@ -226,6 +230,34 @@ fn the_signed_file_makes_the_rights_refuse_later_writes() {
     assert!(may(date - 1, 0));
     assert!(may(date, 0xffff));
     assert!(!may(date + 1, 0));
+}
+
+/// La marche d'avant la mise à jour : la machine n'est plus dans les droits des nœuds, la
+/// signature se fait avec une copie où elle figure encore, et les lignes suffisent à leur fichier.
+#[test]
+fn a_machine_absent_from_the_rights_is_revoked_with_a_copy_that_has_it() {
+    let trial = Trial::new(&[ADMIN]);
+    let node = key(NODE_A);
+    let copy = std::fs::read(trial.path("rights.toml")).expect("copie");
+    let without = rights_text(
+        &[key(ADMIN)],
+        &[signed(
+            mx_registry::enrolment("t1", &key(0xc0)).expect("enrôlement"),
+            &signer(ADMIN),
+        )],
+    );
+    write(&trial.path("rights.toml"), &without);
+    let said = refused(&trial, ADMIN, &node, DATE, "lost.toml");
+    assert!(
+        said.contains("n'est pas enrôlée dans les droits : rien n'est signé"),
+        "{said}"
+    );
+
+    write(&trial.path("rights.toml"), copy);
+    trial.sign(ADMIN);
+    write(&trial.path("rights.toml"), without);
+    let rights = trial.complete("lost.toml");
+    assert!(rights.registry().revocation_horizon(&node).is_some());
 }
 
 /// Refus de la préparation, après avoir vérifié qu'aucun fichier n'a changé.
@@ -546,6 +578,10 @@ fn a_signature_that_cannot_be_read_back_is_said_maybe_written() {
         said.contains(
             "rétablir l'accès à ce fichier, puis relancer la même commande sans `--sign`"
         ),
+        "{said}"
+    );
+    assert!(
+        said.contains("la réponse « a déjà signé » confirme alors l'écriture"),
         "{said}"
     );
     let written = trial.path("lost.toml");

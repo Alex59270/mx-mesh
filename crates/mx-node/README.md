@@ -411,9 +411,12 @@ le dire.
 ## Exclure une machine perdue
 
 Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cette machine et ne
-retire **aucun droit** : les nœuds les gardent au journal et se les transmettent. En venant d'une
-version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée en l'omettant
-seulement du fichier.
+retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
+
+En venant d'une version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée
+en l'omettant seulement du fichier. La signer avec une copie des droits où elle figure encore (sans
+son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les lignes au
+fichier des droits de chaque nœud et le relancer.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -442,10 +445,12 @@ Une fois la machine exclue à la date demandée :
    pas ;
 2. ajouter ces lignes au fichier des droits d'**un seul** nœud en service, puis relancer ce nœud :
    un nœud en marche ne lit pas le fichier. Il les range au journal et les transmet aux autres, qui
-   n'ont ni à être relancés ni à changer de fichier (D-277).
+   n'ont ni à être relancés ni à changer de fichier (D-277). Si la machine exclue reliait seule deux
+   parties du réseau, comme au milieu d'une chaîne, faire de même sur un nœud de chaque côté.
 
 Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
-nœud ne défait pas l'exclusion.
+nœud ne défait pas l'exclusion. `mx-node` n'affiche pas les exclusions reçues : dans le doute sur un
+nœud, lui ajouter aussi les lignes.
 
 Pour retirer un seul droit sans exclure la machine : un **retrait** signé
 (`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis
