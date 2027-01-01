@@ -20,6 +20,8 @@ mod reset;
 mod rights;
 #[cfg(target_os = "linux")]
 mod run;
+#[cfg(target_os = "linux")]
+mod serve;
 mod settings;
 #[cfg(target_os = "linux")]
 mod signals;
@@ -49,6 +51,8 @@ pub use reset::{ResetJournalError, RESET_LOSSES};
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
 pub use run::{run, run_with_headroom, Host, Paths, RunError, STEP_PERIOD};
+#[cfg(target_os = "linux")]
+pub use serve::run_text;
 pub use settings::LinkSettingError;
 #[cfg(target_os = "linux")]
 pub use signals::SystemHost;

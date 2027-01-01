@@ -33,13 +33,14 @@ struct State {
     /// refus désigne ainsi une seule demande.
     handed: Vec<(RequestId, LocalWrite)>,
     /// Publications du pas en cours, la dernière de chaque nom : leur priorité et leur auteur ne
-    /// se lisent au journal qu'une fois le nœud libre.
+    /// se lisent au journal qu'une fois le nœud libre. Seul le nombre de noms la borne : au
+    /// premier pas, tout ce que le journal tient y passe.
     fresh: BTreeMap<EntityName, Data>,
     output: OutputQueue,
     /// Vrai après le premier pas réussi.
     started: bool,
-    /// Vrai après l'arrêt du nœud sur une panne du stockage.
-    halted: bool,
+    /// Après l'arrêt du nœud, la réponse de toute demande qu'il ne fera pas.
+    refusing: Option<Refusal>,
 }
 
 /// L'[`Adapter`] à donner au nœud.
@@ -139,8 +140,8 @@ impl TextHandle {
     /// Prend une ligne lue. Une ligne sans écriture reçoit sa réponse tout de suite, comme une
     /// écriture sous la cellule réservée au registre, refusée `name` (la lecture refuse seule, en
     /// `class` ou `unsupported`, un `order`, un ensemble ou un dictionnaire de cette cellule).
-    /// Après [`halted`](Self::halted), toute demande est refusée `storage`. Une autre demande
-    /// attend que le nœud la prenne.
+    /// Après [`halted`](Self::halted), toute demande est refusée `storage`, et après
+    /// [`close`](Self::close), `internal`. Une autre demande attend que le nœud la prenne.
     ///
     /// # Errors
     ///
@@ -158,8 +159,10 @@ impl TextHandle {
                     message: format!("la cellule `{RESERVED_CELL}` est réservée au registre"),
                 });
             }
-            Ok(request) if state.halted => state.output.answer(stopped(request.id)),
-            Ok(request) => state.requests.push_back(request),
+            Ok(request) => match state.refusing {
+                Some(reason) => state.output.answer(stopped(request.id, reason)),
+                None => state.requests.push_back(request),
+            },
             Err(rejection) => state.output.answer(Reply::from(rejection)),
         }
         Ok(())
@@ -179,8 +182,7 @@ impl TextHandle {
         notices: &[Notice],
         origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
     ) {
-        self.settle(notices, origin);
-        let mut state = lock(&self.0);
+        let mut state = self.settle(notices, origin);
         let handed = std::mem::take(&mut state.handed);
         let mut refused = vec![None; handed.len()];
         for notice in notices {
@@ -213,7 +215,7 @@ impl TextHandle {
     /// À appeler après un `step` en erreur qui n'arrête pas le nœud : ce qu'il a publié sort, les
     /// réponses attendent le prochain pas réussi.
     pub fn step_failed(&self, origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>) {
-        self.settle(&[], origin);
+        drop(self.settle(&[], origin));
     }
 
     /// À appeler avec les avis de `NodeError::Storage` : toute demande sans réponse est refusée
@@ -223,17 +225,24 @@ impl TextHandle {
         notices: &[Notice],
         origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
     ) {
-        self.settle(notices, origin);
-        let mut state = lock(&self.0);
-        state.halted = true;
+        let mut state = self.settle(notices, origin);
+        state.refusing = Some(Refusal::Storage);
         let handed = std::mem::take(&mut state.handed);
-        let queued = std::mem::take(&mut state.requests);
-        let ids = handed
-            .into_iter()
-            .map(|(id, _)| id)
-            .chain(queued.into_iter().map(|request| request.id));
+        let ids: Vec<_> = handed.into_iter().map(|(id, _)| id).collect();
         for id in ids {
-            state.output.answer(stopped(id));
+            state.output.answer(stopped(id, Refusal::Storage));
+        }
+        state.refuse_queued(Refusal::Storage);
+    }
+
+    /// À appeler avant `Node::shutdown` : ce qui attend encore est refusé `internal`, comme toute
+    /// demande suivante. Les demandes déjà prises restent à répondre par
+    /// [`stepped`](Self::stepped).
+    pub fn close(&self) {
+        let mut state = lock(&self.0);
+        if state.refusing.is_none() {
+            state.refusing = Some(Refusal::Internal);
+            state.refuse_queued(Refusal::Internal);
         }
     }
 
@@ -243,7 +252,8 @@ impl TextHandle {
     /// `Node::shutdown` prend les écritures tant que [`poll_write`](Adapter::poll_write) en rend,
     /// et s'arrête donc à la première demande qui attend : faire des pas jusqu'à ce que
     /// `has_queued` soit faux avant de l'appeler, sinon les demandes restantes n'ont ni écriture
-    /// ni réponse.
+    /// ni réponse. Si les pas échouent toujours, il le reste : faire une pause après un pas en
+    /// erreur, borner ces pas à l'arrêt, puis [`close`](Self::close).
     #[must_use]
     pub fn has_queued(&self) -> bool {
         !lock(&self.0).requests.is_empty()
@@ -261,15 +271,23 @@ impl State {
         self.requests.len() + self.handed.len() + self.output.replies_waiting()
             < MAX_PENDING_REQUESTS
     }
+
+    fn refuse_queued(&mut self, reason: Refusal) {
+        for request in std::mem::take(&mut self.requests) {
+            self.output.answer(stopped(request.id, reason));
+        }
+    }
 }
 
 impl TextHandle {
-    /// Met en file les publications du pas, puis les retraits et les blocages de ses avis.
+    /// Met en file les publications du pas, puis les retraits et les blocages de ses avis. Rend
+    /// le verrou pris : les réponses du pas sont mises en file avant qu'une de ces lignes puisse
+    /// sortir.
     fn settle(
         &self,
         notices: &[Notice],
         mut origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
-    ) {
+    ) -> MutexGuard<'_, State> {
         let mut fresh = std::mem::take(&mut lock(&self.0).fresh);
         for (entity, data) in &mut fresh {
             if entity.class() == DataClass::Obs {
@@ -289,15 +307,20 @@ impl TextHandle {
                 _ => {}
             }
         }
+        state
     }
 }
 
 /// La réponse d'une demande que le nœud, arrêté, ne fera pas ou dont il ne sait rien.
-fn stopped(id: RequestId) -> Reply {
+fn stopped(id: RequestId, reason: Refusal) -> Reply {
+    let message = match reason {
+        Refusal::Storage => "stockage en échec, nœud arrêté",
+        _ => "nœud arrêté avant de prendre la demande",
+    };
     Reply::Refused {
         id,
-        reason: Refusal::Storage,
-        message: "stockage en échec, nœud arrêté".to_owned(),
+        reason,
+        message: message.to_owned(),
     }
 }
 

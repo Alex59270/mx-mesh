@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use matrix::mx_core::{Millis, NodeId, UnixMillis};
-use matrix::ports::{Store, StoreError, Transport, TransportError};
-use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
+use matrix::ports::{Adapter, Store, StoreError, Transport, TransportError};
+use matrix::{Action, ClockFault, EngineError, HostTime, Node, NodeError, Notice};
+use mx_adapter_cot::CotOutput;
 
+use crate::cause::Cause;
 use crate::headroom::Headroom;
 use crate::hex::encode;
 use crate::status::Status;
@@ -17,6 +19,9 @@ use crate::Assembled;
 
 /// Attente la plus longue entre deux pas.
 pub const STEP_PERIOD: Millis = Millis(20);
+
+/// Temps le plus long des pas faits à l'arrêt pour les écritures qui attendent.
+const DRAIN: Millis = Millis(5_000);
 
 /// Intervalle le plus court entre deux lignes d'une même cause.
 const REPEAT: Millis = Millis(10_000);
@@ -54,6 +59,11 @@ pub enum RunError {
          ou réparer le disque, puis relancer mx-node"
     )]
     Storage { journal: PathBuf, error: StoreError },
+    #[error(
+        "fil de l'entrée ou de la sortie standard impossible à lancer : {0} ; vérifier le nombre \
+         de processus permis (`ulimit -u`) et la mémoire libre, puis relancer"
+    )]
+    Thread(Cause),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -192,6 +202,44 @@ pub(crate) fn say(report: &mut dyn Write, line: &str) {
     let _ = writeln!(report, "mx-node : {line}");
 }
 
+/// Ce que la boucle fait de chaque pas, selon ce qui relie le nœud à son application.
+pub(crate) trait Side<S> {
+    /// La ligne qui annonce l'arrêt.
+    const STOPPING: &'static str;
+    /// Après un pas ou l'arrêt réussi, avec ses avis.
+    fn stepped(&mut self, store: &S, notices: &[Notice]);
+    /// Après un pas en erreur qui n'arrête pas le nœud.
+    fn step_failed(&mut self, _store: &S) {}
+    /// Avec les avis de la panne du stockage.
+    fn halted(&mut self, store: &S, notices: &[Notice]);
+    /// Vrai tant que des écritures attendent un pas : la boucle le fait sans attendre, et à
+    /// l'arrêt avant `shutdown`.
+    fn has_queued(&self) -> bool {
+        false
+    }
+    /// Juste avant `shutdown` : ce qui attend encore ne sera pas écrit.
+    fn closing(&mut self) {}
+}
+
+/// La sortie vers TAK, d'où retirer les objets qu'un [`Action::Retract`] désigne.
+struct Tak<'a>(&'a CotOutput);
+
+impl<S> Side<S> for Tak<'_> {
+    const STOPPING: &'static str = "arrêt demandé : client TAK puis nœud";
+
+    fn stepped(&mut self, _store: &S, notices: &[Notice]) {
+        for notice in notices {
+            if let Notice::Action(Action::Retract(entity)) = notice {
+                self.0.retract(entity);
+            }
+        }
+    }
+
+    fn halted(&mut self, store: &S, notices: &[Notice]) {
+        self.stepped(store, notices);
+    }
+}
+
 /// Ce qu'il reste à attendre à `now` avant le prochain pas, `None` pour le faire tout de suite.
 fn pause(deadline: Option<UnixMillis>, now: UnixMillis) -> Option<Duration> {
     let left = deadline.map_or(STEP_PERIOD.0, |deadline| {
@@ -242,21 +290,51 @@ pub fn run_with_headroom<T: Transport, S: Store, C: Fn() -> UnixMillis>(
     paths: &Paths<'_>,
     host: &mut impl Host,
     status: &mut Status<'_>,
-    mut headroom: Option<&mut Headroom<'_, S>>,
+    headroom: Option<&mut Headroom<'_, S>>,
     report: &mut dyn Write,
 ) -> Result<(), RunError> {
     let Assembled { node, output, .. } = assembled;
+    drive(
+        node,
+        &mut Tak(output),
+        stop_client,
+        paths,
+        host,
+        status,
+        headroom,
+        report,
+    )
+}
+
+/// La boucle de [`run_with_headroom`], quel que soit l'adaptateur du nœud.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "ceux de run_with_headroom, plus `side`"
+)]
+pub(crate) fn drive<A: Adapter, T: Transport, S: Store>(
+    node: &mut Node<A, T, S>,
+    side: &mut impl Side<S>,
+    stop_client: impl FnOnce(),
+    paths: &Paths<'_>,
+    host: &mut impl Host,
+    status: &mut Status<'_>,
+    mut headroom: Option<&mut Headroom<'_, S>>,
+    report: &mut dyn Write,
+) -> Result<(), RunError> {
     let mut repeats = Repeats::default();
-    let apply = |notices: Vec<Notice>,
+    let mut stop_client = Some(stop_client);
+    let mut stop_client = move || {
+        if let Some(stop) = stop_client.take() {
+            stop();
+        }
+    };
+    let apply = |notices: &[Notice],
                  now: Millis,
                  status: &Status<'_>,
                  repeats: &mut Repeats,
                  report: &mut dyn Write| {
         for notice in notices {
-            if let Notice::Action(Action::Retract(entity)) = &notice {
-                output.retract(entity);
-            }
-            match notice_line(&notice, paths, |neighbor| status.name(neighbor)) {
+            match notice_line(notice, paths, |neighbor| status.name(neighbor)) {
                 Some((Some(topic), line)) => repeats.say(report, topic, now, &line),
                 Some((None, line)) => say(report, &line),
                 None => {}
@@ -278,15 +356,34 @@ pub fn run_with_headroom<T: Transport, S: Store, C: Fn() -> UnixMillis>(
     let now = host.now().monotonic;
     status.say(now, report);
     watch(now, node.store(), report);
-    while !host.stop_requested() {
+    // L'instant de la demande d'arrêt.
+    let mut stopping: Option<Millis> = None;
+    loop {
+        if stopping.is_none() && host.stop_requested() {
+            status.flush(host.now().monotonic, report);
+            say(report, side_line(side));
+            stop_client();
+            stopping = Some(host.now().monotonic);
+        }
+        if let Some(since) = stopping {
+            if !side.has_queued() || host.now().monotonic.0.saturating_sub(since.0) >= DRAIN.0 {
+                break;
+            }
+        }
         let now = host.now();
         let pause = match node.step(now) {
             Ok(notices) => {
-                apply(notices, now.monotonic, status, &mut repeats, report);
-                pause(node.next_deadline(), host.now().unix)
+                apply(&notices, now.monotonic, status, &mut repeats, report);
+                side.stepped(node.store(), &notices);
+                if side.has_queued() {
+                    None
+                } else {
+                    pause(node.next_deadline(), host.now().unix)
+                }
             }
             Err(NodeError::Storage { error, notices }) => {
-                apply(notices, now.monotonic, status, &mut repeats, report);
+                apply(&notices, now.monotonic, status, &mut repeats, report);
+                side.halted(node.store(), &notices);
                 stop_client();
                 return Err(failed(error, report));
             }
@@ -301,6 +398,7 @@ pub fn run_with_headroom<T: Transport, S: Store, C: Fn() -> UnixMillis>(
                         &line,
                     );
                 }
+                side.step_failed(node.store());
                 Some(Duration::from_millis(STEP_PERIOD.0))
             }
         };
@@ -310,33 +408,134 @@ pub fn run_with_headroom<T: Transport, S: Store, C: Fn() -> UnixMillis>(
             host.wait(duration);
         }
     }
-    status.flush(host.now().monotonic, report);
-    say(report, "arrêt demandé : client TAK puis nœud");
-    stop_client();
+    side.closing();
     let now = host.now();
     match node.shutdown(now) {
         Err(NodeError::Storage { error, notices }) => {
-            apply(notices, now.monotonic, status, &mut repeats, report);
+            apply(&notices, now.monotonic, status, &mut repeats, report);
+            side.halted(node.store(), &notices);
             return Err(failed(error, report));
         }
         // Aucune autre erreur ici : le nœud n'a pas déjà été arrêté.
-        other => apply(
-            other.unwrap_or_default(),
-            now.monotonic,
-            status,
-            &mut repeats,
-            report,
-        ),
+        other => {
+            let notices = other.unwrap_or_default();
+            apply(&notices, now.monotonic, status, &mut repeats, report);
+            side.stepped(node.store(), &notices);
+        }
     }
     say(report, "arrêté");
     Ok(())
 }
+
+fn side_line<S, D: Side<S>>(_side: &D) -> &'static str {
+    D::STOPPING
+}
+
+/// Transport en mémoire des essais, partagé avec ceux du dossier `tests`.
+#[cfg(test)]
+#[path = "../tests/common/wire.rs"]
+mod wire;
 
 #[cfg(test)]
 mod tests {
     use matrix::mx_core::{OpId, PublicKey};
 
     use super::*;
+
+    /// Une horloge qui avance à chaque lecture et un arrêt demandé d'emblée.
+    struct Stopping(u64);
+
+    impl Host for Stopping {
+        fn now(&mut self) -> HostTime {
+            self.0 += 1;
+            assert!(self.0 < 100_000, "l'arrêt ne finit pas");
+            HostTime::new(UnixMillis(1_700_000_000_000 + self.0), Millis(self.0))
+        }
+
+        fn stop_requested(&mut self) -> bool {
+            true
+        }
+
+        fn wait(&mut self, _duration: Duration) {}
+    }
+
+    /// Des écritures attendent toujours.
+    #[derive(Default)]
+    struct Stuck {
+        steps: u64,
+        closed: bool,
+    }
+
+    impl<S> Side<S> for Stuck {
+        const STOPPING: &'static str = "arrêt";
+
+        fn stepped(&mut self, _store: &S, _notices: &[Notice]) {
+            self.steps += 1;
+        }
+
+        fn halted(&mut self, _store: &S, _notices: &[Notice]) {}
+
+        fn has_queued(&self) -> bool {
+            true
+        }
+
+        fn closing(&mut self) {
+            self.closed = true;
+        }
+    }
+
+    #[test]
+    fn writes_that_never_drain_do_not_hold_the_stop_beyond_its_bound() {
+        let directory = std::env::temp_dir().join(format!("mx-node-{}-drain", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut seed = 0u8;
+        crate::create(&directory, "t1", "c1", || {
+            seed += 1;
+            Ok(std::array::from_fn(|at| {
+                u8::try_from(at)
+                    .expect("sous 32")
+                    .wrapping_mul(7)
+                    .wrapping_add(seed)
+            }))
+        })
+        .expect("essai");
+        let config = crate::Config::from_file(directory.join("a/node.toml")).expect("config");
+        let neighbors = config.neighbors();
+        let wire = wire::Wire {
+            me: NodeId(config.public_key().0),
+            inbox: Default::default(),
+            outbox: Default::default(),
+        };
+        let store = mx_store_mem::MemStore::new();
+        let adapter = crate::text::TextAdapter::new();
+        let mut node = config
+            .assemble_over(adapter, wire, store, neighbors)
+            .expect("assemblage");
+        let paths = Paths {
+            config: Path::new("c"),
+            journal: Path::new("j"),
+            rights: Path::new("r"),
+        };
+        let mut status = Status::new(NodeId([1; 32]), Default::default(), || None);
+        let mut host = Stopping(0);
+        let mut side = Stuck::default();
+        drive(
+            &mut node,
+            &mut side,
+            || {},
+            &paths,
+            &mut host,
+            &mut status,
+            None,
+            &mut Vec::new(),
+        )
+        .expect("arrêt");
+        std::fs::remove_dir_all(&directory).expect("retrait");
+        assert!(side.closed);
+        // Un pas lit l'horloge deux fois au moins : 5 s virtuelles en font moins de 2 500.
+        assert!((1_000..=2_501).contains(&side.steps), "{}", side.steps);
+        assert!((5_000..5_100).contains(&host.0), "{}", host.0);
+    }
 
     #[test]
     fn the_pause_is_the_time_left_to_the_deadline_and_at_most_20_ms() {
