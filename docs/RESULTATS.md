@@ -6721,9 +6721,9 @@ Les passages sont espacés de 100 à 200 ms au hasard, toutes les `flash` puis t
 
 **Rien n'est mesuré entre deux machines** : ni réseau, ni radio, ni perte.
 
-**Mesuré** le 2027-01-01, Linux x86_64, 8 cœurs, branche de #714 avant la reprise de `main` (arbre de
-`4c62b07d`). La machine **n'était pas au repos** : d'autres travaux y tournaient. Les deux passages
-faits sont donnés, 200 écritures par priorité, toutes arrivées.
+**Mesuré** le 2027-01-01, Linux x86_64, 8 cœurs, branche de #714 avant la reprise de `main`
+(arbre de `4c62b07d`). La machine **n'était pas au repos** : d'autres travaux y tournaient. Les deux
+passages faits sont donnés, 200 écritures par priorité, toutes arrivées.
 
 | passage | charge sur 1 min, avant et après | priorité | médiane (ms) | p99 (ms) | maximum (ms) |
 |---|---|---|---:|---:|---:|
@@ -6733,6 +6733,6 @@ faits sont donnés, 200 écritures par priorité, toutes arrivées.
 | 2 | 5,3 et 4,4 | `routine` | 27,4 | 40,1 | 40,6 |
 
 - Médianes : `flash` dans l'attendu ; `routine` 4 ms de plus seulement, sous la borne de 100 ms.
-- La queue de `flash` est plus longue que celle de `routine` dans les deux passages. **Supposé**, non
-  vérifié : la validation sur disque qu'une `obs` `flash` demande à chaque tour (D-259).
+- La queue de `flash` est plus longue que celle de `routine` dans les deux passages. **Supposé**,
+  non vérifié : la validation sur disque qu'une `obs` `flash` demande à chaque tour (D-259).
 - Deux passages sur une machine chargée : des ordres de grandeur, pas des garanties.
