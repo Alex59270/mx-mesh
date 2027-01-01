@@ -103,7 +103,7 @@ pub enum Right {
 }
 
 /// Bits d'un [`Hlc`] sous ses millisecondes.
-const COUNTER_BITS: u32 = 16;
+pub(crate) const COUNTER_BITS: u32 = 16;
 
 impl core::fmt::Display for Right {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

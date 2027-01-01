@@ -593,7 +593,7 @@ fn unresolved(path: &Path) -> Option<io::Error> {
 
 /// Vrai si les deux chemins absolus mènent au même fichier, présent ou à créer, aux limites dites
 /// par [`Config::from_toml`].
-fn same_file(one: &Path, other: &Path) -> bool {
+pub(crate) fn same_file(one: &Path, other: &Path) -> bool {
     resolved(one).any(|name| resolved(other).any(|it| it == name)) || same_inode(one, other)
 }
 

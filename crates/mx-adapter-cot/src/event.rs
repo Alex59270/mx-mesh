@@ -228,7 +228,6 @@ impl Found {
 
     fn instant(&self, attribute: Attribute) -> Result<UnixMillis, EventError> {
         unix_millis(self.required(attribute)?)
-            .map(UnixMillis)
             .ok_or(EventError::Invalid(attribute))
     }
 
@@ -367,7 +366,8 @@ fn sign(text: &str) -> (bool, &str) {
 
 /// `AAAA-MM-JJTHH:MM:SS[.f…](Z|±HH:MM)` en millisecondes Unix, tronquées. `None` si la forme
 /// ou la date est fausse, si le décalage dépasse 14 h, ou si l'instant précède 1970.
-fn unix_millis(text: &str) -> Option<u64> {
+#[must_use]
+pub fn unix_millis(text: &str) -> Option<UnixMillis> {
     let [y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1, b'T', h0, h1, b':', n0, n1, b':', s0, s1, tail @ ..] =
         text.as_bytes()
     else {
@@ -420,7 +420,9 @@ fn unix_millis(text: &str) -> Option<u64> {
         .saturating_sub(offset_minutes)
         .saturating_mul(60)
         .saturating_add(second);
-    u64::try_from(seconds.saturating_mul(1000).saturating_add(millis)).ok()
+    u64::try_from(seconds.saturating_mul(1000).saturating_add(millis))
+        .ok()
+        .map(UnixMillis)
 }
 
 fn number(digits: &[u8]) -> Option<i64> {
@@ -471,7 +473,8 @@ fn days_since_1970(year: i64, month: i64, day: i64) -> Option<i64> {
 
 /// `AAAA-MM-JJTHH:MM:SS.fffZ`, que [`unix_millis`] relit. Un instant après 9999 est écrit comme
 /// sa dernière milliseconde.
-pub(crate) fn date_time(millis: u64) -> String {
+#[must_use]
+pub fn date_time(UnixMillis(millis): UnixMillis) -> String {
     /// 9999-12-31T23:59:59.999Z.
     const LAST: u64 = 253_402_300_799_999;
     let millis = millis.min(LAST);
@@ -566,8 +569,8 @@ fn is_known_reference(reference: &BytesRef<'_>) -> bool {
 pub(crate) fn write(observation: &CotObservation) -> Option<String> {
     let uid = attribute(observation.uid.as_str())?;
     let cot_type = attribute(observation.cot_type.as_str())?;
-    let time = date_time(observation.time.0);
-    let stale = date_time(observation.stale.0);
+    let time = date_time(observation.time);
+    let stale = date_time(observation.stale);
     let lat = fixed(i64::from(observation.lat.e7()), 7);
     let lon = fixed(i64::from(observation.lon.e7()), 7);
     let hae = centimetres(observation.hae.map(|hae| i64::from(hae.cm())));
@@ -648,11 +651,11 @@ mod tests {
             (4_107_542_400_000, "2100-03-01T00:00:00.000Z"),
             (253_402_300_799_999, "9999-12-31T23:59:59.999Z"),
         ] {
-            assert_eq!(date_time(millis), text);
-            assert_eq!(unix_millis(text), Some(millis), "{text}");
+            assert_eq!(date_time(UnixMillis(millis)), text);
+            assert_eq!(unix_millis(text), Some(UnixMillis(millis)), "{text}");
         }
         for millis in [253_402_300_800_000, u64::MAX] {
-            assert_eq!(date_time(millis), "9999-12-31T23:59:59.999Z");
+            assert_eq!(date_time(UnixMillis(millis)), "9999-12-31T23:59:59.999Z");
         }
     }
 
@@ -776,7 +779,7 @@ mod tests {
     proptest::proptest! {
         #[test]
         fn any_date_up_to_9999_is_read_back(millis in 0..=253_402_300_799_999_u64) {
-            proptest::prop_assert_eq!(unix_millis(&date_time(millis)), Some(millis));
+            proptest::prop_assert_eq!(unix_millis(&date_time(UnixMillis(millis))), Some(UnixMillis(millis)));
         }
     }
 

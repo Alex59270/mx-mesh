@@ -8,7 +8,10 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use mx_node::{create_chain, system_entropy, ChainLength, Config, Rights, RESET_LOSSES};
+use mx_node::{
+    create_chain, prepare_revocation, system_entropy, wall_time, ChainLength, Config,
+    PreparedRevocation, RevocationRequest, RevokeError, Rights, RESET_LOSSES,
+};
 #[cfg(target_os = "linux")]
 use mx_node::{start, Report, SystemHost};
 
@@ -19,7 +22,9 @@ const USAGE: &str = "usage :
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
   mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
-  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
+  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM
+  mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
+                                                 montre l'exclusion d'une machine ; `--sign` l'écrit";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
 const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
@@ -70,6 +75,19 @@ fn created(
         "Essai créé sous {directory:?} : {given}\nClés publiques :\n{}",
         keys.join("\n")
     ))
+}
+
+fn revocation(arguments: [&OsString; 5]) -> Result<PreparedRevocation, RevokeError> {
+    let [rights, admin_key, target, date, file] = arguments;
+    // Hors UTF-8, le texte vide est refusé comme toute autre clé ou date fausse.
+    let request = RevocationRequest {
+        rights: Path::new(rights),
+        admin_key: Path::new(admin_key),
+        target: target.to_str().unwrap_or_default(),
+        date: date.to_str().unwrap_or_default(),
+        file: Path::new(file),
+    };
+    prepare_revocation(&request, wall_time())
 }
 
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
@@ -135,6 +153,16 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 .owner_warning(&report)
                 .map_or_else(String::new, |warning| format!("\n{warning}"));
             Some(format!("{report}\n{RESET_LOSSES}{owner}"))
+        }
+        [command, rights, key, target, date, file] if command == "revoke" => {
+            let prepared = revocation([rights, key, target, date, file])?;
+            return Err(prepared.to_string().into());
+        }
+        [command, rights, key, target, date, file, confirmation]
+            if command == "revoke" && confirmation == "--sign" =>
+        {
+            let prepared = revocation([rights, key, target, date, file])?;
+            Some(prepared.sign()?.to_string())
         }
         _ => None,
     })

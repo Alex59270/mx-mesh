@@ -1,22 +1,24 @@
 //! Fichier d'exclusion : la même révocation, signée par un ou plusieurs administrateurs.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "aucune commande du programme ne l'appelle encore")
-)]
-
 use std::io;
 use std::path::{Path, PathBuf};
 
-use matrix::mx_core::{Envelope, Hlc, PublicKey};
-use matrix::mx_registry::RegistryError;
+use matrix::mx_core::{Envelope, Hlc, Operation, OperationError, Priority, PublicKey, UnixMillis};
+use matrix::mx_crypto::{seal, Ed25519Signer, SealError};
+use matrix::mx_registry::{self, RegistryError};
+use matrix::ports::Signer;
+use mx_adapter_cot::{date_time, unix_millis};
 use serde::{Deserialize, Serialize};
 
 use crate::cause::Cause;
-use crate::epoch::{install, Disk, SystemDisk};
-use crate::files::{self, FileError, TEXT_LIMIT};
+use crate::config::same_file;
+use crate::epoch::{beside, install, Disk, SystemDisk};
+use crate::files::{self, FileError, SEED_BYTES, TEXT_LIMIT};
 use crate::hex;
-use crate::rights::{right_of, signed_op, OperationFault, OperationRank, Right, Rights, VERSION};
+use crate::rights::{
+    right_of, signed_op, OperationFault, OperationRank, Right, Rights, RightsError, COUNTER_BITS,
+    VERSION,
+};
 use crate::syntax::TomlFault;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -29,7 +31,8 @@ struct RevocationFile {
 
 /// Pourquoi une ligne du fichier est refusée.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LineFault {
+#[non_exhaustive]
+pub enum LineFault {
     #[error(transparent)]
     Operation(#[from] OperationFault),
     #[error(
@@ -45,11 +48,46 @@ pub(crate) enum LineFault {
     SameAdmin(OperationRank),
 }
 
-/// Fichier refusé, en entier.
+/// Exclusion non préparée, fichier d'exclusion refusé en entier ou non écrit.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RevokeError {
+#[non_exhaustive]
+pub enum RevokeError {
     #[error(transparent)]
     File(#[from] FileError),
+    #[error(transparent)]
+    Rights(#[from] RightsError),
+    #[error("{path:?} ne contient pas une clé d'administration de 32 octets")]
+    KeyLength { path: PathBuf },
+    #[error("la clé de {path:?} n'est pas une clé d'administration de ces droits : rien n'est signé")]
+    NotOurKey { path: PathBuf },
+    #[error("clé publique visée : 64 chiffres hexadécimaux en minuscules attendus")]
+    Target,
+    #[error("date refusée : `AAAA-MM-JJTHH:MM:SSZ` attendu, en UTC, à partir de 1970")]
+    Date,
+    #[error(
+        "date à plus de 5 minutes dans le futur ; heure de ce poste : {}",
+        readable(*.now)
+    )]
+    FutureDate { now: UnixMillis },
+    #[error("{path:?} et {other:?} sont le même fichier : rien n'est écrit")]
+    SameFile { path: PathBuf, other: PathBuf },
+    #[error(
+        "{path:?} porte déjà l'exclusion de {} à la date {} : signer la même clé à la même date \
+         exactement ; rien n'est ajouté",
+        hex::encode(&.target.0),
+        readable(millis(*.horizon))
+    )]
+    OtherRequest {
+        path: PathBuf,
+        target: PublicKey,
+        horizon: Hlc,
+    },
+    #[error("opération impossible à construire : {0}")]
+    Build(RegistryError),
+    #[error("opération refusée : {0}")]
+    Operation(#[from] OperationError),
+    #[error("signature impossible : {0}")]
+    Seal(#[from] SealError),
     #[error("{path:?} n'est pas un texte UTF-8")]
     NotText { path: PathBuf },
     #[error("{path:?}, {}", cut(.fault))]
@@ -110,6 +148,9 @@ pub(crate) struct Revocation {
     signers: Vec<PublicKey>,
     /// Nombre d'administrateurs différents qui doivent signer.
     required: usize,
+    /// Horizon que le registre des droits retient pour la cible avec ces lignes, `None` si elle
+    /// n'est pas exclue.
+    excluded_from: Option<Hlc>,
 }
 
 impl Revocation {
@@ -132,9 +173,11 @@ impl Revocation {
     }
 }
 
-/// Juge toutes les lignes. Le registre des droits vérifie chacune sans être modifié.
+/// Juge toutes les lignes, puis les admet dans une copie du registre des droits, où se lit
+/// l'effet. Le registre des droits n'est pas modifié.
 fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation, RevokeError> {
     let mut accepted: Option<Revocation> = None;
+    let mut verified = Vec::with_capacity(lines.len());
     for (rank, text) in (1..).map(OperationRank).zip(lines) {
         let refused = |fault| RevokeError::Line {
             path: path.to_owned(),
@@ -169,6 +212,7 @@ fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation,
                     horizon,
                     signers: vec![author],
                     required: registry.config().k_admin,
+                    excluded_from: None,
                 });
             }
             Some(first) => {
@@ -185,10 +229,21 @@ fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation,
                 first.signers.push(author);
             }
         }
+        verified.push((rank, op));
     }
-    accepted.ok_or_else(|| RevokeError::NoOperation {
+    let mut revocation = accepted.ok_or_else(|| RevokeError::NoOperation {
         path: path.to_owned(),
-    })
+    })?;
+    let mut registry = rights.registry().clone();
+    for (rank, op) in &verified {
+        registry.admit(op).map_err(|cause| RevokeError::Line {
+            path: path.to_owned(),
+            rank: *rank,
+            fault: Box::new(OperationFault::Refused(cause).into()),
+        })?;
+    }
+    revocation.excluded_from = registry.revocation_horizon(&revocation.target);
+    Ok(revocation)
 }
 
 /// Les lignes du fichier, sa forme et son théâtre contrôlés.
@@ -235,6 +290,53 @@ pub(crate) fn read(path: &Path, rights: &Rights) -> Result<Revocation, RevokeErr
     checked(path, rights, &lines(path, rights)?)
 }
 
+/// Les lignes du fichier, `envelope` ajoutée, et ce qu'elles portent. Rien n'est écrit.
+fn appended(
+    path: &Path,
+    rights: &Rights,
+    envelope: &Envelope,
+) -> Result<(Vec<String>, Revocation), RevokeError> {
+    let mut operations = match lines(path, rights) {
+        Err(RevokeError::Unreadable {
+            cause: Cause(io::ErrorKind::NotFound),
+            ..
+        }) => Vec::new(),
+        lines => lines?,
+    };
+    operations.push(hex::encode(&envelope.encode()));
+    let revocation = checked(path, rights, &operations).map_err(|refused| match refused {
+        RevokeError::Line { rank, fault, .. } if rank.0 == operations.len() => {
+            let path = path.to_owned();
+            match *fault {
+                LineFault::SameAdmin(_) => RevokeError::AlreadySigned { path },
+                LineFault::OtherTarget => {
+                    let before = operations.get(..operations.len().saturating_sub(1));
+                    match checked(&path, rights, before.unwrap_or_default()) {
+                        Ok(first) => RevokeError::OtherRequest {
+                            path,
+                            target: first.target,
+                            horizon: first.horizon,
+                        },
+                        Err(refused) => refused,
+                    }
+                }
+                fault => RevokeError::Line {
+                    path,
+                    rank,
+                    fault: Box::new(fault),
+                },
+            }
+        }
+        RevokeError::NotEnrolled { path, key, .. } => RevokeError::NotEnrolled {
+            path,
+            key,
+            consequence: " : rien n'est signé",
+        },
+        refused => refused,
+    })?;
+    Ok((operations, revocation))
+}
+
 /// Ajoute la signature `envelope` au fichier `path`, créé s'il n'existe pas, et rend ce qu'il
 /// porte alors. Le fichier est réécrit en entier, sans ses commentaires ; sous Unix, il est créé en
 /// 0644, que l'umask de la machine peut encore restreindre. Un lien symbolique est remplacé par un
@@ -260,29 +362,7 @@ fn sign_with(
     rights: &Rights,
     envelope: &Envelope,
 ) -> Result<Revocation, RevokeError> {
-    let mut operations = match lines(path, rights) {
-        Err(RevokeError::Unreadable {
-            cause: Cause(io::ErrorKind::NotFound),
-            ..
-        }) => Vec::new(),
-        lines => lines?,
-    };
-    operations.push(hex::encode(&envelope.encode()));
-    let revocation = checked(path, rights, &operations).map_err(|refused| match refused {
-        RevokeError::Line { rank, fault, .. }
-            if rank.0 == operations.len() && matches!(*fault, LineFault::SameAdmin(_)) =>
-        {
-            RevokeError::AlreadySigned {
-                path: path.to_owned(),
-            }
-        }
-        RevokeError::NotEnrolled { path, key, .. } => RevokeError::NotEnrolled {
-            path,
-            key,
-            consequence: " : rien n'est signé",
-        },
-        refused => refused,
-    })?;
+    let (operations, revocation) = appended(path, rights, envelope)?;
     let file = RevocationFile {
         version: VERSION,
         theatre: rights.theatre().to_owned(),
@@ -296,6 +376,218 @@ fn sign_with(
             cause: Cause(error.kind()),
         })?;
     Ok(revocation)
+}
+
+/// Avance tolérée de la date demandée sur l'heure de ce poste.
+const AHEAD: u64 = 5 * 60 * 1_000;
+
+fn millis(at: Hlc) -> UnixMillis {
+    UnixMillis(at.to_raw() >> COUNTER_BITS)
+}
+
+/// La date en UTC, sans les millisecondes quand elles sont nulles.
+fn readable(at: UnixMillis) -> String {
+    date_time(at).replace(".000Z", "Z")
+}
+
+fn requested(date: &str, now: UnixMillis) -> Result<UnixMillis, RevokeError> {
+    // 20 caractères finis par `Z` : ni fraction ni décalage.
+    let date = Some(date)
+        .filter(|date| date.len() == 20 && date.ends_with('Z'))
+        .and_then(unix_millis)
+        .ok_or(RevokeError::Date)?;
+    if date.0 > now.0.saturating_add(AHEAD) {
+        return Err(RevokeError::FutureDate { now });
+    }
+    Ok(date)
+}
+
+/// Ce qu'il faut pour préparer une signature d'exclusion.
+#[derive(Debug, Clone, Copy)]
+pub struct RevocationRequest<'a> {
+    /// Fichier des droits d'un nœud.
+    pub rights: &'a Path,
+    /// Graine de la clé d'administration qui signe.
+    pub admin_key: &'a Path,
+    /// Clé publique de la machine à exclure, en hexadécimal.
+    pub target: &'a str,
+    /// Dernière date dont les écritures restent acceptées, `AAAA-MM-JJTHH:MM:SSZ`.
+    pub date: &'a str,
+    /// Fichier d'exclusion, créé ou complété.
+    pub file: &'a Path,
+}
+
+/// Une signature d'exclusion prête, et l'effet du fichier qui la porterait. Son texte dit aussi
+/// ce que l'exclusion ne fait pas.
+#[derive(Debug)]
+pub struct PreparedRevocation {
+    rights: Rights,
+    file: PathBuf,
+    envelope: Envelope,
+    signer: PublicKey,
+    /// Heure de ce poste.
+    now: UnixMillis,
+    revocation: Revocation,
+    written: bool,
+}
+
+/// Signe en mémoire et lit l'effet du fichier qui porterait cette signature. Rien n'est écrit.
+/// `now` est l'heure de ce poste.
+///
+/// # Errors
+///
+/// Une variante de [`RevokeError`].
+pub fn prepare_revocation(
+    request: &RevocationRequest<'_>,
+    now: UnixMillis,
+) -> Result<PreparedRevocation, RevokeError> {
+    let RevocationRequest {
+        rights,
+        admin_key,
+        target,
+        date,
+        file,
+    } = *request;
+    let date = requested(date, now)?;
+    let target = hex::decode(target)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map(PublicKey)
+        .ok_or(RevokeError::Target)?;
+    distinct(file, &[rights, admin_key])?;
+    let rights = Rights::from_file(rights)?;
+    let seed = files::read_secret(admin_key, SEED_BYTES as u64)?;
+    let seed: [u8; SEED_BYTES] = seed.try_into().map_err(|_| RevokeError::KeyLength {
+        path: admin_key.to_owned(),
+    })?;
+    let admin = Ed25519Signer::from_seed(seed);
+    let signer = admin.public_key();
+    if !rights.anchor().contains(&signer) {
+        return Err(RevokeError::NotOurKey {
+            path: admin_key.to_owned(),
+        });
+    }
+    let stamp = |at: UnixMillis| Hlc::from_raw(at.0.saturating_mul(1 << COUNTER_BITS));
+    // Toutes les écritures de la milliseconde demandée restent sous l'horizon.
+    let horizon = Hlc::from_raw(stamp(date).to_raw() | ((1 << COUNTER_BITS) - 1));
+    let (entity, payload) = mx_registry::revocation(rights.theatre(), &target, horizon)
+        .map_err(RevokeError::Build)?;
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        stamp(now),
+        signer,
+        Priority::Flash,
+        payload,
+    )?;
+    let envelope = seal(&op, &admin)?;
+    let (_, revocation) = appended(file, &rights, &envelope)?;
+    Ok(PreparedRevocation {
+        rights,
+        file: file.to_owned(),
+        envelope,
+        signer,
+        now,
+        revocation,
+        written: false,
+    })
+}
+
+/// Refuse un `file` dont l'écriture toucherait l'un de `kept`.
+fn distinct(file: &Path, kept: &[&Path]) -> Result<(), RevokeError> {
+    let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    // `install` remplace aussi `<fichier>.new`.
+    for name in [file.to_owned(), beside(file, ".new")] {
+        if let Some(other) = kept
+            .iter()
+            .find(|other| same_file(&absolute(&name), &absolute(other)))
+        {
+            return Err(RevokeError::SameFile {
+                path: name,
+                other: (*other).to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+impl PreparedRevocation {
+    /// Écrit la signature et relit le fichier : l'effet rendu est celui de ce qui est écrit.
+    ///
+    /// # Errors
+    ///
+    /// Une variante de [`RevokeError`] ; après [`RevokeError::NotWritten`], le fichier peut déjà
+    /// porter la signature.
+    pub fn sign(mut self) -> Result<Self, RevokeError> {
+        sign(&self.file, &self.rights, &self.envelope)?;
+        self.revocation = read(&self.file, &self.rights)?;
+        self.written = true;
+        Ok(self)
+    }
+}
+
+impl core::fmt::Display for PreparedRevocation {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let revocation = &self.revocation;
+        let file = &self.file;
+        writeln!(
+            f,
+            "Exclusion de la machine {}",
+            hex::encode(&revocation.target().0)
+        )?;
+        writeln!(
+            f,
+            "  date demandée     : {}",
+            readable(millis(revocation.horizon()))
+        )?;
+        writeln!(f, "  heure de ce poste : {}", readable(self.now))?;
+        writeln!(f, "  signée par        : {}", hex::encode(&self.signer.0))?;
+        writeln!(f, "  signatures        : {}", revocation.signatures())?;
+        match revocation.excluded_from {
+            Some(from) => {
+                writeln!(
+                    f,
+                    "Effet lu dans le registre des droits : machine exclue à partir du {} ; ses \
+                     écritures datées d'après sont refusées.",
+                    readable(millis(from))
+                )?;
+                writeln!(
+                    f,
+                    "À faire : ajouter les lignes `operations` de {file:?} à celles du fichier \
+                     des droits de CHAQUE nœud, puis relancer chaque nœud. Un nœud en marche ne \
+                     lit pas le fichier."
+                )?;
+            }
+            None => {
+                writeln!(
+                    f,
+                    "Effet lu dans le registre des droits : la machine n'est PAS exclue."
+                )?;
+                if revocation.missing() > 0 {
+                    writeln!(f, "Il manque {} signature(s).", revocation.missing())?;
+                }
+                writeln!(
+                    f,
+                    "À faire : faire signer {file:?} par un autre administrateur, à la même date."
+                )?;
+            }
+        }
+        writeln!(
+            f,
+            "Ce que l'exclusion ne fait pas :\n\
+             - la machine reçoit toujours tant que son lien et la clé partagée ne changent pas ;\n\
+             - qui détient sa clé peut dater ses écritures d'avant l'exclusion : choisir la date \
+             du dernier contact sûr ;\n\
+             - elle est garantie hors partition simultanée seulement."
+        )?;
+        if self.written {
+            write!(f, "Signature écrite dans {file:?}.")
+        } else {
+            write!(
+                f,
+                "Rien n'est écrit sans `--sign` : relancer la même commande avec `--sign`."
+            )
+        }
+    }
 }
 
 #[cfg(test)]
