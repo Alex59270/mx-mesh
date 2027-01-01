@@ -2239,13 +2239,11 @@ impl<
             // Reconnue, elle ne vérifie rien : ni jeton entier ni place dans la file.
             let tried = self.may_recognise(&item, from);
             let known = if tried {
-                self.recognise(&item, now)?
+                self.take_known(&item, from, now, &mut output.actions)?
             } else {
                 None
             };
-            let cut = if let Some(known) = known {
-                self.pay_recognition(from);
-                let ingestion = self.accept_known(known, from, now, &mut output.actions)?;
+            let cut = if let Some(ingestion) = known {
                 output.ingestions.push(ingestion);
                 None
             } else if self.verifs.is_some()

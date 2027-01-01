@@ -65,10 +65,28 @@ impl<
         }
     }
 
+    /// Reçoit `item` comme l'opération déjà appliquée qu'il désigne, la part de `from` payée ;
+    /// `None` s'il n'en désigne aucune. Hors ligne : la trame de la réception n'a pas à porter
+    /// l'opération relue.
+    #[inline(never)]
+    pub(super) fn take_known(
+        &mut self,
+        item: &FrameBody,
+        from: LinkId,
+        now: UnixMillis,
+        actions: &mut Vec<Action>,
+    ) -> Result<Option<Ingestion>, EngineError> {
+        let Some(known) = self.recognise(item, now)? else {
+            return Ok(None);
+        };
+        self.pay_recognition(from);
+        self.accept_known(known, from, now, actions).map(Some)
+    }
+
     /// L'opération du journal que `item` désigne, si le registre l'a déjà appliquée et que son
     /// admission passe encore. Une opération que le journal tient sans que le registre l'ait
     /// suit le chemin complet, qui la lui donne.
-    pub(super) fn recognise(
+    fn recognise(
         &self,
         item: &FrameBody,
         now: UnixMillis,
@@ -104,7 +122,7 @@ impl<
 
     /// Ce que la réception d'une opération déjà appliquée change encore : l'horloge, la garde et
     /// le dictionnaire de noms. Rien n'est relayé ni recalculé.
-    pub(super) fn accept_known(
+    fn accept_known(
         &mut self,
         known: Known,
         from: LinkId,
