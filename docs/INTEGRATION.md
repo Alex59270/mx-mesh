@@ -1280,7 +1280,8 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
   par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 12 ms et
   dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée. Avec un lien à
-  session, seule l'échéance suffit (« Lecture » ci-dessus).
+  session, suivre `next_deadline` est obligatoire : aucun pas à période fixe ne le remplace
+  (« Lecture » ci-dessus).
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
   rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 12 ms
