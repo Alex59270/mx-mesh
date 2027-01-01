@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use matrix::mx_core::{CodecError, EntityPrefix, Envelope, Hlc, PublicKey, Value};
+use matrix::mx_core::{CodecError, EntityPrefix, Envelope, Hlc, PublicKey, Value, VerifiedOp};
 use matrix::mx_crypto::{open, OpenError, UsableKey};
 use matrix::mx_registry::{Registry, RegistryError};
 use serde::{Deserialize, Serialize};
@@ -195,13 +195,16 @@ fn public_key(text: &str) -> Option<PublicKey> {
     Some(key)
 }
 
-/// Admet l'opération écrite en `text` et rend ce qu'elle porte.
-fn admit(registry: &mut Registry, text: &str) -> Result<Option<Right>, OperationFault> {
+/// Admet l'opération écrite en `text` et la rend, avec ce qu'elle porte.
+fn admit(
+    registry: &mut Registry,
+    text: &str,
+) -> Result<(Option<Right>, VerifiedOp), OperationFault> {
     let bytes = hex::decode(text).ok_or(OperationFault::Hex)?;
     let envelope = Envelope::decode(&bytes).map_err(OperationFault::Envelope)?;
     let op = open(envelope).map_err(OperationFault::Signature)?;
     registry.admit(&op).map_err(OperationFault::Refused)?;
-    Ok(right_of(op.op().payload()))
+    Ok((right_of(op.op().payload()), op))
 }
 
 /// Contenu d'un fichier des droits, dont chaque opération est signée par une clé de l'ancre et
@@ -211,6 +214,7 @@ pub struct Rights {
     theatre: String,
     anchor: Vec<PublicKey>,
     rights: Vec<Right>,
+    operations: Vec<VerifiedOp>,
     registry: Registry,
 }
 
@@ -257,18 +261,22 @@ impl Rights {
             return Err(RightsError::NoOperation { path: owned() });
         }
         let mut rights = Vec::new();
+        let mut operations = Vec::new();
         for (rank, text) in (1..).map(OperationRank).zip(&file.operations) {
-            let right = admit(&mut registry, text).map_err(|fault| RightsError::Operation {
-                path: owned(),
-                rank,
-                fault: Box::new(fault),
-            })?;
+            let (right, op) =
+                admit(&mut registry, text).map_err(|fault| RightsError::Operation {
+                    path: owned(),
+                    rank,
+                    fault: Box::new(fault),
+                })?;
             rights.extend(right);
+            operations.push(op);
         }
         Ok(Self {
             theatre: file.theatre,
             anchor,
             rights,
+            operations,
             registry,
         })
     }
@@ -293,6 +301,11 @@ impl Rights {
     #[must_use]
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// Les opérations signées, dans l'ordre du fichier.
+    pub(crate) fn operations(&self) -> &[VerifiedOp] {
+        &self.operations
     }
 
     pub(crate) fn into_registry(self) -> Registry {

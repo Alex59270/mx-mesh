@@ -2,10 +2,15 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "common/chain.rs"]
+mod chain;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
 #[path = "common/ports.rs"]
 mod ports;
+#[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
+#[path = "common/program.rs"]
+mod program;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -14,8 +19,8 @@ use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{key, signer, trial, write, ADMIN, NODE_A};
-use matrix::mx_core::{Hlc, Operation, Priority};
+use common::{hex, key, signer, trial, write, ADMIN, NODE_A};
+use matrix::mx_core::{Envelope, Hlc, Operation, Priority, VerifiedOp};
 use matrix::mx_crypto::{open, seal};
 use matrix::mx_registry;
 use matrix::ports::Store;
@@ -396,4 +401,207 @@ fn reset_epoch_does_not_require_the_right_to_write_cot_objects() {
     let (code, said) = command(&reset);
     assert_eq!(code, Some(0), "{said}");
     assert!(dir.join("a/link.epoch").exists());
+}
+
+/// Met des ports libres à la place de ceux de `create_chain`, les mêmes dans tous les dossiers.
+fn on_free_ports(dirs: &[&Path], nodes: &[&str]) {
+    let ports: Vec<u16> = (0..8).map(|_| free_port()).collect();
+    for dir in dirs {
+        for node in nodes {
+            let path = dir.join(node).join("node.toml");
+            let Ok(mut text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (default, port) in (7400..).zip(&ports) {
+                text = text.replace(&format!(":{default}\""), &format!(":{port}\""));
+            }
+            write(&path, text);
+        }
+    }
+}
+
+fn started(dir: &Path, node: &str) -> Program {
+    let program = Program::run(&dir.join(node).join("node.toml"));
+    program.next(r#""type":"ready""#);
+    program
+}
+
+fn stopped(program: Program) {
+    program.signal(Signal::TERM);
+    let (status, said) = program.end();
+    assert_eq!(status.code(), Some(0), "{said}");
+}
+
+/// Écrit un `state` propre à `node` et attend que chaque lecteur le rende. `flash` : seul relayé
+/// aussitôt au-delà du voisin.
+fn read_by(writer: &mut Program, node: &str, readers: &[&Program]) {
+    let entity = format!("state/mode/{node}");
+    writer.send(&write_line(node, &entity, "flash", node));
+    writer.next(&format!(r#""type":"written","id":"{node}""#));
+    for reader in readers {
+        reader.next(&format!(r#""entity":"/t1/c1/{entity}""#));
+    }
+}
+
+/// Le robot neuf `d` n'est connu que de son propre fichier des droits.
+#[test]
+fn a_new_node_with_its_own_complete_file_is_read_by_three_and_reads_them() {
+    let before = chain::trial(3);
+    let after = chain::trial(4);
+    on_free_ports(&[&before, &after], &chain::NAMES);
+    let [mut a, mut b, c] = ["a", "b", "c"].map(|node| started(&before, node));
+    stopped(c);
+    // `c` relancé avec le lien vers `d`, son fichier des droits inchangé.
+    let rights = std::fs::read(before.join("c/rights.toml")).expect("droits");
+    write(
+        &before.join("c/node.toml"),
+        std::fs::read(after.join("c/node.toml")).expect("configuration"),
+    );
+    let mut c = started(&before, "c");
+    let mut d = started(&after, "d");
+    assert_eq!(
+        std::fs::read(before.join("c/rights.toml")).expect("droits"),
+        rights
+    );
+
+    read_by(&mut d, "d", &[&a, &b, &c]);
+    read_by(&mut a, "a", &[&d]);
+    read_by(&mut b, "b", &[&d]);
+    read_by(&mut c, "c", &[&d]);
+}
+
+/// Ajoute au fichier des droits `file` la révocation de `node` à partir de `horizon_ms`.
+fn exclude(file: &Path, node: u8, horizon_ms: u64) {
+    let (entity, payload) =
+        mx_registry::revocation("t1", &key(node), Hlc::from_raw(horizon_ms << 16))
+            .expect("révocation");
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(wall_time().0 << 16),
+        key(ADMIN),
+        Priority::Flash,
+        payload,
+    )
+    .expect("opération");
+    let envelope = seal(&op, &signer(ADMIN)).expect("scellement");
+    let text = std::fs::read_to_string(file).expect("lecture");
+    let list = text.trim_end().strip_suffix(']').expect("liste");
+    write(file, format!("{list}, \"{}\"]\n", hex(&envelope.encode())));
+}
+
+#[test]
+fn an_exclusion_added_to_one_file_reaches_the_others() {
+    let dir = chain::trial(3);
+    on_free_ports(&[&dir], &chain::NAMES);
+    let [a, b, mut c] = ["a", "b", "c"].map(|node| started(&dir, node));
+    let horizon = wall_time().0;
+    thread::sleep(Duration::from_millis(5));
+    read_by(&mut c, "c", &[&a, &b]);
+
+    stopped(a);
+    exclude(&dir.join("a/rights.toml"), chain::NODES[2], horizon);
+    let _a = started(&dir, "a");
+
+    // `b`, jamais relancé et au fichier inchangé, retire l'écriture postérieure à l'horizon.
+    b.next(r#""type":"retracted""#);
+    c.send(&write_line("apres", "state/mode/apres", "routine", "x"));
+    let until = Instant::now() + Duration::from_secs(2);
+    while let Ok(line) = b
+        .output
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        assert!(!line.contains("state/mode/apres"), "{line}");
+    }
+}
+
+/// Les opérations du fichier des droits `file`.
+fn operations_of(file: &Path) -> Vec<VerifiedOp> {
+    let text = std::fs::read_to_string(file).expect("droits");
+    let (_, list) = text.split_once("operations = [").expect("liste");
+    // Un morceau sur deux, entre guillemets.
+    list.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|digits| {
+            let bytes: Vec<u8> = (0..digits.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hexadécimal"))
+                .collect();
+            open(Envelope::decode(&bytes).expect("enveloppe")).expect("signature")
+        })
+        .collect()
+}
+
+fn journal_of_a(dir: &Path) -> RedbStore {
+    RedbStore::open(dir.join("a/journal.redb"), "t1", key(NODE_A)).expect("journal")
+}
+
+fn assert_journal_holds_the_rights(dir: &Path) {
+    let operations = operations_of(&dir.join("a/rights.toml"));
+    assert_eq!(operations.len(), 6);
+    let store = journal_of_a(dir);
+    for op in operations {
+        assert!(
+            store.get(&op.id()).expect("lecture").is_some(),
+            "{:?}",
+            op.id()
+        );
+    }
+}
+
+/// `run` sans section `[tak]` : le démarrage commun aux deux modes.
+fn run_once(config: &Path) {
+    let mut program = program::Program::run(config);
+    program.wait_for("nœud lancé");
+    let ended = program.stop(Signal::TERM);
+    assert_eq!(ended.code, Some(0), "{}", ended.said);
+}
+
+/// Un journal déjà garni, sans les droits, comme en laissait la version d'avant.
+#[test]
+fn rights_are_added_to_a_journal_that_already_holds_data() {
+    let (dir, [a, _]) = essai();
+    // Le premier lancement laisse le fichier d'époque, sans lequel un journal est refusé.
+    run_once(&a);
+    std::fs::remove_file(dir.join("a/journal.redb")).expect("retrait");
+    let (entity, payload) = (
+        "/t1/c1/state/mode/a".parse().expect("nom"),
+        b"avant".to_vec(),
+    );
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(wall_time().0 << 16),
+        key(NODE_A),
+        Priority::Routine,
+        payload,
+    )
+    .expect("opération");
+    let op = open(seal(&op, &signer(NODE_A)).expect("scellement")).expect("ouverture");
+    let id = op.id();
+    let mut store = journal_of_a(&dir);
+    store.insert(op).expect("insertion");
+    store.commit().expect("validation");
+    drop(store);
+    run_once(&a);
+
+    assert_journal_holds_the_rights(&dir);
+    assert!(journal_of_a(&dir).get(&id).expect("lecture").is_some());
+}
+
+#[test]
+fn the_rights_come_back_after_reset_journal() {
+    let (dir, [a, _]) = essai();
+    run_once(&a);
+    std::fs::write(dir.join("a/journal.redb"), b"abime").expect("journal");
+    let reset = [
+        "reset-journal".as_ref(),
+        a.as_os_str(),
+        "--accept-loss".as_ref(),
+    ];
+    let (code, said) = command(&reset);
+    assert_eq!(code, Some(0), "{said}");
+    run_once(&a);
+    assert_journal_holds_the_rights(&dir);
 }

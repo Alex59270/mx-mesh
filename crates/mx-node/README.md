@@ -379,15 +379,24 @@ en double, aucune opération, une opération illisible, mal signée ou refusée 
 de 1 Mio.
 
 `check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit d'un
-autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
+autre nœud est accepté, et les écritures de celui-ci sont alors refusées tant que ces opérations
+ne sont pas arrivées par un voisin.
 
-Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
-reçoivent le même fichier.
+Au démarrage, `run` range au journal les opérations du fichier qu'il n'a pas, et le nœud les
+**transmet à ses voisins** ; un journal déjà garni les reçoit en plus de ses données. Une machine
+neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à déclarer le
+lien chez son voisin et à relancer celui-ci. Son fichier doit porter **tous** les droits, pas sa
+seule admission : sinon elle est lue mais ne voit pas ce que les autres écrivent.
+
+Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
+les voisins. Pour corriger, ajouter au fichier d'un nœud un retrait signé du droit, ou une exclusion
+de la clé, puis le relancer. Aucune commande de `mx-node` ne signe encore ces deux opérations
+(`mx_registry::acl_retraction` et `revocation`).
 
 `create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
-droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Le même
-fichier est à donner à tous les nœuds : un voisin dont le fichier n'a pas ce droit écarte le
-`state` reçu sans le dire.
+droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Un voisin
+qui n'a pas encore reçu ce droit, ni par son fichier ni par le réseau, écarte le `state` reçu sans
+le dire.
 
 ## Configuration
 
