@@ -24,7 +24,8 @@ use mx_store_redb::RedbStore;
 use ports::free_port;
 use rustix::process::{kill_process, Pid, Signal};
 
-const LIMIT: Duration = Duration::from_secs(30);
+/// Court, pour que la mutation voie un programme qui ne répond pas comme un échec.
+const LIMIT: Duration = Duration::from_secs(15);
 
 /// Le programme lancé, tué s'il reste à la fin du test.
 struct Program {
@@ -172,6 +173,19 @@ fn sigterm_stops_the_text_mode_with_code_0() {
 #[test]
 fn sigint_stops_the_text_mode_with_code_0() {
     stops_cleanly(Signal::INT);
+}
+
+/// `--json` ne s'ajoute qu'à `run` : autre chose affiche l'usage, sans rien lancer.
+#[test]
+fn only_run_takes_the_json_flag() {
+    for (command, flag) in [("autre", "--json"), ("run", "--autre")] {
+        let refused = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+            .args([command, "absent.toml", flag])
+            .stdin(Stdio::null())
+            .output()
+            .expect("lancement");
+        assert_eq!(refused.status.code(), Some(2), "{command} {flag}");
+    }
 }
 
 #[test]

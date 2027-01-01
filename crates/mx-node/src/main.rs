@@ -176,12 +176,15 @@ fn launch(_config: &Path, _text: bool) -> ExitCode {
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match arguments.as_slice() {
-        [command, config] if command == "run" => return launch(Path::new(config), false),
-        [command, config, flag] if command == "run" && flag == "--json" => {
+    if let [command, config] = arguments.as_slice() {
+        if command == "run" {
+            return launch(Path::new(config), false);
+        }
+    }
+    if let [command, config, flag] = arguments.as_slice() {
+        if command == "run" && flag == "--json" {
             return launch(Path::new(config), true);
         }
-        _ => {}
     }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
     match run(&arguments) {
