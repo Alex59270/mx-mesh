@@ -165,6 +165,8 @@ pub enum ConfigError {
 enum Interface {
     Tak,
     Text,
+    /// Aucun : le journal ou l'époque sont à remettre en état, rien n'est écrit pour le nœud.
+    Repair,
 }
 
 /// Ce qu'un refus de la section `[tak]` demande de corriger.
@@ -282,9 +284,23 @@ impl Config {
 
     /// Comme [`from_file`](Self::from_file), pour le mode texte : une section `[tak]` est
     /// refusée, et le droit d'écrire les objets CoT n'est pas exigé.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn for_text(path: &Path) -> Result<Self, ConfigError> {
-        Self::read(path, Interface::Text)
+    ///
+    /// # Errors
+    ///
+    /// Ceux de [`from_file`](Self::from_file), et le refus de `[tak]` ou d'un `[cot]` absent.
+    pub fn for_text(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::read(path.as_ref(), Interface::Text)
+    }
+
+    /// Comme [`from_file`](Self::from_file), pour [`reset_journal`](Self::reset_journal) et
+    /// [`reset_epoch`](Self::reset_epoch), qui ne demandent pas quel mode fera tourner le nœud :
+    /// le droit d'écrire les objets CoT n'est pas exigé.
+    ///
+    /// # Errors
+    ///
+    /// Ceux de [`from_file`](Self::from_file), hors ce droit.
+    pub fn for_repair(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::read(path.as_ref(), Interface::Repair)
     }
 
     fn read(path: &Path, interface: Interface) -> Result<Self, ConfigError> {
@@ -678,7 +694,7 @@ fn may_write(
     if !rights.registry().is_authorized(&key, now) {
         return Err(ConfigError::NotEnrolled { key });
     }
-    if interface == Interface::Text {
+    if interface != Interface::Tak {
         return Ok(());
     }
     // Tous les objets CoT ont un nom sous le même préfixe : celui d'un UID quelconque suffit.

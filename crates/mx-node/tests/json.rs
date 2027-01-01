@@ -175,10 +175,18 @@ fn sigint_stops_the_text_mode_with_code_0() {
     stops_cleanly(Signal::INT);
 }
 
-/// `--json` ne s'ajoute qu'à `run` : autre chose affiche l'usage, sans rien lancer.
+/// Chaque drapeau ne vaut que pour sa commande : autre chose affiche l'usage, sans rien faire.
 #[test]
-fn only_run_takes_the_json_flag() {
-    for (command, flag) in [("autre", "--json"), ("run", "--autre")] {
+fn a_flag_given_to_another_command_shows_the_usage() {
+    for (command, flag) in [
+        ("autre", "--json"),
+        ("run", "--autre"),
+        ("check", "--autre"),
+        ("autre", "--new-key"),
+        ("autre", "--accept-loss"),
+        ("reset-epoch", "--autre"),
+        ("reset-journal", "--autre"),
+    ] {
         let refused = Command::new(env!("CARGO_BIN_EXE_mx-node"))
             .args([command, "absent.toml", flag])
             .stdin(Stdio::null())
@@ -202,10 +210,9 @@ fn a_closed_input_stops_the_node_once_its_requests_are_done() {
     assert!(said.contains("mx-node : nœud lancé"), "{said}");
 }
 
-#[test]
-fn a_tak_section_is_refused_with_json() {
-    let (_, [a, _]) = essai();
-    change(&a, "# [tak]", "[tak]");
+/// Décommente la section `[tak]`, `publish = true` comprise.
+fn enable_tak(config: &Path) {
+    change(config, "# [tak]", "[tak]");
     for name in [
         "connection",
         "address",
@@ -214,8 +221,14 @@ fn a_tak_section_is_refused_with_json() {
         "presentation",
         "publish",
     ] {
-        change(&a, &format!("# {name} ="), &format!("{name} ="));
+        change(config, &format!("# {name} ="), &format!("{name} ="));
     }
+}
+
+#[test]
+fn a_tak_section_is_refused_with_json() {
+    let (_, [a, _]) = essai();
+    enable_tak(&a);
     let (status, said) = Program::run(&a).end();
     assert_eq!(status.code(), Some(1), "{said}");
     assert!(
@@ -235,11 +248,8 @@ fn json_needs_the_cell_of_the_cot_section_and_says_so() {
     assert!(said.contains("section [cot] absente"), "{said}");
 }
 
-#[test]
-fn json_does_not_require_the_right_to_write_cot_objects() {
-    let (dir, [a, _]) = essai();
-    let rights = dir.join("a/rights.toml");
-    // Le droit sur les `obs` est remplacé par un droit ailleurs : restent les `state`.
+/// Donne à `a` le seul droit d'écrire les `state` : ni `obs`, ni donc objets CoT.
+fn only_state_right(dir: &Path) {
     let grant = |prefix: &str| {
         let prefix = prefix.parse().expect("préfixe");
         common::signed(
@@ -252,9 +262,15 @@ fn json_does_not_require_the_right_to_write_cot_objects() {
         &signer(ADMIN),
     );
     write(
-        &rights,
+        &dir.join("a/rights.toml"),
         common::rights_text(&[key(ADMIN)], &[enrolment, grant("c1/state")]),
     );
+}
+
+#[test]
+fn json_does_not_require_the_right_to_write_cot_objects() {
+    let (dir, [a, _]) = essai();
+    only_state_right(&dir);
     assert!(Config::from_file(&a).is_err(), "le mode TAK l'exige encore");
     let mut program = Program::run(&a);
     program.send(&write_line("o", "obs/pos/a", "routine", "x"));
@@ -324,4 +340,60 @@ fn what_one_node_writes_comes_out_of_the_other_and_a_revocation_retracts_it() {
     revoke_in_the_journal(&a);
     let _writer = Program::run(&a);
     reader.next(r#""type":"retracted""#);
+}
+
+/// Lance une commande qui finit d'elle-même et rend son code, sa sortie et ses erreurs.
+fn command(arguments: &[&std::ffi::OsStr]) -> (Option<i32>, String) {
+    let done = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .expect("lancement");
+    let said = [done.stdout, done.stderr].concat();
+    (
+        done.status.code(),
+        String::from_utf8_lossy(&said).into_owned(),
+    )
+}
+
+#[test]
+fn check_with_json_judges_as_run_with_json_does() {
+    let (dir, [a, _]) = essai();
+    only_state_right(&dir);
+    let check = ["check".as_ref(), a.as_os_str()];
+    let (code, said) = command(&check);
+    assert_eq!(code, Some(1), "sans `--json`, rien ne change : {said}");
+    assert!(said.contains("c1/obs/cot"), "{said}");
+    let (code, said) = command(&[check[0], check[1], "--json".as_ref()]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Configuration acceptée"), "{said}");
+    enable_tak(&a);
+    let (code, said) = command(&[check[0], check[1], "--json".as_ref()]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("s'excluent"), "{said}");
+}
+
+#[test]
+fn reset_journal_does_not_require_the_right_to_write_cot_objects() {
+    let (dir, [a, _]) = essai();
+    only_state_right(&dir);
+    std::fs::write(dir.join("a/journal.redb"), b"abime").expect("journal");
+    let reset = [
+        "reset-journal".as_ref(),
+        a.as_os_str(),
+        "--accept-loss".as_ref(),
+    ];
+    let (code, said) = command(&reset);
+    assert_eq!(code, Some(0), "{said}");
+}
+
+#[test]
+fn reset_epoch_does_not_require_the_right_to_write_cot_objects() {
+    let (dir, [a, _]) = essai();
+    only_state_right(&dir);
+    std::fs::write(dir.join("a/journal.redb"), b"journal").expect("journal");
+    let reset = ["reset-epoch".as_ref(), a.as_os_str(), "--new-key".as_ref()];
+    let (code, said) = command(&reset);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(dir.join("a/link.epoch").exists());
 }

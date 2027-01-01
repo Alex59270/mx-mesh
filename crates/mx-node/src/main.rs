@@ -17,6 +17,7 @@ const USAGE: &str = "usage :
                                                  crée un essai de 2 à 5 nœuds en chaîne, 2 sans nombre
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
+  mx-node check <configuration> --json           de même, comme `run --json` la jugera
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
   mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
   mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM
@@ -74,6 +75,22 @@ fn created(
     ))
 }
 
+/// Ce que `check` dit d'une configuration acceptée.
+fn accepted(config: &Config) -> String {
+    format!(
+        "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur TAK : \
+         {}. Lien : {}, non ouvert.",
+        config.public_key_text(),
+        config.journal(),
+        if config.has_tak() {
+            "configuré"
+        } else {
+            "aucun"
+        },
+        config.encryption(),
+    )
+}
+
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
 fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
     Ok(match arguments {
@@ -92,20 +109,9 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             Some(created(Path::new(directory), theatre, cell, length)?)
         }
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
-        [command, file] if command == "check" => {
-            let config = Config::from_file(file)?;
-            Some(format!(
-                "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur \
-                 TAK : {}. Lien : {}, non ouvert.",
-                config.public_key_text(),
-                config.journal(),
-                if config.has_tak() {
-                    "configuré"
-                } else {
-                    "aucun"
-                },
-                config.encryption(),
-            ))
+        [command, file] if command == "check" => Some(accepted(&Config::from_file(file)?)),
+        [command, file, flag] if command == "check" && flag == "--json" => {
+            Some(accepted(&Config::for_text(file)?))
         }
         [command, _] if command == "reset-epoch" => {
             return Err(format!(
@@ -117,7 +123,7 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file, confirmation]
             if command == "reset-epoch" && confirmation == "--new-key" =>
         {
-            Config::from_file(file)?.reset_epoch()?;
+            Config::for_repair(file)?.reset_epoch()?;
             Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
         }
         [command, _] if command == "reset-journal" => {
@@ -131,7 +137,7 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file, confirmation]
             if command == "reset-journal" && confirmation == "--accept-loss" =>
         {
-            let config = Config::from_file(file)?;
+            let config = Config::for_repair(file)?;
             let report = config.reset_journal()?;
             let owner = config
                 .owner_warning(&report)

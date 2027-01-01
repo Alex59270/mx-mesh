@@ -2107,7 +2107,7 @@ chaque redémarrage.
 Quoi faire : si `author` est votre nœud, refaites l'écriture sur `entity`. Le nœud ne la refait pas
 lui-même. Dans un ensemble ou un dictionnaire, une suppression plus récente peut avoir effacé son
 ajout : relisez la valeur avant de refaire. Le programme `mx-node` n'écrit pas encore cet avis dans
-son journal.
+son journal ; `run --json` le sort en ligne `blocked`.
 
 ### Ce qu'elle ne fait pas
 
