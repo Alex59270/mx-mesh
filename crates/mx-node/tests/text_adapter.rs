@@ -266,8 +266,12 @@ fn a_state_value_is_published_as_written_whatever_its_bytes() {
 fn the_engine_refusals_keep_their_reason() {
     let mut rig = Rig::new();
     rig.write("big", OBS, "routine", &[b'x'; 2_000]);
+    rig.write("small", OBS, "routine", b"x");
     let out = rig.step();
-    assert_eq!(answers(&out), ["refused big TooLarge"]);
+    assert_eq!(
+        answers(&out),
+        ["refused big TooLarge", "written small false"]
+    );
 
     let mut closed = Rig::over(
         MemStore::new(),
