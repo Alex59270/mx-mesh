@@ -8,6 +8,7 @@ mod credit;
 mod cut;
 mod famine;
 mod flash_relay;
+mod flash_repeat;
 mod inondation;
 mod lien;
 mod metrics;

@@ -289,12 +289,15 @@ mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perd
 mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
 mx-node run <configuration>                    lance le nœud (Linux seulement)
 mx-node run <configuration> --json             de même, en mode texte (Linux seulement)
+mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
+                                               montre l'exclusion d'une machine ; `--sign` l'écrit
 ```
 
 `check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.
 
 Code de retour : 0 si tout va bien, 1 pour un refus (dit sur la sortie d'erreur), 2 pour une
-commande inconnue.
+commande inconnue. `revoke` sans `--sign` rend aussi 1, comme `reset-epoch` et `reset-journal` sans
+leur confirmation.
 
 ## Créer les clés d'un essai
 
@@ -418,6 +421,39 @@ retire **aucun droit** : les nœuds les gardent au journal et se les transmetten
 Les deux sont **définitifs** : un octroi plus récent ne rétablit pas un droit retiré pour le même
 couple clé et préfixe. La révocation est garantie hors partition simultanée. La machine écartée
 reçoit toujours tant que la clé partagée du lien n'est pas changée.
+
+## Exclure une machine perdue
+
+À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
+La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
+dernier contact sûr.
+
+```sh
+mx-node revoke rights.toml admin/anchor.key <clé publique> 2026-12-20T10:00:00Z exclusion.toml
+```
+
+La clé publique est celle que `create` et `check` affichent. La date s'écrit en UTC,
+`AAAA-MM-JJTHH:MM:SSZ`, au plus 5 minutes après l'heure de ce poste. Rien n'est écrit : la commande
+montre la clé visée, la date, l'heure du poste, qui signe, le nombre de signatures et l'effet, lu
+dans le registre des droits. **Lire l'effet**, puis relancer la même commande avec `--sign`.
+
+Si la machine n'est pas exclue, ou si la date demandée n'est pas retenue, donner `exclusion.toml` à
+un autre administrateur, qui lance la même commande avec sa clé, la même clé visée et exactement la
+même date. `--sign` réécrit `exclusion.toml` en entier : ses commentaires sont perdus, et un
+`exclusion.toml.new` déjà présent est remplacé.
+
+Une fois la machine exclue à la date demandée, ajouter les lignes `operations` de `exclusion.toml` à
+celles du fichier des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne
+lit pas le fichier. Compléter d'abord la copie des droits donnée à `revoke` avec ces lignes, et
+lancer toute exclusion suivante avec cette copie complétée : sans elles, la commande ne voit pas les
+exclusions précédentes et peut annoncer une exclusion qui ne tiendra pas.
+
+Ce que l'exclusion ne fait pas :
+
+- la machine **reçoit toujours** tant que son lien et la clé partagée ne changent pas ;
+- qui détient sa clé peut dater ses écritures d'avant l'exclusion ;
+- elle se présente comme une « révocation garantie hors partition simultanée » : un nœud coupé des
+  autres ne l'applique qu'après l'avoir reçue, ou après relance avec les lignes.
 
 ## Configuration
 

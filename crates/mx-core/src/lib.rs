@@ -31,6 +31,7 @@ mod envelope;
 mod equivocation;
 mod hlc;
 mod operation;
+pub mod ordered;
 mod prefix;
 mod rng;
 pub mod sort;

@@ -23,7 +23,7 @@ pub(crate) struct RightsFile {
     pub(crate) operations: Vec<String>,
 }
 
-/// Rang d'une opération dans le fichier des droits, à partir de 1.
+/// Rang d'une opération dans le fichier des droits ou dans un fichier d'exclusion, à partir de 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OperationRank(pub usize);
 
@@ -33,7 +33,7 @@ impl core::fmt::Display for OperationRank {
     }
 }
 
-/// Pourquoi une opération du fichier des droits est refusée.
+/// Pourquoi une opération d'un fichier des droits ou d'un fichier d'exclusion est refusée.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OperationFault {
@@ -103,7 +103,7 @@ pub enum Right {
 }
 
 /// Bits d'un [`Hlc`] sous ses millisecondes.
-const COUNTER_BITS: u32 = 16;
+pub(crate) const COUNTER_BITS: u32 = 16;
 
 impl core::fmt::Display for Right {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -150,7 +150,7 @@ impl core::fmt::Display for Right {
 
 /// Le droit que porte un contenu de registre. `None` pour un autre contenu, que l'admission au
 /// registre a déjà refusé.
-fn right_of(payload: &[u8]) -> Option<Right> {
+pub(crate) fn right_of(payload: &[u8]) -> Option<Right> {
     let Ok(Value::Map(content)) = Value::decode(payload) else {
         return None;
     };
@@ -195,14 +195,19 @@ fn public_key(text: &str) -> Option<PublicKey> {
     Some(key)
 }
 
+/// L'opération écrite en `text`, signature vérifiée.
+pub(crate) fn signed_op(text: &str) -> Result<VerifiedOp, OperationFault> {
+    let bytes = hex::decode(text).ok_or(OperationFault::Hex)?;
+    let envelope = Envelope::decode(&bytes).map_err(OperationFault::Envelope)?;
+    open(envelope).map_err(OperationFault::Signature)
+}
+
 /// Admet l'opération écrite en `text` et la rend, avec ce qu'elle porte.
 fn admit(
     registry: &mut Registry,
     text: &str,
 ) -> Result<(Option<Right>, VerifiedOp), OperationFault> {
-    let bytes = hex::decode(text).ok_or(OperationFault::Hex)?;
-    let envelope = Envelope::decode(&bytes).map_err(OperationFault::Envelope)?;
-    let op = open(envelope).map_err(OperationFault::Signature)?;
+    let op = signed_op(text)?;
     registry.admit(&op).map_err(OperationFault::Refused)?;
     Ok((right_of(op.op().payload()), op))
 }

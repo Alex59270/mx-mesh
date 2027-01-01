@@ -60,8 +60,10 @@ author** for `state` and `_mx` (`k = 0` for `obs`):
   and retransmit to remaining custodians. If fewer than `k` valid custodians remain,
   `Engine::is_k_unreachable()` reports it without halting the node (D-172, `L-20`).
 - **Leaf mode** (`EngineConfig::leaf`, D-165) is active by default in `class_0()` and toggleable in
-  any class: a leaf neither holds custody nor relays other nodes' operations, and `Guardian::leaf`
-  entries do not count toward `k` at assembly.
+  any class: a leaf neither holds custody nor relays other nodes' operations on reception or on
+  request, and `Guardian::leaf` entries do not count toward `k` at assembly. The registry is the
+  exception: when a neighbour's fingerprint differs, a leaf sends its stored `_mx` operations like
+  a full node (D-270).
 
 ## Where to read it in the code
 

@@ -128,5 +128,5 @@ impl OrSet {
 }
 
 fn keys(held: &BTreeMap<OpId, Hlc>) -> BTreeSet<OpId> {
-    held.keys().copied().collect()
+    mx_core::ordered::set(held.keys().copied())
 }

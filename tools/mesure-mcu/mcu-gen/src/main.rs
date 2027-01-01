@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mcu_gen::corpus::generate_corpus;
-use mcu_gen::elf::{parse_elf32_reglages, parse_elf32_sizes};
+use mcu_gen::elf::{parse_elf32_reglages, parse_elf32_sizes, tri_de_core};
 use mcu_gen::taille::{compte_rendu, taille_moteur};
 
 const DEFAULT_RAM_ORIGIN: u64 = 0x2000_0000;
@@ -185,6 +185,23 @@ fn run_taille_moteur(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_sans_tri_core(args: &[String]) -> Result<(), String> {
+    let [option, chemin] = args else {
+        return Err("usage : mcu-gen sans-tri-core --elf <PATH>".to_owned());
+    };
+    if option != "--elf" {
+        return Err(format!("option inconnue : {option}"));
+    }
+    let bytes = fs::read(chemin).map_err(|e| format!("lecture {chemin} : {e}"))?;
+    match tri_de_core(&bytes).map_err(|e| format!("analyse ELF {chemin} : {e}"))? {
+        None => Ok(()),
+        Some(nom) => Err(format!(
+            "l'image embarque un tri de `core` : {nom} ; employer mx_core::sort ou \
+             mx_core::ordered"
+        )),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
@@ -192,11 +209,13 @@ fn main() -> ExitCode {
         Some("elf-size") => run_elf_size(&args[1..]),
         Some("elf-reglages") => run_elf_reglages(&args[1..]),
         Some("taille-moteur") => run_taille_moteur(&args[1..]),
+        Some("sans-tri-core") => run_sans_tri_core(&args[1..]),
         _ => Err(
             "usage : mcu-gen gen-corpus --entities <E> --ops <O> [--seed <S>] --out <PATH>\n        \
              mcu-gen elf-size --elf <PATH> [--ram-origin <HEX>] [--ram-size <HEX>]\n        \
              mcu-gen elf-reglages --elf <PATH> [--sans sha2,icf]\n        \
-             mcu-gen taille-moteur --elf <PATH> --corpus <PATH> --plafond <O>"
+             mcu-gen taille-moteur --elf <PATH> --corpus <PATH> --plafond <O>\n        \
+             mcu-gen sans-tri-core --elf <PATH>"
                 .to_owned(),
         ),
     };

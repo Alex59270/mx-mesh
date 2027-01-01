@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Mesure la Flash du moteur en classe 0 : firmware de tools/mesure-mcu avec la vraie signature
 # Ed25519, taille ELF moins le corpus `12x20` de graine 1. Ni Renode ni Docker. Informatif : un
-# dépassement du plafond est signalé sans échec ; une construction ou une lecture ratée échoue.
+# dépassement du plafond est signalé sans échec ; une construction ou une lecture ratée échoue,
+# comme une image qui embarque un tri de `core`.
 # Prérequis : cible thumbv7em-none-eabihf (ajoutée par rustup si elle manque).
 # Usage : sh scripts/mesure-taille-classe0.sh
 set -eu
@@ -32,9 +33,11 @@ cargo build --release --locked --manifest-path tools/mesure-mcu/Cargo.toml --tar
         cargo build --release --locked --target thumbv7em-none-eabihf --target-dir "$firmware" \
         --features signature
 )
+elf="$firmware/thumbv7em-none-eabihf/release/mesure-mcu-firmware"
 rapport="$("$host/release/mcu-gen" taille-moteur --plafond "$plafond" --corpus "$corpus" \
-    --elf "$firmware/thumbv7em-none-eabihf/release/mesure-mcu-firmware")"
+    --elf "$elf")"
 printf '%s\n' "$rapport"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '```\n%s\n```\n' "$rapport" >>"$GITHUB_STEP_SUMMARY"
 fi
+"$host/release/mcu-gen" sans-tri-core --elf "$elf"

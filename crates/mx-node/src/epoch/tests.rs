@@ -73,9 +73,9 @@ impl Recording {
 }
 
 impl Disk for Recording {
-    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+    fn write(&mut self, path: &Path, content: &[u8], mode: u32) -> io::Result<File> {
         self.step("write")?;
-        SystemDisk.write(path, content)
+        SystemDisk.write(path, content, mode)
     }
 
     fn sync(&mut self, file: &File) -> io::Result<()> {
@@ -310,6 +310,16 @@ fn the_files_written_are_for_their_owner_only() {
             .mode();
         assert_eq!(mode & 0o777, 0o600, "{name}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reset_file_is_for_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fresh();
+    reset(&path, true).expect("reprise");
+    let mode = fs::metadata(&path).expect("fichier").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }
 
 #[test]
