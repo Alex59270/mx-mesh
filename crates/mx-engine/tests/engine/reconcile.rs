@@ -2800,6 +2800,10 @@ fn a_child_with_a_smaller_hlc_than_its_parent_is_sent_after_it_and_grants_it_urg
 struct AddsUnreadableItems(LinkScheduler);
 
 impl Scheduler for AddsUnreadableItems {
+    fn holds_urgent(&self) -> bool {
+        self.0.holds_urgent()
+    }
+
     fn enqueue(&mut self, item: Outgoing) {
         self.0.enqueue(item);
     }

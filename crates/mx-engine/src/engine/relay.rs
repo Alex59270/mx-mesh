@@ -65,7 +65,9 @@ impl<
             let Some(body) = encode_reply_body(&envelope, self.budget_of(link)) else {
                 continue;
             };
-            let item = operation_item(&op_meta(op, body.len()), body);
+            let meta = op_meta(op, body.len());
+            self.plan_repeat(link, &meta, &body);
+            let item = operation_item(&meta, body);
             self.queue(link, item, op.op().parents());
             self.relayed.insert(link);
         }

@@ -614,7 +614,7 @@ impl<
         if !self.syncs.is_due(link, now) {
             return Ok(());
         }
-        self.open_sync(link, now)
+        self.open_sync(link, now).map(drop)
     }
 
     /// Ouvre une session sans attendre la période, sauf si une requête attend encore en file. Si
@@ -649,8 +649,13 @@ impl<
             }
             (awaiting, demand) => {
                 let renewal = awaiting.is_some() && matches!(demand, Demand::Reception { .. });
-                self.open_sync(link, now)?;
-                if let Some(sync) = self.syncs.links.get_mut(&link).filter(|_| renewal) {
+                let opened = self.open_sync(link, now)?;
+                if let Some(sync) = self
+                    .syncs
+                    .links
+                    .get_mut(&link)
+                    .filter(|_| renewal && opened)
+                {
                     sync.renewed = true;
                 }
                 Ok(())
@@ -658,16 +663,17 @@ impl<
         }
     }
 
-    fn open_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<(), EngineError> {
+    /// Vrai si une session a été ouverte.
+    fn open_sync(&mut self, link: LinkId, now: UnixMillis) -> Result<bool, EngineError> {
         if !self.config.reconcile
             || !self.schedulers.contains_key(&link)
             || self.bootstraps.contains_key(&link)
             || self.registry_syncs.contains_key(&link)
         {
-            return Ok(());
+            return Ok(false);
         }
         let Some(peer) = self.peers.get(&link).copied() else {
-            return Ok(());
+            return Ok(false);
         };
         let message = self
             .reconciler
@@ -678,7 +684,8 @@ impl<
             self.config.sync_period,
             self.config.sync_period_max,
         );
-        self.enqueue_sync(link, &message, None)
+        self.enqueue_sync(link, &message, None)?;
+        Ok(true)
     }
 
     fn pace(&self, link: LinkId) -> Pace {

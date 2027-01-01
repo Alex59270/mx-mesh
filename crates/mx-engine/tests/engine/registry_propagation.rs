@@ -929,6 +929,10 @@ struct LosesFirstOperation {
 }
 
 impl Scheduler for LosesFirstOperation {
+    fn holds_urgent(&self) -> bool {
+        self.inner.holds_urgent()
+    }
+
     fn enqueue(&mut self, item: Outgoing) {
         if !self.lost && matches!(item, Outgoing::Operation { .. }) {
             self.lost = true;
@@ -1183,6 +1187,10 @@ struct SpoilsFirstFrame {
 }
 
 impl Scheduler for SpoilsFirstFrame {
+    fn holds_urgent(&self) -> bool {
+        self.inner.holds_urgent()
+    }
+
     fn enqueue(&mut self, item: Outgoing) {
         self.inner.enqueue(item);
     }

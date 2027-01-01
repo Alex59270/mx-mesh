@@ -669,6 +669,10 @@ pub trait Scheduler {
     /// il est écarté de la file sans bloquer les éléments suivants, et l'implémentation expose un
     /// compteur des éléments ainsi écartés. Un budget nul rend `None` sans rien écarter.
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
+
+    /// Vrai tant qu'un élément `Flash` ou `Immediate` attend en file.
+    #[must_use]
+    fn holds_urgent(&self) -> bool;
 }
 
 /// Garde des opérations `state` : on les conserve et on les réémet de proche en proche

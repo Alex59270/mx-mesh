@@ -5,9 +5,11 @@ use std::collections::VecDeque;
 
 use mx_core::{Hlc, Millis, NodeId, Operation, Priority};
 use mx_engine::{
-    encode_envelope_frame, Engine, Event, FrameBody, HostTime, LinkId, Output, ReleasedBytes,
+    encode_envelope_frame, encode_registry_fingerprint_frame, Engine, Event, FrameBody, HostTime,
+    LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
+use mx_registry::RegistryFingerprint;
 use mx_store_mem::MemStore;
 
 use crate::link_restored::{
@@ -15,7 +17,8 @@ use crate::link_restored::{
     tick_skewed, write, TestEngine, LINK, PEER_SEED,
 };
 use crate::support::{
-    name, obs_at, registry_enrolling, sealed, set, signer, state_at, REFERENCE_HLC,
+    enrolment_op, name, obs_at, registry_enrolling, sealed, set, signer, state_at, ADMIN_SEED,
+    REFERENCE_HLC,
 };
 
 const RESTORED: [&str; 2] = ["empreinte", "sync"];
@@ -1081,4 +1084,34 @@ fn a_request_lost_after_the_return_leaves_again_at_its_deadline() {
     // La réponse fait avancer la session.
     let reply = exchange(&mut peer, again[0].clone(), due);
     assert_eq!(requests(&receive(&mut engine, reply, due)).len(), 1);
+}
+
+/// Trame d'un enrôlement signé par l'administrateur, que le voisin transmet.
+fn enrolment_frame(seed: [u8; 32], hlc: u64) -> Frame {
+    let op = enrolment_op(&signer(seed).public_key(), hlc);
+    encode_envelope_frame(&sealed(&op, ADMIN_SEED), 1_200).expect("tient")
+}
+
+#[test]
+fn a_session_the_rule_could_not_open_does_not_count_as_opened() {
+    let mut config = config();
+    // Un élément par fenêtre : l'envoi du registre reste en cours jusqu'aux `Tick` suivants.
+    config.parents_answer_capacity = NonZeroUsize::MIN;
+    let mut engine = engine(config);
+    engine.set_link_auto_restore(LINK, true);
+    let first = requests(&open(&mut engine));
+    for (seed, hlc) in [([0x31; 32], 1_000), ([0x32; 32], 1_001)] {
+        receive(&mut engine, enrolment_frame(seed, hlc), 0);
+    }
+    write_alert(&mut engine, 1_000);
+    let other = RegistryFingerprint::new([9; 32]);
+    let differs = encode_registry_fingerprint_frame(&other, 1_200).expect("tient");
+    receive(&mut engine, differs, 2_000);
+    // Le voisin se fait de nouveau entendre pendant l'envoi : aucune session ne peut s'ouvrir.
+    assert_eq!(requests(&receive(&mut engine, op(0), 3_000)), vec![]);
+    for ms in [3_100, 3_200, 3_300] {
+        tick(&mut engine, ms);
+    }
+    let sent = requests(&receive(&mut engine, op(1), 9_000));
+    assert!(is_a_new_request(&sent, &first), "{sent:?}");
 }

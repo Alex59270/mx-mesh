@@ -455,6 +455,10 @@ impl Counts {
 }
 
 impl Scheduler for LinkScheduler {
+    fn holds_urgent(&self) -> bool {
+        self.has_high_priority()
+    }
+
     fn enqueue(&mut self, item: Outgoing) {
         if item_tag(&item).is_none() {
             return;

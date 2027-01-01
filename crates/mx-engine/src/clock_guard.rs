@@ -287,6 +287,11 @@ impl ClockGuard {
         self.last_mono
     }
 
+    /// Temps physique du dernier événement daté.
+    pub(crate) fn last_physical(&self) -> UnixMillis {
+        self.physical(self.last_wall)
+    }
+
     pub(crate) fn in_holdover(&self) -> bool {
         self.holdover
     }
