@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254 et D-265
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254, D-265 et D-272
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -6951,6 +6951,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - une alerte remplacée par une version plus récente du même objet, révoquée ou devenue interdite
     n'est plus renvoyée ; une opération que la garde renvoie déjà à ce voisin non plus ;
   - un nœud feuille ne renvoie que ses propres alertes (D-165) ; `LinkDown` vide l'attente du lien.
+  - le port `Scheduler` gagne `next_frame_claimed`, obligatoire : vrai si la trame suivante revient
+    d'abord à ce qui est déjà en file.
 - **Alternatives écartées** : radio seulement (un hôte qui ne déclare pas ses liens n'y gagne
   rien) ; accuser chaque alerte (octets et état par voisin) ; raccourcir la réconciliation (coûte
   aussi au repos).

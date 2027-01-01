@@ -367,8 +367,8 @@ pub trait Store {
     /// qu'après un [`Self::commit`] réussi. Idempotent : une opération déjà présente rend
     /// [`Inserted::AlreadyPresent`] sans rien modifier. Une `obs` n'est conservée que si elle est
     /// la plus récente de son entité selon `(hlc, author, OpId)` : l'`obs` qu'elle supplante est
-    /// retirée, [`Self::get`] ne la rend plus, et une `obs` plus ancienne que la dernière connue rend aussi
-    /// [`Inserted::AlreadyPresent`].
+    /// retirée, [`Self::get`] ne la rend plus, et une `obs` plus ancienne que la dernière connue
+    /// rend aussi [`Inserted::AlreadyPresent`].
     ///
     /// # Errors
     ///
