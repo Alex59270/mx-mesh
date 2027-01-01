@@ -27,6 +27,7 @@ use mx_adapter_cot::{
     ClientFailure, ClientStatus, ConnectionId, ConnectionState, CotObservation, CotType, Latitude,
     Longitude, Refusals, Uid,
 };
+use mx_node::text::{LineReader, TextAdapter};
 use mx_node::{
     boot_time, run, run_with_headroom, Assembled, Bytes, Config, Counted, Disk, Headroom, Host,
     LinkCounters, Machine, Memory, Paths, Report, Sight, Status, SystemHost, Watched,
@@ -1179,4 +1180,30 @@ fn the_shortage_notices_change_neither_the_frames_nor_the_journal() {
         "{unreadable}"
     );
     assert!(unreadable.ends_with("mx-node : arrêté\n"), "{unreadable}");
+}
+
+/// Le même assemblage avec un autre adaptateur que celui de TAK : le nœud créé par `create`
+/// écrit un `state`.
+#[test]
+fn a_node_assembled_over_the_text_adapter_writes_a_state() {
+    let config = Config::from_file(trial().join("a/node.toml")).expect("configuration");
+    let adapter = TextAdapter::new();
+    let text = adapter.handle();
+    let neighbors = [NodeId(key(NODE_B).0)];
+    let mut node = config
+        .assemble_over(adapter, wire(), MemStore::new(), neighbors)
+        .expect("assemblage");
+    let line = br#"{"v":1,"op":"write","id":"e","entity":"/t1/c1/state/mode/a","text":"x"}
+"#;
+    let read = LineReader::new(&line[..])
+        .read_request()
+        .expect("lecture")
+        .expect("ligne");
+    text.accept(read).expect("place");
+    let notices = node
+        .step(HostTime::new(UnixMillis(START), Millis(0)))
+        .expect("pas");
+    text.stepped(&notices, |_, _| None);
+    let reply = text.next_line().expect("réponse").to_line().expect("ligne");
+    assert!(reply.contains(r#""type":"written","id":"e""#), "{reply}");
 }

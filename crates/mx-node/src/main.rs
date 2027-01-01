@@ -8,18 +8,26 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use mx_node::{create_chain, system_entropy, ChainLength, Config, Rights, RESET_LOSSES};
+use mx_node::{
+    create_chain, prepare_revocation, system_entropy, wall_time, ChainLength, Config,
+    PreparedRevocation, RevocationRequest, RevokeError, Rights, RESET_LOSSES,
+};
 #[cfg(target_os = "linux")]
-use mx_node::{start, Report, SystemHost};
+use mx_node::{start, start_text, Report, StartError, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule> [nombre]
                                                  crée un essai de 2 à 5 nœuds en chaîne, 2 sans nombre
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
+  mx-node check <configuration> --json           de même, comme `run --json` la jugera
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
   mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
-  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
+  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM
+  mx-node run <configuration> --json             de même, en mode texte : un objet JSON par ligne
+                                                 sur l'entrée et la sortie standard, sans TAK
+  mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
+                                                 montre l'exclusion d'une machine ; `--sign` l'écrit";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
 const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
@@ -72,6 +80,35 @@ fn created(
     ))
 }
 
+/// Ce que `check` dit d'une configuration acceptée.
+fn accepted(config: &Config) -> String {
+    format!(
+        "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur TAK : \
+         {}. Lien : {}, non ouvert.",
+        config.public_key_text(),
+        config.journal(),
+        if config.has_tak() {
+            "configuré"
+        } else {
+            "aucun"
+        },
+        config.encryption(),
+    )
+}
+
+fn revocation(arguments: [&OsString; 5]) -> Result<PreparedRevocation, RevokeError> {
+    let [rights, admin_key, target, date, file] = arguments;
+    // Hors UTF-8, le texte vide est refusé comme toute autre clé ou date fausse.
+    let request = RevocationRequest {
+        rights: Path::new(rights),
+        admin_key: Path::new(admin_key),
+        target: target.to_str().unwrap_or_default(),
+        date: date.to_str().unwrap_or_default(),
+        file: Path::new(file),
+    };
+    prepare_revocation(&request, wall_time())
+}
+
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
 fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
     Ok(match arguments {
@@ -90,20 +127,9 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
             Some(created(Path::new(directory), theatre, cell, length)?)
         }
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
-        [command, file] if command == "check" => {
-            let config = Config::from_file(file)?;
-            Some(format!(
-                "Configuration acceptée. Clé publique : {}. Journal : {:?}, non ouvert. Serveur \
-                 TAK : {}. Lien : {}, non ouvert.",
-                config.public_key_text(),
-                config.journal(),
-                if config.has_tak() {
-                    "configuré"
-                } else {
-                    "aucun"
-                },
-                config.encryption(),
-            ))
+        [command, file] if command == "check" => Some(accepted(&Config::from_file(file)?)),
+        [command, file, flag] if command == "check" && flag == "--json" => {
+            Some(accepted(&Config::for_text(file)?))
         }
         [command, _] if command == "reset-epoch" => {
             return Err(format!(
@@ -115,7 +141,7 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file, confirmation]
             if command == "reset-epoch" && confirmation == "--new-key" =>
         {
-            Config::from_file(file)?.reset_epoch()?;
+            Config::for_repair(file)?.reset_epoch()?;
             Some(format!("Fichier d'époque recréé. Rappel : {NEW_KEY}"))
         }
         [command, _] if command == "reset-journal" => {
@@ -129,12 +155,22 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
         [command, file, confirmation]
             if command == "reset-journal" && confirmation == "--accept-loss" =>
         {
-            let config = Config::from_file(file)?;
+            let config = Config::for_repair(file)?;
             let report = config.reset_journal()?;
             let owner = config
                 .owner_warning(&report)
                 .map_or_else(String::new, |warning| format!("\n{warning}"));
             Some(format!("{report}\n{RESET_LOSSES}{owner}"))
+        }
+        [command, rights, key, target, date, file] if command == "revoke" => {
+            let prepared = revocation([rights, key, target, date, file])?;
+            return Err(prepared.to_string().into());
+        }
+        [command, rights, key, target, date, file, confirmation]
+            if command == "revoke" && confirmation == "--sign" =>
+        {
+            let prepared = revocation([rights, key, target, date, file])?;
+            Some(prepared.sign()?.to_string())
         }
         _ => None,
     })
@@ -142,7 +178,10 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
 
 /// Les refus et le déroulement vont sur la sortie d'erreur.
 #[cfg(target_os = "linux")]
-fn launch(config: &Path) -> ExitCode {
+fn launched(
+    config: &Path,
+    start: fn(&Path, &mut SystemHost, &mut Report) -> Result<(), StartError>,
+) -> ExitCode {
     let mut report = Report::new(std::io::stderr());
     let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
     let code = match started {
@@ -157,6 +196,17 @@ fn launch(config: &Path) -> ExitCode {
     code
 }
 
+#[cfg(target_os = "linux")]
+fn launch(config: &Path) -> ExitCode {
+    launched(config, start)
+}
+
+/// `run --json`.
+#[cfg(target_os = "linux")]
+fn launch_text(config: &Path) -> ExitCode {
+    launched(config, start_text)
+}
+
 #[cfg(not(target_os = "linux"))]
 fn launch(_config: &Path) -> ExitCode {
     let _ = writeln!(
@@ -166,11 +216,19 @@ fn launch(_config: &Path) -> ExitCode {
     ExitCode::FAILURE
 }
 
+#[cfg(not(target_os = "linux"))]
+use launch as launch_text;
+
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     if let [command, config] = arguments.as_slice() {
         if command == "run" {
             return launch(Path::new(config));
+        }
+    }
+    if let [command, config, flag] = arguments.as_slice() {
+        if command == "run" && flag == "--json" {
+            return launch_text(Path::new(config));
         }
     }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.

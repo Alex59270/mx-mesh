@@ -10,9 +10,10 @@
 > d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
 > lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
 > chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
-> part, que l'hôte assemble. Le mode de chiffrement `noise` n'est pas encore employable par la
-> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
-> fonctionnalités Cargo du §2 ne sont pas encore livrés.
+> part, que l'hôte assemble. Le mode de chiffrement `noise` s'emploie avec la façade `matrix` par
+> `NodeBuilder::session_transport` (§9), **et une révocation ne ferme pas encore le lien du voisin
+> révoqué** ; `mx-node` ne l'offre pas encore (`#676`). Le mode B et les fonctionnalités Cargo du §2
+> ne sont pas encore livrés.
 
 Pour voir deux nœuds s'échanger des données avant de lire la suite :
 [« Essayer en 5 minutes »](../README.md#essayer-en-5-minutes), sans chiffrement ni droits d'écriture.
@@ -1237,8 +1238,9 @@ while !stop_requested() {
 node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
-Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+Le premier `step` ouvre un lien par voisin (avec un lien à session, §9, chacun quand sa session de
+lien l'est) ; chaque `step` fait au plus 64 écritures et lit au plus 1 024 trames, et
+`next_deadline` demande un appel immédiat quand il en reste. `Notice` rend les actions autres
 que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
 ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
 crée aucun fil d'exécution en mode A.
@@ -1257,8 +1259,11 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
   perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
   1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
-- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
-  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels, elles
+  s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien. Avec un lien à
+  session, les événements et les lectures qui ne rendent pas de trame, un message de poignée de main
+  par exemple, sont de plus bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire,
+  suivez `next_deadline`, qui demande un pas immédiat tant qu'il reste à lire.
 - **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
   10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
   trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
@@ -1274,7 +1279,8 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin. Au-delà, elles baissent en
   proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
   par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 12 ms et
-  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée.
+  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée. Avec un lien à
+  session, seule l'échéance suffit (« Lecture » ci-dessus).
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
   rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 12 ms
@@ -1737,14 +1743,29 @@ M-1).
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
 
-**Avec la façade `matrix`**, `LinkUp` part au premier `step`, avant toute session de lien, et un
-remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n'y est pas
-applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
-appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
-(`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
-règle ni le `LinkUp` anticipé ni les remplacements. Pour le crédit seul, `poll_released` de
-`NoiseLink` annonce aussi les octets d'avant un remplacement : la façade, qui ne le relaie pas, ne
-reste pas bloquée.
+**Avec la façade `matrix`**, donnez le lien à `NodeBuilder::session_transport`. Le nœud le mène à
+chaque `step` et relaie lui-même à son moteur les événements du tableau plus bas : les quatre points
+de la boucle qui suit ne sont alors pas à votre charge. Le lien d'un voisin n'est ouvert dans le
+moteur que quand sa session de lien l'est ; ce qui est écrit avant part à l'ouverture.
+
+- **Une révocation ne ferme pas encore le lien** : la session de lien du voisin révoqué reste
+  ouverte (`#473`).
+- **Un lien à session donné à `NodeBuilder::transport` n'est jamais mené** : il ne s'ouvre pas, et
+  le moteur, qui le croit ouvert, se voit refuser ses envois (`Notice::SendFailed`).
+- **Réveils** : tant qu'un voisin n'est pas ouvert, `next_deadline` demande un `step` au plus
+  500 ms après le dernier, soit deux réveils par seconde tant qu'un voisin est absent. Lien ouvert,
+  elle ne demande rien pour la poignée de main : le renvoi d'une demande de renouvellement perdue
+  peut attendre la période de réconciliation (30 s), l'ancienne session servant encore. Comme
+  toujours, appelez aussi `step` à l'arrivée d'une trame.
+- Si le lien ne peut pas mener ses sessions, faute d'aléa par exemple, le nœud continue et le
+  signale par `Notice::SessionPollFailed`.
+- **Budget** : le lien porte moins que son lien interne ; déclarez `frame_budget(voisin,
+  FrameBudget(link.budget().0))` avant de donner le lien au constructeur.
+- **Compteurs** : le nœud prend le lien. Pour lire `LinkStats` ensuite, donnez-lui une enveloppe à
+  vous qui le partage (`Rc<RefCell<NoiseLink<…>>>`) et implémente `SessionTransport`, dont vous
+  gardez une poignée. Elle transmet toutes les méthodes de `Transport`, `poll_released` comprise, et
+  de `SessionTransport` (le `poll_event` du port, et non celui de `NoiseLink`).
+- `mx-node` n'offre pas encore le mode `noise`.
 
 À chaque tour de boucle :
 
@@ -2152,7 +2173,8 @@ Ignorez celui d'un `op` que vous avez déjà traité.
 Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
 ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
 l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
-Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal ; `run --json` le sort en ligne
+`blocked`.
 
 ### Ce qu'elle ne fait pas
 
