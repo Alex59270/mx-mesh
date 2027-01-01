@@ -217,6 +217,8 @@ pub(crate) trait Side<S> {
     fn has_queued(&self) -> bool {
         false
     }
+    /// Dès la demande d'arrêt : plus aucune écriture neuve n'est à prendre.
+    fn stop_taking(&mut self) {}
     /// Juste avant `shutdown` : ce qui attend encore ne sera pas écrit.
     fn closing(&mut self) {}
 }
@@ -362,6 +364,7 @@ pub(crate) fn drive<A: Adapter, T: Transport, S: Store>(
         if stopping.is_none() && host.stop_requested() {
             status.flush(host.now().monotonic, report);
             say(report, side_line(side));
+            side.stop_taking();
             stop_client();
             stopping = Some(host.now().monotonic);
         }

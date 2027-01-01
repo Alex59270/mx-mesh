@@ -39,6 +39,8 @@ struct State {
     output: OutputQueue,
     /// Vrai après le premier pas réussi.
     started: bool,
+    /// Après la demande d'arrêt : aucune ligne n'est plus prise.
+    not_taking: bool,
     /// Après l'arrêt du nœud, la réponse de toute demande qu'il ne fera pas.
     refusing: Option<Refusal>,
 }
@@ -130,8 +132,8 @@ fn set_value(bytes: Vec<u8>) -> Result<Vec<u8>, CodecError> {
 }
 
 impl TextHandle {
-    /// Faux tant que [`MAX_PENDING_REQUESTS`] lignes attendent que leur réponse soit retirée :
-    /// l'hôte cesse alors de lire son entrée.
+    /// Faux tant que [`MAX_PENDING_REQUESTS`] lignes attendent que leur réponse soit retirée, et
+    /// après [`stop_taking`](Self::stop_taking) : l'hôte cesse alors de lire son entrée.
     #[must_use]
     pub fn has_room(&self) -> bool {
         lock(&self.0).has_room()
@@ -145,7 +147,7 @@ impl TextHandle {
     ///
     /// # Errors
     ///
-    /// [`NoRoom`] si [`has_room`](Self::has_room) est faux.
+    /// [`NoRoom`] si [`has_room`](Self::has_room) est faux. La ligne n'a alors pas de réponse.
     pub fn accept(&self, line: Line) -> Result<(), NoRoom> {
         let mut state = lock(&self.0);
         if !state.has_room() {
@@ -235,6 +237,12 @@ impl TextHandle {
         state.refuse_queued(Refusal::Storage);
     }
 
+    /// À appeler dès que l'arrêt est demandé : les demandes déjà prises seront faites, et aucune
+    /// autre n'est prise, sans quoi un programme qui écrit sans cesse retiendrait l'arrêt.
+    pub fn stop_taking(&self) {
+        lock(&self.0).not_taking = true;
+    }
+
     /// À appeler avant `Node::shutdown` : ce qui attend encore est refusé `internal`, comme toute
     /// demande suivante. Les demandes déjà prises restent à répondre par
     /// [`stepped`](Self::stepped).
@@ -268,8 +276,9 @@ impl TextHandle {
 
 impl State {
     fn has_room(&self) -> bool {
-        self.requests.len() + self.handed.len() + self.output.replies_waiting()
-            < MAX_PENDING_REQUESTS
+        !self.not_taking
+            && self.requests.len() + self.handed.len() + self.output.replies_waiting()
+                < MAX_PENDING_REQUESTS
     }
 
     fn refuse_queued(&mut self, reason: Refusal) {

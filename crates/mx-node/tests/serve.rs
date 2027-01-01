@@ -13,7 +13,7 @@ mod wire;
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,6 +39,8 @@ const LIMIT: Duration = Duration::from_secs(15);
 struct Real {
     started: Instant,
     stop_after_waits: Option<usize>,
+    /// De même, quand le test le dit.
+    stop_when: Arc<AtomicBool>,
     waits: usize,
 }
 
@@ -47,6 +49,7 @@ impl Real {
         Self {
             started: Instant::now(),
             stop_after_waits: None,
+            stop_when: Arc::default(),
             waits: 0,
         }
     }
@@ -61,8 +64,10 @@ impl Host for Real {
 
     fn stop_requested(&mut self) -> bool {
         assert!(self.started.elapsed() < LIMIT, "le mode texte ne finit pas");
-        self.stop_after_waits
-            .is_some_and(|after| self.waits >= after)
+        self.stop_when.load(Ordering::SeqCst)
+            || self
+                .stop_after_waits
+                .is_some_and(|after| self.waits >= after)
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -347,4 +352,50 @@ fn every_request_has_its_storage_reply_written_before_a_storage_failure_returns(
     assert!(matches!(ran, Err(RunError::Storage { .. })), "{ran:?}");
     assert_eq!(out.count(r#""reason":"storage""#), 3, "{:?}", out.lines());
     assert_eq!(out.count("stockage en échec, nœud arrêté"), 3);
+}
+
+/// 200 demandes par seconde, sans fin : la centième demande l'arrêt.
+struct Steady {
+    sent: usize,
+    line: Cursor<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+    asked: Arc<Mutex<Option<Instant>>>,
+}
+
+impl Read for Steady {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.line.position() == self.line.get_ref().len() as u64 {
+            thread::sleep(Duration::from_millis(5));
+            self.sent += 1;
+            let line = write_line(self.sent, "obs/pos/a", &self.sent.to_string());
+            self.line = Cursor::new(line.into_bytes());
+            if self.sent == 100 {
+                *self.asked.lock().expect("verrou") = Some(Instant::now());
+                self.stop.store(true, Ordering::SeqCst);
+            }
+        }
+        self.line.read(into)
+    }
+}
+
+#[test]
+fn a_stop_request_takes_no_new_request_and_ends_within_a_second_of_a_steady_input() {
+    let mut host = Real::new();
+    let asked = Arc::new(Mutex::new(None));
+    let input = Steady {
+        sent: 0,
+        line: Cursor::default(),
+        stop: Arc::clone(&host.stop_when),
+        asked: Arc::clone(&asked),
+    };
+    let out = Out::default();
+    let (ran, _) = serve(MemStore::new(), input, out.clone(), &mut host);
+    ran.expect("arrêt propre");
+    let asked = asked.lock().expect("verrou").expect("arrêt demandé");
+    let stopped_in = asked.elapsed();
+    let written = out.count(r#""type":"written""#);
+    eprintln!("arrêt en {stopped_in:?}, {written} écritures");
+    assert!(stopped_in < Duration::from_secs(1), "{stopped_in:?}");
+    // Les 100 d'avant la demande, et au plus ce qui arrive avant que la boucle la voie.
+    assert!((99..=110).contains(&written), "{written}");
 }
