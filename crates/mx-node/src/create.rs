@@ -108,10 +108,10 @@ pub fn create(
 
 /// Crée sous `directory` les fichiers d'un essai en chaîne : `admin/anchor.key`, puis pour chaque
 /// nœud, `a`, `b` et la suite, la configuration, l'identité, la même clé partagée et le même
-/// fichier des droits. Chaque nœud y est enrôlé, peut écrire sous `<cell>/obs` et a pour voisins
-/// ceux qui le précèdent et le suivent. La clé d'administration n'est écrite que dans `admin`. Ni
-/// journal ni fichier d'époque n'est créé. Rend les noms des dossiers des nœuds, dans l'ordre de la
-/// chaîne.
+/// fichier des droits. Chaque nœud y est enrôlé, peut écrire sous `<cell>/obs` et `<cell>/state`,
+/// et a pour voisins ceux qui le précèdent et le suivent. La clé d'administration n'est écrite
+/// que dans `admin`. Ni journal ni fichier d'époque n'est créé. Rend les noms des dossiers des
+/// nœuds, dans l'ordre de la chaîne.
 ///
 /// `entropy` rend les graines dans cet ordre : administration, chaque nœud, clé partagée. En
 /// donner une autre que [`system_entropy`] ne convient qu'à un test.
@@ -222,15 +222,17 @@ fn rights(
     nodes: &[[u8; SEED_BYTES]],
 ) -> Result<String, CreateError> {
     let admin = Ed25519Signer::from_seed(admin_seed);
-    let prefix: EntityPrefix = format!("{cell}/obs").parse()?;
     let mut operations = Vec::new();
     for &node in nodes {
         let key = Ed25519Signer::from_seed(node).public_key();
         operations.push(signed(mx_registry::enrolment(theatre, &key)?, &admin)?);
-        operations.push(signed(
-            mx_registry::acl_grant(theatre, &key, &prefix)?,
-            &admin,
-        )?);
+        for class in ["obs", "state"] {
+            let prefix: EntityPrefix = format!("{cell}/{class}").parse()?;
+            operations.push(signed(
+                mx_registry::acl_grant(theatre, &key, &prefix)?,
+                &admin,
+            )?);
+        }
     }
     Ok(toml::to_string(&RightsFile {
         version: VERSION,

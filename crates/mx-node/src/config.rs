@@ -152,6 +152,21 @@ pub enum ConfigError {
     /// Ne se produit pas : la cellule est jugée avant.
     #[error("préfixe refusé : {0}")]
     Prefix(#[from] EntityPrefixError),
+    #[error("`--json` et une section [tak] s'excluent : ôter la section, ou lancer sans `--json`")]
+    TakWithText,
+    #[error(
+        "section [cot] absente : `--json` exige sa `cell`, la cellule que la ligne `ready` annonce"
+    )]
+    NoCell,
+}
+
+/// Ce à quoi le nœud sera relié.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Interface {
+    Tak,
+    Text,
+    /// Aucun : le journal ou l'époque sont à remettre en état, rien n'est écrit pour le nœud.
+    Repair,
 }
 
 /// Ce qu'un refus de la section `[tak]` demande de corriger.
@@ -223,6 +238,12 @@ pub struct Config {
     pub(crate) rights_file: PathBuf,
     pub(crate) area: EntityArea,
     public_key: PublicKey,
+    /// `cot.cell`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "lu par `run` seulement")
+    )]
+    pub(crate) cell: String,
     pub(crate) tak: Option<CotClientConfig>,
     pub(crate) publish: bool,
     pub(crate) mode: Mode,
@@ -258,13 +279,37 @@ impl Config {
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
-        let path = path.as_ref();
+        Self::read(path.as_ref(), Interface::Tak)
+    }
+
+    /// Comme [`from_file`](Self::from_file), pour le mode texte : une section `[tak]` est
+    /// refusée, et le droit d'écrire les objets CoT n'est pas exigé.
+    ///
+    /// # Errors
+    ///
+    /// Ceux de [`from_file`](Self::from_file), et le refus de `[tak]` ou d'un `[cot]` absent.
+    pub fn for_text(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::read(path.as_ref(), Interface::Text)
+    }
+
+    /// Comme [`from_file`](Self::from_file), pour [`reset_journal`](Self::reset_journal) et
+    /// [`reset_epoch`](Self::reset_epoch), qui ne demandent pas quel mode fera tourner le nœud :
+    /// le droit d'écrire les objets CoT n'est pas exigé.
+    ///
+    /// # Errors
+    ///
+    /// Ceux de [`from_file`](Self::from_file), hors ce droit.
+    pub fn for_repair(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::read(path.as_ref(), Interface::Repair)
+    }
+
+    fn read(path: &Path, interface: Interface) -> Result<Self, ConfigError> {
         let bytes = files::read_unshared(path, TEXT_LIMIT)?;
         let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotText {
             path: path.to_owned(),
         })?;
         let directory = path.parent().unwrap_or(Path::new(""));
-        Self::judge(&text, directory, path.file_name())
+        Self::judge(&text, directory, path.file_name(), interface)
     }
 
     /// Lit une configuration déjà en mémoire et les fichiers qu'elle désigne, les chemins
@@ -292,11 +337,16 @@ impl Config {
     ///
     /// Une variante de [`ConfigError`].
     pub fn from_toml(text: &str, directory: impl AsRef<Path>) -> Result<Self, ConfigError> {
-        Self::judge(text, directory.as_ref(), None)
+        Self::judge(text, directory.as_ref(), None, Interface::Tak)
     }
 
     /// [`Config::from_toml`] ; `itself` est le nom, dans `directory`, du fichier lu.
-    fn judge(text: &str, directory: &Path, itself: Option<&OsStr>) -> Result<Self, ConfigError> {
+    fn judge(
+        text: &str,
+        directory: &Path,
+        itself: Option<&OsStr>,
+        interface: Interface,
+    ) -> Result<Self, ConfigError> {
         let mut directory = directory;
         if directory.as_os_str().is_empty() {
             directory = Path::new(".");
@@ -306,8 +356,16 @@ impl Config {
             kind: error.kind(),
         })?;
         let directory = absolute.as_path();
+        if interface == Interface::Text
+            && toml::from_str::<toml::Table>(text).is_ok_and(|table| !table.contains_key("cot"))
+        {
+            return Err(ConfigError::NoCell);
+        }
         let mut file: NodeFile = toml::from_str(text)
             .map_err(|error| ConfigError::Syntax(TomlFault::new(text, error).in_link(text)))?;
+        if interface == Interface::Text && file.tak.is_some() {
+            return Err(ConfigError::TakWithText);
+        }
         let choice = settings::choice(file.transport)?;
         let links = settings::links(file.link)?;
 
@@ -372,7 +430,7 @@ impl Config {
         let rights_file = directory.join(&file.rights);
         let rights = Rights::from_file(&rights_file)?;
         let area = EntityArea::new(rights.theatre(), &file.cot.cell)?;
-        may_write(&rights, &area, &file.cot.cell, public_key)?;
+        may_write(&rights, &area, &file.cot.cell, public_key, interface)?;
 
         let publish = file.tak.as_ref().is_some_and(|tak| tak.publish);
         let config = itself.map(|name| directory.join(name));
@@ -387,6 +445,7 @@ impl Config {
             rights_file,
             area,
             public_key,
+            cell: file.cot.cell,
             tak,
             publish,
             mode,
@@ -622,16 +681,21 @@ fn same_inode(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// Refuse un nœud que les droits n'enrôlent pas ou qui ne peut pas écrire dans `area`.
+/// Refuse un nœud que les droits n'enrôlent pas ou qui, relié à TAK, ne peut pas écrire dans
+/// `area`.
 fn may_write(
     rights: &Rights,
     area: &EntityArea,
     cell: &str,
     key: PublicKey,
+    interface: Interface,
 ) -> Result<(), ConfigError> {
     let now = Hlc::from_raw(wall_time().0.saturating_mul(1 << 16));
     if !rights.registry().is_authorized(&key, now) {
         return Err(ConfigError::NotEnrolled { key });
+    }
+    if interface != Interface::Tak {
+        return Ok(());
     }
     // Tous les objets CoT ont un nom sous le même préfixe : celui d'un UID quelconque suffit.
     let writable = Uid::new("mx-node")

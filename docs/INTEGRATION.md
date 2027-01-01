@@ -2152,7 +2152,8 @@ Ignorez celui d'un `op` que vous avez déjà traité.
 Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
 ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
 l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
-Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal ; `run --json` le sort en ligne
+`blocked`.
 
 ### Ce qu'elle ne fait pas
 

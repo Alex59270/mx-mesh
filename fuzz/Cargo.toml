@@ -16,6 +16,7 @@ mx-crypto = { path = "../crates/mx-crypto" }
 mx-crypto-link = { path = "../crates/mx-crypto-link" }
 mx-custody = { path = "../crates/mx-custody" }
 mx-engine = { path = "../crates/mx-engine" }
+mx-node = { path = "../crates/mx-node" }
 mx-ports = { path = "../crates/mx-ports" }
 mx-registry = { path = "../crates/mx-registry" }
 mx-sched = { path = "../crates/mx-sched" }
@@ -153,6 +154,13 @@ bench = false
 [[bin]]
 name = "cot_stream"
 path = "fuzz_targets/cot_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_line"
+path = "fuzz_targets/text_line.rs"
 test = false
 doc = false
 bench = false

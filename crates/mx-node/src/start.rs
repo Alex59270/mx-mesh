@@ -2,7 +2,7 @@
 //! zéro, client TAK, boucle.
 
 use std::cell::RefCell;
-use std::io::Write;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -17,8 +17,10 @@ use crate::headroom::{Headroom, SystemMachine};
 use crate::link::link_name;
 use crate::report::Report;
 use crate::run::{run_with_headroom, Host, Paths, RunError};
+use crate::serve::run_text;
 use crate::status::{Status, Watched};
-use crate::{AssembleError, Config, ConfigError, LinkError, LinkRank};
+use crate::text::{Reply, TextAdapter};
+use crate::{AssembleError, Config, ConfigError, Link, LinkError, LinkRank};
 
 /// Nœud non lancé, ou arrêté sur une panne.
 #[derive(Debug, thiserror::Error)]
@@ -151,27 +153,7 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     let has_tak = settings.has_tak();
     let rights_file = settings.rights_file.clone();
 
-    // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
-    let journal_lost = settings.lacks_its_journal();
-
-    let link = settings
-        .open_link(report)
-        .map_err(|error| refused_link(config, error))?;
-    if journal_lost {
-        // Une sortie fermée n'arrête pas le nœud.
-        let _ = writeln!(
-            report,
-            "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un \
-             journal neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il \
-             tenait sont oubliés"
-        );
-    }
-    let mut store = settings
-        .open_journal(&link)
-        .map_err(|error| refused_journal(&journal, error))?;
-    if let Some(pending) = store.pending_reset().cloned() {
-        announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
-    }
+    let (link, store) = open_node(&settings, config, report)?;
     let (link, sight) = Watched::new(link);
     let mut assembled = settings.assemble(
         link,
@@ -235,6 +217,95 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     Ok(())
 }
 
+/// Le lien et le journal de `settings`, l'avertissement d'une remise à zéro donné.
+fn open_node(
+    settings: &Config,
+    config: &Path,
+    report: &mut Report,
+) -> Result<(Link, RedbStore), StartError> {
+    let journal = settings.journal().to_owned();
+    // Jugé avant le lien, qui crée le fichier d'époque d'un premier démarrage.
+    let journal_lost = settings.lacks_its_journal();
+
+    let link = settings
+        .open_link(report)
+        .map_err(|error| refused_link(config, error))?;
+    if journal_lost {
+        // Une sortie fermée n'arrête pas le nœud.
+        let _ = writeln!(
+            report,
+            "ATTENTION mx-node : {journal:?} absent alors que le fichier d'époque existe : un \
+             journal neuf est créé ; si ce nœud a déjà tourné, ses objets et les révocations qu'il \
+             tenait sont oubliés"
+        );
+    }
+    let mut store = settings
+        .open_journal(&link)
+        .map_err(|error| refused_journal(&journal, error))?;
+    if let Some(pending) = store.pending_reset().cloned() {
+        announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
+    }
+    Ok((link, store))
+}
+
+/// Comme [`start`], en mode texte : les demandes sont lues de l'entrée standard et les lignes
+/// écrites sur la sortie standard ([`run_text`]). La fin de l'entrée arrête aussi le nœud.
+///
+/// # Errors
+///
+/// Ceux de [`start`]. Une section `[tak]` est refusée.
+pub fn start_text(
+    config: &Path,
+    host: &mut impl Host,
+    report: &mut Report,
+) -> Result<(), StartError> {
+    let settings = Config::for_text(config)?;
+    let journal = settings.journal().to_owned();
+    let neighbors = settings.neighbors();
+    let key = settings.public_key_text();
+    let frame = settings.frame_bytes;
+    let rights_file = settings.rights_file.clone();
+    let ready = Reply::Ready {
+        node: settings.public_key(),
+        theatre: settings.rights().theatre().to_owned(),
+        cell: settings.cell.clone(),
+    };
+    let (link, store) = open_node(&settings, config, report)?;
+    let (link, sight) = Watched::new(link);
+    let adapter = TextAdapter::new();
+    let text = adapter.handle();
+    let mut node = settings.assemble_over(adapter, link, store, neighbors.clone())?;
+    let status = Status::new(neighbors[0], sight, || None);
+    let others = neighbors.iter().skip(1).copied();
+    let mut status = others.fold(status, Status::with_neighbor);
+    report
+        .detach()
+        .map_err(|error| StartError::Report(Cause(error.kind())))?;
+    let _ = writeln!(
+        report,
+        "mx-node : nœud lancé, clé {key}, {frame} o par trame"
+    );
+    let paths = Paths {
+        config,
+        journal: &journal,
+        rights: &rights_file,
+    };
+    let mut headroom = Headroom::new(SystemMachine, RedbStore::len);
+    run_text(
+        &mut node,
+        &text,
+        ready,
+        io::stdin(),
+        io::stdout(),
+        &paths,
+        host,
+        &mut status,
+        Some(&mut headroom),
+        report,
+    )?;
+    Ok(())
+}
+
 fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
     let journal = journal.to_owned();
     match error {
@@ -246,8 +317,6 @@ fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-
     use matrix::mx_core::PublicKey;
 
     use super::*;
