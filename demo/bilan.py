@@ -1,7 +1,4 @@
-"""Tableau de la comparaison, une ligne par passage ; refuse toute série incomplète.
-
-`bilan.py ordre`, `bilan.py retour LIEN GUET GUET`, ou `bilan.py PASSAGES FICHIER` (le tableau).
-"""
+"""Tableau de la comparaison, une ligne par passage ; refuse toute série incomplète."""
 
 import random
 import statistics

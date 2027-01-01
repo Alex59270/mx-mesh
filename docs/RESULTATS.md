@@ -6248,8 +6248,6 @@ n'est pas expliqué.
 
 ## Démonstration : la même coupure avec et sans mx (#608)
 
-### Montages et déroulé
-
 Deux serveurs `taky`, un par site, et entre les deux sites **le même réseau Docker dans les trois
 cas** (`lien-cd`, `10.214.3.0/24`), coupé par `netem` (100 % de pertes aux deux bouts).
 
@@ -6283,3 +6281,24 @@ Les nombres d'objets manquants comptent les couples (site, objet) faux ou absent
 
 Contre S2 sur les octets, le pari est faible : mx plus bas sur le seul `lien-cd` (le relais sonde
 toutes les 5 s), plus haut en comptant ses quatre liens.
+
+### Mesuré : 6 passages par montage, médiane (étendue)
+
+Mesuré sur conteneurs, une seule machine, ni radio ni terrain.
+
+| Mesure | S1 | S2 | M |
+|---|---|---|---|
+| Manquants 55 s après le retour | 5 | 0 | 0 |
+| Manquants 180 s après le retour | 3 | 0 | 0 |
+| Retour à un état commun | jamais 6 sur 6 | 1,4 (1,1 à 2,2) s | 39,2 (23,4 à 44,6) s |
+| Repère final identique | 0 sur 6 | 6 sur 6 | 6 sur 6 |
+| Octets sur `lien-cd` | 834 | 37 726 (37 721 à 38 543) | 12 192 (10 678 à 13 582) |
+| Octets, tous les liens | 834 | 37 726 (37 721 à 38 543) | 61 760 (58 888 à 64 599) |
+
+Aucun écart hors des bornes de l'attendu. **mx perd** contre S2 sur le retour (28 fois plus long en
+médiane, à chaque passage) et sur les octets de tous ses liens (1,6 fois) ; il en émet 74 fois plus
+que S1. Sur le seul `lien-cd`, mx émet 3 fois moins que ce relais-ci, réglé à une sonde toutes les 5
+s. Commit `9ae7ba2c`, 3 blocs de 2 tours, aucun écarté : charge 3,51 au plus, mémoire disponible 12
+340 Mio au moins. Sur 6 passages, le p99 est le maximum. **Non établi** : TAK Server et sa
+fédération, la radio, les pertes partielles, d'autres coupures, plus d'objets, un autre réglage de
+S2.
