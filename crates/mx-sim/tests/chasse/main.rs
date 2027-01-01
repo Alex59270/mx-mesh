@@ -5,7 +5,8 @@
 //! (`MX_CHASSE_DEPART` : première graine). `MX_CHASSE_SANS=668,704` rend visibles les
 //! défauts ouverts nommés.
 //!
-//! Limite : sur cinq anciens défauts remis dans le code, un prototype de cette recherche n'en
+//! Limites : un moteur qui cesserait d'envoyer le registre `_mx` après trois envois n'est pas
+//! vu. Sur cinq anciens défauts remis dans le code, un prototype de cette recherche n'en
 //! retrouvait qu'un, et elle ne voit pas ce qui ralentit sans bloquer dans le temps laissé.
 
 mod monde;

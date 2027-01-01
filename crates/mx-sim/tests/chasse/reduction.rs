@@ -37,9 +37,14 @@ pub(crate) fn cherche(graine: u64, contourne: Contourne) -> Option<(Vec<usize>, 
     let gardes = reduit((0..pas.len()).collect(), |g| {
         joue(&r, &choisis(&pas, g), contourne).is_err_and(|e| e.propriete == echec.propriete)
     });
-    let echec = joue(&r, &choisis(&pas, &gardes), contourne)
+    // La réduction garde la propriété violée, pas forcément le symptôme.
+    let origine = echec.detail.clone();
+    let mut echec = joue(&r, &choisis(&pas, &gardes), contourne)
         .err()
         .unwrap_or(echec);
+    if echec.detail != origine {
+        echec.detail = format!("{} (cas d'origine : {origine})", echec.detail);
+    }
     Some((gardes, echec))
 }
 

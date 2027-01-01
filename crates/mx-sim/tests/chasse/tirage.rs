@@ -115,6 +115,9 @@ pub(crate) struct Reglage {
     pub registre: u16,
     /// Contournement de #704 : aucun nœud n'a de seau de vérifications.
     pub sans_seau: bool,
+    /// Avant le jugement, une coupure muette et les liens levés gardés tels quels ; sinon tout
+    /// lien à pertes est coupé puis relevé sans pertes.
+    pub muette: bool,
     pub liens: Vec<Lien>,
     /// Décalage de l'horloge murale de chaque nœud.
     pub decalage_ms: Vec<i64>,
@@ -171,6 +174,7 @@ pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
         feuille: s.tire(3) == 0,
         registre: s.parmi(&[0, 2, 8, 8, 16, 50, 200]),
         sans_seau: false,
+        muette: false,
         liens,
         decalage_ms: vec![0; noeuds.into()],
     };
@@ -181,10 +185,10 @@ pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
     if r.partout {
         r.feuille = false;
     }
-    // Des sortes de pas absentes ou pondérées au hasard : un essaim atteint des états qu'un
-    // tirage uniforme dilue.
     // Peu d'entités, et les écritures de plusieurs nœuds se posent les unes sur les autres.
     let entites = s.parmi(&[1, 2, 4, ENTITES]);
+    // Des sortes de pas absentes ou pondérées au hasard : un essaim atteint des états qu'un
+    // tirage uniforme dilue.
     let mut poids: [u64; 8] = std::array::from_fn(|_| s.parmi(&[0, 1, 3, 9]));
     poids[0] = poids[0].max(1);
     let total: u64 = poids.iter().sum();
@@ -249,5 +253,7 @@ pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
             })
             .sum::<u64>();
     r.sans_seau = contourne.d704 && registre > REGISTRE_MAX_AVEC_SEAU;
+    // Tiré en dernier : réglages et pas n'en dépendent pas.
+    r.muette = s.tire(2) == 0;
     (r, pas)
 }

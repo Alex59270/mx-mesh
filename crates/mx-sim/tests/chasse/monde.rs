@@ -17,6 +17,9 @@ use mx_transport_sim::{LinkParams, LinkProfile, Permille};
 
 use crate::tirage::{Contourne, Lien, Pas, Reglage, ENTITES};
 
+/// Durée de la coupure muette : plusieurs envois périodiques s'y perdent.
+const COUPURE_MUETTE_MS: u64 = 600_000;
+
 /// Temps laissé après le rétablissement. L'écart le plus long entre deux envois périodiques du
 /// moteur est `sync_period_max` (1 h) ; il est atteint après trois envois à `sync_period` (2 min
 /// au plus) puis un doublement (4, 8, 16, 32 min), soit environ 1 h. Trois fois ce maximum
@@ -29,7 +32,7 @@ fn delai_ms() -> u64 {
 pub(crate) enum Propriete {
     /// Sans échéance due, un `Tick` ne change rien à l'affichage.
     Silence,
-    /// Liens rétablis et temps laissé, tout ce que les droits permettent arrive.
+    /// Liens levés et temps laissé, tout ce que les droits permettent arrive.
     Arrivee,
     /// Le simulateur ou le moteur a rendu une erreur.
     Erreur,
@@ -96,6 +99,8 @@ struct Monde<'a> {
     revoques: BTreeMap<PublicKey, Hlc>,
     /// Auteur de chaque valeur écrite : toutes sont distinctes.
     auteurs: BTreeMap<Vec<u8>, PublicKey>,
+    /// Contenu et auteur des écritures `state` qu'un nœud a acceptées.
+    acceptees: BTreeMap<Vec<u8>, PublicKey>,
     rang: u64,
     contourne: Contourne,
 }
@@ -138,6 +143,7 @@ impl<'a> Monde<'a> {
             cles: Vec::new(),
             revoques: BTreeMap::new(),
             auteurs: BTreeMap::new(),
+            acceptees: BTreeMap::new(),
             rang: 0,
             contourne,
         };
@@ -249,9 +255,12 @@ impl<'a> Monde<'a> {
                             } else {
                                 Priority::Routine
                             },
-                            payload,
+                            payload: payload.clone(),
                         },
                     );
+                    if etat && ecrit.is_ok() {
+                        self.acceptees.insert(payload, cle);
+                    }
                     // Un nœud qui connaît sa propre révocation a le droit d'être refusé.
                     if !self.revoques.contains_key(&cle) {
                         ecrit.map_err(erreur)?;
@@ -356,14 +365,21 @@ impl<'a> Monde<'a> {
                 .is_some_and(|cle| self.revoques.contains_key(cle))
     }
 
-    /// Liens rétablis sans perte, puis propriété 2.
+    /// Liens relevés, puis propriété 2. Deux façons selon la graine : les liens à pertes
+    /// coupés puis relevés sans, ce qui remet leur échange à zéro ; ou une coupure muette, sans
+    /// `LinkDown` ni `LinkUp`, qui laisse au moteur ce qu'il attendait et aux liens levés leurs
+    /// pertes (20 % au plus).
     fn arrivee(&mut self) -> Result<(), Echec> {
         for i in 0..self.liens.len() {
-            // Un lien resté levé avec des pertes est relevé sans.
-            if self.r.liens[i].perte_pm > 0 {
+            if !self.r.muette && self.r.liens[i].perte_pm > 0 {
                 self.coupe(i)?;
             }
             self.retablit(i, 0)?;
+        }
+        if self.r.muette {
+            self.mets_muets(true)?;
+            self.avance(COUPURE_MUETTE_MS)?;
+            self.mets_muets(false)?;
         }
         let honnetes: Vec<u8> = (0..self.r.noeuds)
             .filter(|&n| !self.revoques.contains_key(&self.cle(n)))
@@ -393,10 +409,18 @@ impl<'a> Monde<'a> {
         }
     }
 
-    /// Opérations de registre, puis écritures `state` qu'aucune révocation n'écarte.
-    fn journal(&self, noeud: u8) -> (BTreeSet<OpId>, BTreeSet<OpId>) {
+    fn mets_muets(&mut self, muet: bool) -> Result<(), Echec> {
+        for &(id, _) in &self.liens {
+            self.sim.set_link_muted(id, muet).map_err(erreur)?;
+        }
+        Ok(())
+    }
+
+    /// Opérations de registre, puis écritures `state` qu'aucune révocation n'écarte, avec leur
+    /// contenu.
+    fn journal(&self, noeud: u8) -> (BTreeSet<OpId>, BTreeMap<OpId, Vec<u8>>) {
         let store = self.sim.engine(noeud.into()).expect("nœud").store();
-        let (mut registre, mut etats) = (BTreeSet::new(), BTreeSet::new());
+        let (mut registre, mut etats) = (BTreeSet::new(), BTreeMap::new());
         for cle in store.sync_keys(None, usize::MAX).expect("journal") {
             let op = store.get(&cle.id).expect("journal").expect("opération");
             let op = op.op();
@@ -408,7 +432,7 @@ impl<'a> Monde<'a> {
                     .get(&op.author())
                     .is_none_or(|h| op.hlc() <= *h)
             {
-                etats.insert(cle.id);
+                etats.insert(cle.id, op.payload().to_vec());
             }
         }
         (registre, etats)
@@ -423,7 +447,20 @@ impl<'a> Monde<'a> {
             .iter()
             .any(|t| matches!(t, TraceEntry::WriteBlocked { .. }));
         let registre: BTreeSet<OpId> = journaux.iter().flat_map(|j| j.0.clone()).collect();
-        let etats: BTreeSet<OpId> = journaux.iter().flat_map(|j| j.1.clone()).collect();
+        let etats: BTreeMap<OpId, Vec<u8>> = journaux.iter().flat_map(|j| j.1.clone()).collect();
+        // Une écriture acceptée que plus aucun nœud honnête n'a : les journaux comparés entre eux
+        // ne la voient pas. Limites : les `obs`, et les écritures d'un auteur révoqué.
+        let tenues: BTreeSet<&Vec<u8>> = etats.values().collect();
+        let perdues = self
+            .acceptees
+            .iter()
+            .filter(|(c, a)| !self.revoques.contains_key(a) && !tenues.contains(c))
+            .count();
+        if perdues > 0 && !bloquees {
+            return Some(format!(
+                "{perdues} écriture(s) `state` acceptées que plus aucun nœud n'a"
+            ));
+        }
         for (&n, j) in honnetes.iter().zip(&journaux) {
             if j.0.len() < registre.len() {
                 let manque = registre.len() - j.0.len();
