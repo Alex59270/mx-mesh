@@ -87,10 +87,10 @@ fn builder(me: u8, peer: u8, host: &Host) -> NodeBuilder<Host> {
         .neighbor(neighbor(peer))
 }
 
-type Link = NoiseLink<Wire, Draws>;
+pub(crate) type Link = NoiseLink<Wire, Draws>;
 
-pub(crate) struct Side<T: Transport = Wire, S: Store = MemStore> {
-    pub(crate) node: Node<Host, NoiseLink<T, Draws>, S>,
+pub(crate) struct Side<L: Transport = Link, S: Store = MemStore> {
+    pub(crate) node: Node<Host, L, S>,
     pub(crate) host: Host,
     /// Ce que le fil apporte à ce nœud.
     pub(crate) inbox: Queue,
@@ -115,7 +115,7 @@ impl Side {
     }
 }
 
-impl<T: Transport, S: Store> Side<T, S> {
+impl<L: Transport, S: Store> Side<L, S> {
     pub(crate) fn step(&mut self, ms: u64) {
         let notices = self.node.step(at(ms)).expect("pas");
         self.notices.extend(notices);
