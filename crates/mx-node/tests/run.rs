@@ -28,8 +28,8 @@ use mx_adapter_cot::{
     Longitude, Refusals, Uid,
 };
 use mx_node::{
-    boot_time, run, Assembled, Config, Counted, Host, LinkCounters, Paths, Report, Sight, Status,
-    SystemHost, Watched,
+    boot_time, run, run_with_headroom, Assembled, Bytes, Config, Counted, Disk, Headroom, Host,
+    LinkCounters, Machine, Memory, Paths, Report, Sight, Status, SystemHost, Watched,
 };
 use mx_store_mem::MemStore;
 use peer::{peer, Failing};
@@ -1073,4 +1073,110 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
         "{report}"
     );
     assert_eq!(lines(&report, "trame non envoyée").len(), 1, "{report}");
+}
+
+/// Une machine sans place ni mémoire, ou dont rien ne se lit.
+struct Starved {
+    readable: bool,
+}
+
+impl Machine for Starved {
+    fn disk(&mut self, _journal: &Path) -> io::Result<Disk> {
+        if !self.readable {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Disk {
+            free: Bytes(0),
+            journal: Bytes(0),
+        })
+    }
+
+    fn memory(&mut self) -> io::Result<Memory> {
+        if !self.readable {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Memory {
+            total: Bytes(2),
+            available: Bytes(0),
+        })
+    }
+}
+
+/// Une minute et demie de boucle avec une observation écrite : ce qui est dit, les trames émises
+/// et le journal.
+fn ninety_seconds(machine: Option<Starved>) -> (String, Vec<Vec<u8>>, String) {
+    let link = wire();
+    let outbox = link.outbox.clone();
+    let mut running = node_a(link);
+    let input = running.input.clone();
+    input.offer(observation("vu", START)).expect("file");
+    let mut headroom = machine.map(|machine| Headroom::new(machine, MemStore::len));
+    let mut host = Virtual::new(|waits: &[Duration]| waits.len() == 4_500);
+    let mut report = Vec::new();
+    run_with_headroom(
+        &mut running,
+        || {},
+        &paths(),
+        &mut host,
+        &mut quiet_status(),
+        headroom.as_mut(),
+        &mut report,
+    )
+    .expect("boucle");
+    let frames = outbox
+        .borrow()
+        .iter()
+        .map(|(_, frame)| frame.bytes.clone())
+        .collect();
+    let journal = format!(
+        "{:?}",
+        running
+            .node
+            .store()
+            .sync_keys(None, usize::MAX)
+            .expect("clés")
+    );
+    (String::from_utf8(report).expect("UTF-8"), frames, journal)
+}
+
+/// Les avis sont dits dès le démarrage puis à 60 s, et ne changent ni les trames ni le journal ;
+/// une machine illisible est dite une fois et la boucle va à son terme.
+#[test]
+fn the_shortage_notices_change_neither_the_frames_nor_the_journal() {
+    let (quiet, frames, journal) = ninety_seconds(None);
+    assert!(lines(&quiet, "AVIS").is_empty(), "{quiet}");
+    assert!(!frames.is_empty());
+    let (said, frames_said, journal_said) = ninety_seconds(Some(Starved { readable: true }));
+    assert_ne!(journal, "[]", "rien au journal à comparer");
+    assert_eq!(frames_said, frames);
+    assert_eq!(journal_said, journal);
+    assert!(
+        said.starts_with("mx-node : voisin "),
+        "les lignes d'état d'abord : {said}"
+    );
+    for kind in ["AVIS disque", "AVIS mémoire", "AVIS redémarrage"] {
+        assert_eq!(lines(&said, kind).len(), 2, "{said}");
+    }
+    let first = said.lines().nth(1).expect("ligne");
+    assert!(
+        first.starts_with("mx-node : AVIS disque : 0 octets libres"),
+        "{said}"
+    );
+    assert!(first.contains("journal \"journal.redb\", "), "{said}");
+
+    let (unreadable, frames_unreadable, journal_unreadable) =
+        ninety_seconds(Some(Starved { readable: false }));
+    assert_eq!(frames_unreadable, frames);
+    assert_eq!(journal_unreadable, journal);
+    assert_eq!(
+        lines(&unreadable, "place libre illisible").len(),
+        1,
+        "{unreadable}"
+    );
+    assert_eq!(
+        lines(&unreadable, "mémoire de la machine").len(),
+        1,
+        "{unreadable}"
+    );
+    assert!(unreadable.ends_with("mx-node : arrêté\n"), "{unreadable}");
 }

@@ -993,6 +993,13 @@ que les `state` mesurés ci-dessus.
 
 **Conséquence.** Un disque plein arrête le nœud (D-220) ; la mémoire et le temps de démarrage
 croissent avec le journal (D-214). D'ici la purge, l'hôte surveille la place libre et la mémoire.
+`mx-node` le fait sous Linux et **prévient seulement** (`#583`), au démarrage puis toutes les 10 s :
+place libre sous le plus grand de 64 Mio et de la taille du journal ; mémoire disponible sous le
+plus grand de 128 Mio et d'un dixième du total ; 1,5 Ko par opération (mesuré sur PC) au-delà de la
+moitié de la mémoire totale, risque au redémarrage. Seuils **supposés**, à vérifier sur une vraie
+carte. L'avis ne voit pas : une limite de conteneur ou de service (cgroup), des inodes épuisés, une
+carte SD en fin de vie, une montée plus rapide que 10 s ; et personne n'est prévenu si la sortie
+d'erreur n'est pas lue.
 **Statut (2026-12-28, validée par l'utilisateur) : acceptée** pour les `state` et `_mx` jusqu'à la
 purge, après le MVP (L-5). La part des `obs` de noms neufs est **ouverte, suivie par `#583`** :
 remèdes à comparer (limite de noms neufs par unité de temps, purge des `obs` CoT expirées).
