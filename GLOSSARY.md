@@ -292,9 +292,11 @@ _À éviter_ : reconnexion, réouverture du lien
 
 **Filtre de relais** :
 Règle du moteur : une opération déjà stockée qu'un horizon de révocation connu invalide n'est
-plus renvoyée (réponse à une demande de parents ou de noms). Les opérations du registre sous
+plus renvoyée (réponse à une demande de parents ou de noms). Exception : une écriture `state`
+retirée est redonnée, sur demande seulement, à un voisin de même registre, si une écriture servie
+en descend, et jamais par une feuille (D-234). Les opérations du registre sous
 `_mx` sont toujours renvoyées, et un nœud relaie à ses autres liens celles qu'il vient
-d'insérer ; un nœud feuille ne relaie rien (D-028, D-138, D-165, D-195).
+d'insérer ; un nœud feuille ne relaie rien à la réception (D-028, D-138, D-165, D-195, D-270).
 _À éviter_ : liste noire
 
 **Relais `Flash`** :
@@ -302,6 +304,10 @@ Réglage par lien, coupé par défaut : une opération `Flash` hors `_mx`, reçu
 nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table ni choix de chemin
 (D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
+
+**Renvoi** (d'une alerte) :
+Nouvel envoi d'une opération `Flash` sur un lien, au plus deux fois, sans attendre d'accusé.
+Distinct du relais, qui la porte plus loin, et de la réémission de garde, qui attend un accusé.
 
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
@@ -773,8 +779,10 @@ D-159).
 _À éviter_ : custodian, dépositaire, réplique
 
 **Nœud feuille** (`leaf`) :
-Nœud qui ne garde ni ne relaie les opérations des autres. C'est un réglage, actif par défaut
-dans le profil de classe 0 et possible dans toute classe matérielle (D-131, D-165).
+Nœud qui ne garde pas les opérations des autres et ne les relaie ni à la réception ni sur demande.
+Le registre fait exception : quand l'empreinte d'un voisin diffère de la sienne, il envoie le sien
+en entier. C'est un réglage, actif par défaut dans le profil de classe 0 et possible dans toute
+classe matérielle (D-131, D-165, D-270).
 _À éviter_ : client, nœud passif
 
 **Accusé de garde** :
@@ -949,10 +957,18 @@ l'emporte (D-028).
 _À éviter_ : date de révocation, date de coupure
 
 **Écriture retirée** (`is_cut_write`) :
-Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation : jamais
-appliquée, et jamais citée par un nœud qui connaît la révocation (D-028, D-234). Sans rapport avec
-« retirer » un élément ou une clé, qui est une mutation.
+Opération d'une clé révoquée, d'HLC supérieur à l'horizon de révocation, ou d'une clé enrôlée par
+une clé d'administration révoquée avant cet enrôlement, sans autre enrôlement qui compte, quel que
+soit alors l'HLC de l'opération : jamais appliquée, et jamais citée par un nœud qui connaît la
+révocation (D-028, D-234). Sans rapport avec « retirer » un élément ou une clé, qui est une mutation.
 _À éviter_ : écriture supprimée, écriture révoquée
+
+**Antichambre** (`Aside`, `KeptAside`) :
+Places bornées en mémoire, moins nombreuses en mode feuille (`docs/INTEGRATION.md`, « Mode
+feuille »), distinctes des tampons d'attente et partagées entre les voisins, où une écriture retirée
+citée reste gardée à part : elle n'a pas de valeur publiée et n'entre au journal qu'avec une
+écriture qui en descend (D-234).
+_À éviter_ : réserve (désigne ici l'étiquette de trame et le débit), tampon d'attente, quarantaine
 
 **Écriture bloquée** (`WriteBlocked`) :
 Opération `state` séparée des écritures non retirées les plus proches par plus de 12 écritures

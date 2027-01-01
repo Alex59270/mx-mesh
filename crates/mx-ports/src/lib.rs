@@ -367,8 +367,8 @@ pub trait Store {
     /// qu'après un [`Self::commit`] réussi. Idempotent : une opération déjà présente rend
     /// [`Inserted::AlreadyPresent`] sans rien modifier. Une `obs` n'est conservée que si elle est
     /// la plus récente de son entité selon `(hlc, author, OpId)` : l'`obs` qu'elle supplante est
-    /// retirée, et une `obs` plus ancienne que la dernière connue rend aussi
-    /// [`Inserted::AlreadyPresent`].
+    /// retirée, [`Self::get`] ne la rend plus, et une `obs` plus ancienne que la dernière connue
+    /// rend aussi [`Inserted::AlreadyPresent`].
     ///
     /// # Errors
     ///
@@ -669,6 +669,11 @@ pub trait Scheduler {
     /// il est écarté de la file sans bloquer les éléments suivants, et l'implémentation expose un
     /// compteur des éléments ainsi écartés. Un budget nul rend `None` sans rien écarter.
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
+
+    /// Vrai si la trame suivante revient d'abord à ce qui est déjà en file : un `Flash` ou un
+    /// `Immediate` attend, ou elle est due à une `Routine`. Toujours faux quand la file est vide.
+    #[must_use]
+    fn next_frame_claimed(&self) -> bool;
 }
 
 /// Garde des opérations `state` : on les conserve et on les réémet de proche en proche

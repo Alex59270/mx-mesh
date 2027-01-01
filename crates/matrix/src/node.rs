@@ -238,11 +238,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                 let NeighborSetting {
                     id,
                     flash_relay,
+                    flash_repeat,
                     auto_restore,
                     budget,
                     credit,
                 } = setting;
                 engine.set_link_flash_relay(link, flash_relay);
+                engine.set_link_flash_repeat(link, flash_repeat);
                 engine.set_link_auto_restore(link, auto_restore);
                 if let Some(budget) = budget {
                     engine.set_link_frame_budget(link, budget);

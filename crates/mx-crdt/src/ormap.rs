@@ -296,5 +296,5 @@ impl Cell {
 }
 
 fn keys<V>(held: &BTreeMap<OpId, V>) -> BTreeSet<OpId> {
-    held.keys().copied().collect()
+    mx_core::ordered::set(held.keys().copied())
 }

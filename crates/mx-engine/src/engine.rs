@@ -48,14 +48,17 @@ use crate::parents::{
 };
 use crate::pending::{Pending, Progress};
 use crate::resolver::EngineResolver;
-use cut_parents::{Blocks, Retained};
+pub(crate) use aside::{body_cites, Aside};
+use cut_parents::{Blocks, Retained, MAX_CUT_PARENTS};
 use registry_link::RegistryLink;
 use sync::{ResendDelays, SyncSchedule};
 
+mod aside;
 mod cut_parents;
 pub(crate) use cut_parents::CutCount;
 mod registry_link;
 mod relay;
+mod repeat;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -328,10 +331,14 @@ pub struct EngineConfig {
     /// ferme ou se rouvre : il n'est accusé de nouveau que si l'auteur réémet.
     pub custody_ack_delay: Millis,
     /// Mode feuille : le nœud n'émet ni accusé de garde ni réponse de relais (demandes de
-    /// parents, demandes de noms, relais d'opérations des autres, envoi de `_mx` sur écart
-    /// d'empreinte) pour les opérations des autres ; il continue d'émettre ses propres écritures,
-    /// d'annoncer son empreinte de registre et de recevoir et fusionner celles des autres.
+    /// parents, demandes de noms, relais à la réception) pour les opérations des autres ; il
+    /// continue d'émettre ses propres écritures, d'annoncer son empreinte de registre et de
+    /// recevoir et fusionner celles des autres. Le registre fait exception : quand l'empreinte d'un
+    /// voisin diffère, il envoie toutes les opérations `_mx` stockées, celles des autres comprises.
     /// `false` par défaut, `true` dans [`EngineConfig::class_0`].
+    ///
+    /// Il fixe aussi les places de l'antichambre ([`Ingestion::KeptAside`]) : 12 en mode feuille,
+    /// 96 sinon.
     pub leaf: bool,
     /// Nombre maximal de têtes concurrentes non fusionnées qu'un même auteur peut maintenir sur
     /// une entité `state` ; une opération entrante qui le dépasserait est refusée localement.
@@ -353,16 +360,16 @@ pub struct EngineConfig {
     /// est remplacée.
     ///
     /// C'est aussi la période de l'empreinte de registre `05`, émise au `Tick` sur chaque lien
-    /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors
-    /// amorçage, un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du
-    /// voisin, plus une avec chaque envoi de `_mx` accordé parce que les registres diffèrent (une
-    /// feuille l'émet sans rien envoyer) ; celle de l'ouverture du lien et ses relances ne
-    /// comptent pas, et [`Event::LinkRestored`] en émet une sans attendre la période, nulle ou
-    /// non, au plus une par seconde et par lien. Un lien dont le budget ne porte pas la trame est
-    /// passé sans erreur. Nulle, elle ne fait émettre aucune `05` périodique, et une seule réponse
-    /// par ouverture de lien : une perte de `_mx` n'est alors réparée que si le voisin annonce la
-    /// sienne. Nulle, elle ne borne pas non plus les envois de `_mx` : chaque empreinte différente
-    /// reçue en fait partir un complet, dès que le précédent a quitté la file du lien.
+    /// ouvert hors amorçage ; [`Engine::next_deadline`] ne l'annonce pas non plus. Hors amorçage,
+    /// un lien ne porte qu'une empreinte par période, annonce ou réponse à celle du voisin, plus
+    /// une avec chaque envoi de `_mx` accordé parce que les registres diffèrent ; celle de
+    /// l'ouverture du lien et ses relances ne comptent pas, et [`Event::LinkRestored`] en émet une
+    /// sans attendre la période, nulle ou non, au plus une par seconde et par lien. Un lien dont le
+    /// budget ne porte pas la trame est passé sans erreur. Nulle, elle ne fait émettre aucune `05`
+    /// périodique, et une seule réponse par ouverture de lien : une perte de `_mx` n'est alors
+    /// réparée que si le voisin annonce la sienne. Nulle, elle ne borne pas non plus les envois de
+    /// `_mx` : chaque empreinte différente reçue en fait partir un complet, dès que le précédent a
+    /// quitté la file du lien.
     pub sync_period: Millis,
     /// Plus court délai avant le renvoi d'une requête de réconciliation sans réponse, quand
     /// l'aller-retour du lien est mesuré : le délai est 4 fois l'aller-retour, sans descendre
@@ -465,8 +472,8 @@ impl Default for EngineConfig {
 
 impl EngineConfig {
     /// Profil d'un nœud de classe 0 (microcontrôleur, 128 à 512 Ko de RAM) : tampons réduits,
-    /// peu de relances, vérifications et résolutions plafonnées, mode feuille actif. Les valeurs
-    /// sont celles de `docs/INTEGRATION.md` §4.
+    /// peu de relances, vérifications et résolutions plafonnées, mode feuille actif, donc 12
+    /// places d'antichambre. Les valeurs sont celles de `docs/INTEGRATION.md` §4.
     #[must_use]
     pub fn class_0() -> Self {
         let sized = |count| NonZeroUsize::new(count).unwrap_or(NonZeroUsize::MIN);
@@ -634,6 +641,9 @@ pub enum Ingestion {
     /// rend [`Self::Inserted`].
     AppliedNotStored(OpId),
     AlreadyPresent(OpId),
+    /// Écriture retirée qu'une écriture en attente cite : gardée en mémoire, dans une antichambre
+    /// bornée, sans valeur publiée. Elle n'entre au journal qu'avec une écriture qui en descend.
+    KeptAside(OpId),
     /// L'opération est vérifiée mais des parents manquent : elle attend dans le tampon, et ces
     /// parents ont été demandés au lien d'origine.
     AwaitingParents {
@@ -688,6 +698,8 @@ pub enum Refusal {
         heads: usize,
         max: MaxHeadsPerAuthor,
     },
+    #[error("plus d'écritures retirées sous {id:?} que ce que le nœud range")]
+    TooManyCutParents { id: OpId },
     #[error("mutation refusée : {0}")]
     Mutation(#[from] MutationError),
     #[error("forme compressée refusée : {0}")]
@@ -811,11 +823,13 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     flash_relays: BTreeSet<LinkId>,
     /// Liens dont le voisin relance l'échange en se faisant de nouveau entendre.
     auto_restores: BTreeSet<LinkId>,
+    repeats: repeat::Repeats,
     registry_links: LinkTable<RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
     clock: Hlc,
     pending: Pending,
+    aside: Aside,
     answer_queues: LinkTable<AnswerQueue>,
     answer_used: LinkTable<usize>,
     emit_due: Option<UnixMillis>,
@@ -978,10 +992,12 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             relayed: BTreeSet::new(),
             flash_relays: BTreeSet::new(),
             auto_restores: BTreeSet::new(),
+            repeats: repeat::Repeats::default(),
             registry_links: LinkTable::default(),
             peers: BTreeMap::new(),
             custody,
             clock: boot_floor(config.clock_guard.build_epoch),
+            aside: Aside::default(),
             pending: Pending::new(
                 config.parents_wait_capacity,
                 config.unverified_wait_capacity,
@@ -1060,11 +1076,13 @@ impl<
             relayed: self.relayed,
             flash_relays: self.flash_relays,
             auto_restores: self.auto_restores,
+            repeats: self.repeats,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
             clock: self.clock,
             pending: self.pending,
+            aside: self.aside,
             answer_queues: self.answer_queues,
             answer_used: self.answer_used,
             emit_due: self.emit_due,
@@ -1223,6 +1241,7 @@ impl<
             self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
             self.syncs.next_work(),
+            self.next_repeat(),
         ]
         .into_iter()
         .flatten()
@@ -1327,6 +1346,7 @@ impl<
         levels.evicted = self.pending.evicted();
         levels.answers_dropped = self.answers_dropped;
         levels.deactivated = self.names.deactivated();
+        levels.flash_repeats_capped = self.flash_repeats_capped();
         self.metrics.snapshot(levels)
     }
 
@@ -1676,6 +1696,7 @@ impl<
                     bucket.leave(Some(link));
                 }
                 self.link_credits.remove(&link);
+                self.repeats.forget(link, false);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
                 self.bootstraps.remove(&link);
@@ -1716,6 +1737,7 @@ impl<
                 self.link_credits.remove(&link);
             }
         }
+        self.repeats.forget(link, false);
         self.syncs.forget(link);
         self.bootstraps.insert(
             link,
@@ -1763,12 +1785,12 @@ impl<
         let Some(bootstrap) = self.bootstraps.remove(&link) else {
             return Ok(());
         };
-        let held_ids: BTreeSet<OpId> = bootstrap.held_operation_ids().collect();
+        let held_ids = mx_core::ordered::set(bootstrap.held_operation_ids());
         let held = bootstrap.into_held();
-        if sync_registry && !self.config.leaf {
+        if sync_registry {
             self.start_registry_sync(link, held_ids, held)?;
         } else {
-            self.enqueue_held(link, held, sync_registry);
+            self.enqueue_held(link, held, false);
         }
         Ok(())
     }
@@ -2074,6 +2096,7 @@ impl<
                     continue;
                 };
                 carried = true;
+                self.plan_repeat(link, &emission.meta, &bytes);
                 let item = operation_item(&emission.meta, bytes);
                 if self.queue(link, item, &emission.parents) {
                     enqueued_ready = true;
@@ -2703,6 +2726,7 @@ impl<
             if let Some(state) = self.registry_links.get_mut(&link) {
                 state.drop_oversized(now, budget);
             }
+            self.release_repeat(link);
             let next = self
                 .schedulers
                 .get_mut(&link)
@@ -2710,6 +2734,10 @@ impl<
             let Some(frame) = next else {
                 if let Some(state) = self.registry_links.get_mut(&link) {
                     state.forget_queued(now);
+                }
+                // L'envoi du registre en cours tient encore des corps hors de la file.
+                if !self.registry_syncs.contains_key(&link) {
+                    self.repeats.forget(link, true);
                 }
                 break;
             };
@@ -2750,12 +2778,16 @@ impl<
             if let Ok(message) = sync_message(body) {
                 self.syncs.on_sync_sent(link, &message, now);
             }
-        } else if let Some(state) = self
-            .registry_links
-            .get_mut(&link)
-            .filter(|state| state.holds_queued())
-        {
-            state.note_sent(now, body);
+        } else {
+            let monotonic = self.guard.monotonic();
+            self.repeats.note_sent(link, monotonic, body);
+            if let Some(state) = self
+                .registry_links
+                .get_mut(&link)
+                .filter(|state| state.holds_queued())
+            {
+                state.note_sent(now, body);
+            }
         }
     }
 
@@ -2880,7 +2912,11 @@ impl<
                 if !seen.insert(id) {
                     continue;
                 }
-                let Some(held) = self.relayable(&id)? else {
+                let held = match self.relayable(&id)? {
+                    Some(held) => Some(held),
+                    None => self.given_back(to, &id)?,
+                };
+                let Some(held) = held else {
                     continue;
                 };
                 if let Some(body) = encode_reply_body(&held.to_envelope(), budget) {
@@ -2949,7 +2985,7 @@ impl<
         let inserted = output
             .ingestions
             .iter()
-            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_)));
+            .any(|ingestion| matches!(ingestion, Ingestion::Inserted(_) | Ingestion::KeptAside(_)));
         if !inserted && !names_learned && self.reopen_blocked.is_empty() {
             return Ok(());
         }
@@ -2973,7 +3009,7 @@ impl<
         for _ in 0..=self.pending.unverified_len() {
             while let Some(ready) = self
                 .pending
-                .take_ready_op(|op| parents_present(&self.store, op))?
+                .take_ready_op(|op| parents_present(&self.store, &self.aside, &self.registry, op))?
             {
                 let ingestion = self.ingest(ready.op, ready.origin, now, &mut output.actions)?;
                 let re_parked = matches!(ingestion, Ingestion::AwaitingParents { .. });
@@ -3062,6 +3098,20 @@ impl<
         }
     }
 
+    /// Demande des parents `missing`, au plus [`MAX_REQUEST_REFS`].
+    fn parents_request(
+        &self,
+        missing: &[OpId],
+        priority: Priority,
+        link: LinkId,
+    ) -> Result<Option<ParentRequest>, EngineError> {
+        let missing = MissingData {
+            parents: missing.iter().map(OpId::prefix).collect(),
+            ..MissingData::default()
+        };
+        self.missing_request(&missing, priority, link)
+    }
+
     fn wait_for_references(
         &mut self,
         frame: &Frame,
@@ -3090,13 +3140,10 @@ impl<
     ) -> Result<Ingestion, EngineError> {
         let id = verified.id();
         let priority = verified.op().priority();
-        let request = ParentsRequest::new(missing.iter().map(OpId::prefix).collect(), Vec::new())?;
-        let request = ParentRequest {
-            bytes: encode_parents_request_body(&request, self.budget_of(origin))?,
-            priority,
-        };
-        if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
-            self.enqueue_request(emission);
+        if let Some(request) = self.parents_request(&missing, priority, origin)? {
+            if let Some(emission) = self.pending.park_op(verified, origin, request, now) {
+                self.enqueue_request(emission);
+            }
         }
         Ok(Ingestion::AwaitingParents { id, missing })
     }
@@ -3128,7 +3175,7 @@ impl<
                 return Ok(Err(Refusal::Frame(FrameError::NestedComposite)));
             }
         };
-        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store);
+        let resolver = EngineResolver::new(&self.names, &self.registry, &self.store, &self.aside);
         let opened = open_wire_limited(
             wire,
             &resolver,
@@ -3215,7 +3262,9 @@ impl<
             return Ok(true);
         }
         for prefix in parents {
-            if self.store.ops_by_prefix(*prefix)?.is_empty() {
+            let mut candidates = self.store.ops_by_prefix(*prefix)?;
+            self.aside.matching(*prefix, &mut candidates);
+            if candidates.is_empty() {
                 return Ok(true);
             }
         }
@@ -3236,37 +3285,38 @@ impl<
             registry,
         } = match self.admit(&verified, now) {
             Ok(admitted) => admitted,
-            Err(refusal) => return Ok(Ingestion::Refused(refusal)),
+            Err(refusal) => return self.keep_aside(verified, refusal, origin),
         };
         let id = verified.id();
         let entity = verified.op().id().clone();
         let author = verified.op().author();
         let class = verified.op().class();
         let priority = verified.op().priority();
-        // Vrai si `verified` a des parents, tous des têtes : aucune opération tenue n'en partage alors un.
-        let mut extends_heads = false;
-        // Vrai si le contrôle des parents en trouve un retiré.
-        let mut cut_parent = false;
-        if class == DataClass::State
+        // `extends_heads` : `verified` a des parents, tous des têtes, et aucune opération tenue n'en
+        // partage alors un. `cut_parent` : le contrôle des parents en trouve un retiré.
+        let mut to_store = Vec::new();
+        let (extends_heads, cut_parent) = if class == DataClass::State
             && entity.cell() != RESERVED_CELL
             && self.store.get(&id)?.is_none()
         {
-            match self.parent_blocker(&verified, &mut cut_parent)? {
-                Some(ParentBlocker::Missing(missing)) => {
+            match self.check_parents(&verified)? {
+                ParentCheck::Missing(missing) => {
                     return self.wait_for_parents(verified, missing, origin, now);
                 }
-                Some(ParentBlocker::Foreign(parent)) => {
+                ParentCheck::Foreign(parent) => {
                     return Ok(Ingestion::Refused(Refusal::ForeignParent {
                         parent,
                         entity,
                     }));
                 }
-                None => {
+                ParentCheck::TooManyCut => {
+                    return Ok(Ingestion::Refused(Refusal::TooManyCutParents { id }));
+                }
+                ParentCheck::Held { cut_parent, aside } => {
                     let HeadsAfter {
                         authored: heads,
-                        extends_heads: extends,
-                    } = self.heads_after_insertion(&verified)?;
-                    extends_heads = extends;
+                        extends_heads,
+                    } = self.heads_after_insertion(&verified, &aside)?;
                     let max = self.config.max_heads_per_author;
                     if heads > max.get() {
                         if !extends_heads {
@@ -3279,9 +3329,13 @@ impl<
                             max,
                         }));
                     }
+                    to_store = aside;
+                    (extends_heads, cut_parent)
                 }
             }
-        }
+        } else {
+            (false, false)
+        };
         let merging = is_merged(&entity);
         if merging {
             actions.extend(self.merged.load(
@@ -3298,6 +3352,8 @@ impl<
             let encoded_len = verified.to_envelope().encode().len();
             op_meta(&verified, encoded_len)
         });
+        // Plus rien ne refuse `verified` : les retirées qui la portent entrent avant elle.
+        self.store_cut(to_store)?;
         let insertion = match mx_dag::insert(&mut self.store, verified) {
             Ok(insertion) => insertion,
             Err(DagError::MissingParents { missing, op }) => {
@@ -3435,6 +3491,9 @@ impl<
         }
         let id = held.id();
         for other_id in self.store.entity_ops(entity)? {
+            if other_id == id {
+                continue;
+            }
             let Some(other) = self.store.get(&other_id)? else {
                 continue;
             };
@@ -3449,9 +3508,8 @@ impl<
                 continue;
             }
             let (first, second) = match id.cmp(&other_id) {
-                Ordering::Less => (held, &other),
                 Ordering::Greater => (&other, held),
-                Ordering::Equal => continue,
+                _ => (held, &other),
             };
             let proof = EquivocationProof::new(
                 first.op().clone(),
@@ -3468,39 +3526,54 @@ impl<
         Ok(())
     }
 
-    fn parent_blocker(
-        &self,
-        verified: &VerifiedOp,
-        cut_parent: &mut bool,
-    ) -> Result<Option<ParentBlocker>, EngineError> {
+    fn check_parents(&self, verified: &VerifiedOp) -> Result<ParentCheck, EngineError> {
         let op = verified.op();
         let mut missing = Vec::new();
+        let mut cut_parent = false;
         for parent in op.parents() {
             match self.store.get(parent)? {
                 None => missing.push(*parent),
                 Some(found) if found.op().id() != op.id() => {
-                    return Ok(Some(ParentBlocker::Foreign(*parent)));
+                    return Ok(ParentCheck::Foreign(*parent));
                 }
-                Some(found) => *cut_parent |= self.is_cut_write(found.op()),
+                Some(found) => cut_parent |= self.is_cut_write(found.op()),
             }
         }
         if missing.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(ParentBlocker::Missing(missing)))
+            return Ok(ParentCheck::Held {
+                cut_parent,
+                aside: Vec::new(),
+            });
         }
+        self.check_aside(op, missing)
     }
 
-    fn heads_after_insertion(&self, verified: &VerifiedOp) -> Result<HeadsAfter, EngineError> {
+    fn heads_after_insertion(
+        &self,
+        verified: &VerifiedOp,
+        aside: &[OpId],
+    ) -> Result<HeadsAfter, EngineError> {
         let op = verified.op();
         let mut authored = 1usize;
         let held = self.store.heads(op.id())?;
         // Une tête n'a pas d'enfant : si tous les parents en sont, aucune opération tenue n'en
         // partage un. Une seconde racine, sans parent, reste à chercher dans tout le journal.
-        let extends_heads =
-            !op.parents().is_empty() && op.parents().iter().all(|parent| held.contains(parent));
+        let extends_heads = !op.parents().is_empty()
+            && op
+                .parents()
+                .iter()
+                .all(|parent| held.contains(parent) || aside.contains(parent));
+        // Comptée comme si les retirées étaient rangées : ce qu'elles citent n'est plus une tête.
+        let covered = |head: &OpId| {
+            op.parents().contains(head)
+                || aside.iter().any(|id| {
+                    self.aside
+                        .get(id)
+                        .is_some_and(|kept| kept.op().parents().contains(head))
+                })
+        };
         for head in held {
-            if op.parents().contains(&head) {
+            if covered(&head) {
                 continue;
             }
             if self
@@ -3642,18 +3715,39 @@ struct HeadsAfter {
     extends_heads: bool,
 }
 
-enum ParentBlocker {
+enum ParentCheck {
     Missing(Vec<OpId>),
     Foreign(OpId),
+    TooManyCut,
+    /// Tous au journal, ou dans l'antichambre avec leurs ancêtres ; `cut_parent` : l'un au moins
+    /// est retiré. `aside` : les retirées à ranger d'abord, chacune après ses parents.
+    Held {
+        cut_parent: bool,
+        aside: Vec<OpId>,
+    },
 }
 
-fn parents_present<S: Store>(store: &S, op: &VerifiedOp) -> Result<bool, EngineError> {
+fn parents_present<S: Store>(
+    store: &S,
+    aside: &Aside,
+    registry: &Registry,
+    op: &VerifiedOp,
+) -> Result<bool, EngineError> {
+    let mut kept = false;
     for parent in op.op().parents() {
         if store.get(parent)?.is_none() {
-            return Ok(false);
+            if aside.get(parent).is_none() {
+                return Ok(false);
+            }
+            kept = true;
         }
     }
-    Ok(true)
+    if !kept {
+        return Ok(true);
+    }
+    // Trop de retirées : elle est à rouvrir, pour son refus.
+    let under = aside.under(store, registry, op.op().id(), op.op().parents())?;
+    Ok(under.cut > MAX_CUT_PARENTS || under.missing.is_empty())
 }
 
 fn share_parent_or_double_root(op_a: &Operation, op_b: &Operation) -> bool {
@@ -3734,7 +3828,7 @@ fn reject_reason(refusal: &Refusal) -> RejectReason {
         Refusal::Unauthorized { .. } | Refusal::AccessDenied { .. } => RejectReason::Authorization,
         Refusal::Clock(_) => RejectReason::Clock,
         Refusal::Registry(_) => RejectReason::Registry,
-        Refusal::ForeignParent { .. } => RejectReason::Parents,
+        Refusal::ForeignParent { .. } | Refusal::TooManyCutParents { .. } => RejectReason::Parents,
         Refusal::TooManyHeads { .. } => RejectReason::Heads,
         Refusal::Mutation(_) => RejectReason::Mutation,
     }

@@ -529,7 +529,7 @@ impl Registry {
         theatre: &str,
         anchor: impl IntoIterator<Item = PublicKey>,
     ) -> Result<Self, RegistryError> {
-        let anchor: BTreeSet<PublicKey> = anchor.into_iter().collect();
+        let anchor = mx_core::ordered::set(anchor);
         let config = RegistryConfig::for_anchor(anchor.len());
         Self::with_config(theatre, anchor, config)
     }
@@ -551,7 +551,7 @@ impl Registry {
     ) -> Result<Self, RegistryError> {
         // Seul le théâtre est jugé ici : la clé nulle sert de remplissage.
         key_entity_name(theatre, &PublicKey([0; 32]))?;
-        let anchor: BTreeSet<PublicKey> = anchor.into_iter().collect();
+        let anchor = mx_core::ordered::set(anchor);
         if config.k_admin == 0 || config.k_admin > anchor.len() {
             return Err(RegistryError::InvalidAdminThreshold {
                 k_admin: config.k_admin,
@@ -691,10 +691,8 @@ impl Registry {
     /// la coupure de garde a apparu ou baissé.
     pub fn apply(&mut self, update: RegistryUpdate) -> RegistryChange {
         let candidates = self.candidates_for(&update);
-        let before: BTreeMap<PublicKey, KeyDescriptor> = candidates
-            .iter()
-            .map(|key| (*key, self.describe(key)))
-            .collect();
+        let before: BTreeMap<PublicKey, KeyDescriptor> =
+            mx_core::ordered::map(candidates.iter().map(|key| (*key, self.describe(key))));
         match update.0 {
             UpdateKind::Enrolment {
                 target,
@@ -871,28 +869,25 @@ impl Registry {
                 prefixes.insert(retraction_key.prefix.clone());
             }
         }
-        let acl = prefixes
-            .into_iter()
-            .map(|prefix| {
-                let has_valid_grant = self
-                    .acl_grants
-                    .get(key)
-                    .and_then(|by_prefix| by_prefix.get(prefix.as_str()))
-                    .is_some_and(|entries| {
-                        entries
-                            .iter()
-                            .any(|(author, hlc)| !self.is_revoked_at(author, *hlc))
-                    });
-                let cut = self.acl_retraction_horizon(key, prefix.as_str());
-                (
-                    prefix,
-                    PrefixDescriptor {
-                        has_valid_grant,
-                        cut,
-                    },
-                )
-            })
-            .collect();
+        let acl = mx_core::ordered::map(prefixes.into_iter().map(|prefix| {
+            let has_valid_grant = self
+                .acl_grants
+                .get(key)
+                .and_then(|by_prefix| by_prefix.get(prefix.as_str()))
+                .is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|(author, hlc)| !self.is_revoked_at(author, *hlc))
+                });
+            let cut = self.acl_retraction_horizon(key, prefix.as_str());
+            (
+                prefix,
+                PrefixDescriptor {
+                    has_valid_grant,
+                    cut,
+                },
+            )
+        }));
         KeyDescriptor {
             own_horizon,
             enrolment_coverage,

@@ -697,7 +697,7 @@ fn asymmetric_fingerprint_loss_recovers_on_retry_and_enables_custody_retransmit(
 }
 
 #[test]
-fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() {
+fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_even_for_a_leaf() {
     let author = signer(REFERENCE_SEED);
     let peer = signer(PEER_SEED);
 
@@ -737,7 +737,7 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
         let _ = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp.clone());
         assert_eq!(b.next_deadline(), None);
 
-        // Relance A -> B : B répond avec son empreinte, et _mx en Flash s'il n'est pas feuille.
+        // Relance A -> B : B répond avec son empreinte, et _mx en Flash, feuille ou non.
         let reply = deliver(&mut b, LINK, NodeId(author.public_key().0), a_fp);
         let frames = send_frames(&reply);
         assert!(
@@ -751,17 +751,14 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
             &frames[1..],
             vec![signer(ADMIN_SEED).public_key(), peer.public_key()],
         );
-        if leaf {
-            assert!(
-                ops.is_empty(),
-                "un nœud feuille ne relaie pas _mx sur une relance d'empreinte"
-            );
-        } else {
-            assert_eq!(ops.len(), 1, "B doit synchroniser son opération _mx");
-            assert_eq!(ops[0].id().cell(), "_mx");
-            assert_eq!(ops[0].id(), enrolment_b.id());
-            assert_eq!(ops[0].priority(), Priority::Flash);
-        }
+        assert_eq!(
+            ops.len(),
+            1,
+            "B doit synchroniser son opération _mx (leaf={leaf})"
+        );
+        assert_eq!(ops[0].id().cell(), "_mx");
+        assert_eq!(ops[0].id(), enrolment_b.id());
+        assert_eq!(ops[0].priority(), Priority::Flash);
 
         // A reçoit la réponse de B et sort d'amorçage.
         let mut ingested = Vec::new();
@@ -770,12 +767,13 @@ fn asymmetric_fingerprint_loss_with_different_registries_syncs_mx_unless_leaf() 
             ingested.extend(out.ingestions);
         }
         assert_eq!(a.next_deadline(), None);
-        if !leaf {
-            assert!(matches!(
+        assert!(
+            matches!(
                 ingested.as_slice(),
                 [Ingestion::Inserted(id)] if *id == mx_crypto::op_id(&enrolment_b)
-            ));
-        }
+            ),
+            "leaf={leaf} : {ingested:?}"
+        );
     }
 }
 
