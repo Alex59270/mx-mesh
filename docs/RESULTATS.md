@@ -1,5 +1,22 @@
 # Résultats des mesures
 
+## Classe 0 : état actuel (2027-01-01)
+
+Les sections datées plus bas gardent chaque mesure à sa date ; celle-ci donne la dernière, avec
+`#521` et `#715`. `main` : `83bf8093` ; « assemblé » : `71e745f3`. Même machine, même dossier des
+sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile et tas :
+`mesures-mcu.sh`, Renode de l'hôte, pas de carte, cas `8x20`, `12x20`, `20x12` de graine 1.
+
+| classe 0 | `main` | assemblé | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, D-250) | 446 756 | 433 788 | -12 968 |
+| pic de pile, `8x20`, `12x20`, `20x12` (o, plafond 24 576, D-194) | 22 444 | 22 508 | +64 |
+| pic de pile, essai de profondeur, 160 passes (o) | 19 420 | 19 460 | +40 |
+| pic de tas, `m_pic`, `20x12` (o, tas de 229 376) | 220 408 | 220 408 | 0 |
+
+Toutes les passes vont au bout, sans débordement. Aucune de ces passes ne reçoit ni ne redonne une
+écriture retirée : pour la réception, voir `#521`, R1 et R3, mesurées avant cet assemblage.
+
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 
 ### Verdict
