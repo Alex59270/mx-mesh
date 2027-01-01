@@ -36,7 +36,8 @@ pub mod text;
 
 pub use cause::Cause;
 #[cfg(target_os = "linux")]
-pub use clock::{boot_time, wall_time};
+pub use clock::boot_time;
+pub use clock::wall_time;
 pub use config::{Config, ConfigError, TakFix};
 pub use create::{
     create, create_chain, system_entropy, ChainLength, ChainLengthError, CreateError,
@@ -50,6 +51,9 @@ pub use node::{AssembleError, Assembled};
 #[cfg(target_os = "linux")]
 pub use report::Report;
 pub use reset::{ResetJournalError, RESET_LOSSES};
+pub use revoke::{
+    prepare_revocation, LineFault, PreparedRevocation, RevocationRequest, RevokeError,
+};
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
 pub use run::{run, run_with_headroom, Host, Paths, RunError, STEP_PERIOD};
