@@ -4,6 +4,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use common::{empty_dir, hex, key, rights_text, seed, signed, signer, write, ADMIN, NODE_A};
 use matrix::mx_core::{Hlc, PublicKey, UnixMillis};
@@ -207,4 +208,181 @@ fn the_signed_file_makes_the_rights_refuse_later_writes() {
     assert!(may(date - 1, 0));
     assert!(may(date, 0xffff));
     assert!(!may(date + 1, 0));
+}
+
+/// Refus de la préparation, après avoir vérifié qu'aucun fichier n'a changé.
+fn refused(trial: &Trial, admin: u8, target: &PublicKey, date: &str, file: &str) -> String {
+    let before = trial.names();
+    let refused = trial
+        .prepare_at(admin, target, date, file)
+        .expect_err("refus");
+    assert_eq!(trial.names(), before, "{refused}");
+    refused.to_string()
+}
+
+#[test]
+fn a_wrong_key_or_target_is_refused() {
+    let trial = Trial::new(&[ADMIN, SECOND]);
+    let node = key(NODE_A);
+    secret(&trial.path("e0.key"), &seed(0xe0));
+    let said = refused(&trial, 0xe0, &node, DATE, "lost.toml");
+    assert!(said.contains("n'est pas une clé d'administration"), "{said}");
+    for target in [key(0xe1), key(SECOND)] {
+        let said = refused(&trial, ADMIN, &target, DATE, "lost.toml");
+        assert!(said.contains("enrôlée dans les droits : rien n'est signé"), "{said}");
+    }
+    secret(&trial.path("e2.key"), b"trop court");
+    let said = refused(&trial, 0xe2, &node, DATE, "lost.toml");
+    assert!(said.contains("32 octets"), "{said}");
+    for text in ["", "ab", &hex(&node.0).to_uppercase()] {
+        let request = RevocationRequest {
+            rights: &trial.path("rights.toml"),
+            admin_key: &trial.path("a0.key"),
+            target: text,
+            date: DATE,
+            file: &trial.path("lost.toml"),
+        };
+        let said = prepare_revocation(&request, NOW).expect_err("refus");
+        assert_eq!(said, RevokeError::Target, "{text}");
+    }
+}
+
+#[test]
+fn a_second_signature_takes_the_date_of_the_file() {
+    let trial = Trial::new(&[ADMIN, SECOND]);
+    trial.sign(ADMIN);
+    let node = key(NODE_A);
+    let said = refused(&trial, SECOND, &node, "2026-12-20T10:00:01Z", "lost.toml");
+    let expected = format!("à la date {DATE} : signer la même clé à la même date exactement");
+    assert!(said.contains(&expected), "{said}");
+    let said = refused(&trial, ADMIN, &node, DATE, "lost.toml");
+    assert!(said.contains("a déjà signé"), "{said}");
+    std::fs::write(trial.path("broken.toml"), "version =").expect("écriture");
+    let said = refused(&trial, ADMIN, &node, DATE, "broken.toml");
+    assert!(said.contains("ligne 1"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_administration_key_readable_by_others_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let trial = Trial::new(&[ADMIN]);
+    let path = trial.path("a0.key");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).expect("mode");
+    let said = refused(&trial, ADMIN, &key(NODE_A), DATE, "lost.toml");
+    assert!(said.contains("chmod 600"), "{said}");
+}
+
+#[test]
+fn a_file_that_is_an_input_is_refused() {
+    let trial = Trial::new(&[ADMIN]);
+    let node = key(NODE_A);
+    for file in ["rights.toml", "a0.key", "./rights.toml"] {
+        let said = refused(&trial, ADMIN, &node, DATE, file);
+        assert!(said.contains("sont le même fichier"), "{file} : {said}");
+    }
+    // L'écriture passe par `<fichier>.new`.
+    std::fs::rename(trial.path("a0.key"), trial.path("lost.toml.new")).expect("renommage");
+    let request = RevocationRequest {
+        rights: &trial.path("rights.toml"),
+        admin_key: &trial.path("lost.toml.new"),
+        target: &hex(&node.0),
+        date: DATE,
+        file: &trial.path("lost.toml"),
+    };
+    let said = prepare_revocation(&request, NOW).expect_err("refus").to_string();
+    assert!(said.contains("sont le même fichier"), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_input_is_refused() {
+    let trial = Trial::new(&[ADMIN]);
+    let node = key(NODE_A);
+    for (number, input) in ["rights.toml", "a0.key"].into_iter().enumerate() {
+        let soft = format!("soft-{number}");
+        std::os::unix::fs::symlink(trial.path(input), trial.path(&soft)).expect("lien");
+        let hard = format!("hard-{number}");
+        std::fs::hard_link(trial.path(input), trial.path(&hard)).expect("lien");
+        for file in [soft, hard] {
+            let said = refused(&trial, ADMIN, &node, DATE, &file);
+            assert!(said.contains("sont le même fichier"), "{file} : {said}");
+        }
+    }
+}
+
+#[test]
+fn only_a_utc_date_to_the_second_and_not_ahead_is_accepted() {
+    let trial = Trial::new(&[ADMIN]);
+    let node = key(NODE_A);
+    for date in [
+        "",
+        "2026-12-20T10:00:00+02:00",
+        "2026-12-20T10:00:00.5Z",
+        "2026-12-20T10:00:00",
+        "2026-12-20T10:00:00z",
+        "2026-12-20 10:00:00Z",
+        "2026-02-30T10:00:00Z",
+        "1969-12-31T23:59:59Z",
+    ] {
+        let said = refused(&trial, ADMIN, &node, date, "lost.toml");
+        assert!(said.starts_with("date refusée"), "{date} : {said}");
+    }
+    let said = refused(&trial, ADMIN, &node, "2026-12-30T12:05:01Z", "lost.toml");
+    assert!(said.contains("5 minutes dans le futur"), "{said}");
+    assert!(said.ends_with("2026-12-30T12:00:00Z"), "{said}");
+    for date in [
+        "1970-01-01T00:00:00Z",
+        "2026-12-30T12:04:00Z",
+        "2026-12-30T12:05:00Z",
+    ] {
+        let prepared = trial.prepare_at(ADMIN, &node, date, "lost.toml");
+        assert!(prepared.is_ok(), "{date} : {prepared:?}");
+    }
+}
+
+fn program(trial: &Trial, more: &[&str]) -> Output {
+    let node = hex(&key(NODE_A).0);
+    Command::new(env!("CARGO_BIN_EXE_mx-node"))
+        .arg("revoke")
+        .arg(trial.path("rights.toml"))
+        .arg(trial.path("a0.key"))
+        .args([node.as_str(), "2026-01-01T00:00:00Z"])
+        .arg(trial.path("lost.toml"))
+        .args(more)
+        .output()
+        .expect("lancement")
+}
+
+#[test]
+fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
+    let trial = Trial::new(&[ADMIN]);
+    let before = trial.names();
+    let shown = program(&trial, &[]);
+    assert_eq!(shown.status.code(), Some(1));
+    assert!(shown.stdout.is_empty());
+    let shown = String::from_utf8(shown.stderr).expect("UTF-8");
+    assert!(shown.contains(EXCLUDED), "{shown}");
+    assert!(shown.contains("relancer la même commande avec `--sign`"), "{shown}");
+    assert_eq!(trial.names(), before);
+
+    assert_eq!(program(&trial, &["--force"]).status.code(), Some(2));
+    assert_eq!(trial.names(), before);
+
+    let signed = program(&trial, &["--sign"]);
+    assert_eq!(signed.status.code(), Some(0));
+    let said = String::from_utf8(signed.stdout).expect("UTF-8");
+    assert!(said.contains("Signature écrite dans "), "{said}");
+    let again = program(&trial, &["--sign"]);
+    assert_eq!(again.status.code(), Some(1));
+    let refused = String::from_utf8(again.stderr).expect("UTF-8");
+    assert!(refused.contains("a déjà signé"), "{refused}");
+
+    let written = std::fs::read(trial.path("lost.toml")).expect("fichier");
+    let seed = seed(ADMIN);
+    for text in [shown.as_bytes(), said.as_bytes(), refused.as_bytes(), &written] {
+        for secret in [seed.to_vec(), hex(&seed).into_bytes()] {
+            assert!(!text.windows(secret.len()).any(|part| part == secret));
+        }
+    }
 }
