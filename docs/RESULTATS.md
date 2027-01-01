@@ -6303,15 +6303,17 @@ au-delà de 2 s à graine égale (`obs`, maximum +2,3 s), médiane 0 ; pire reta
 
 ### Relance chez le voisin (D-271)
 
-Lien IP, 20 alertes `state` espacées de 60 s, réconciliation périodique écartée, une graine. Trames
-émises par le voisin qui les reçoit, toutes catégories.
+Lien IP, 20 alertes `state`, une graine, 1 300 s simulées. Trames émises par le voisin qui les
+reçoit, toutes catégories.
 
-| renvoi | coupé | allumé |
+| cas | renvoi coupé | renvoi allumé |
 |---|---:|---:|
-| sans alerte | 5 trames, 61 o | 5 trames, 61 o |
-| 20 alertes | 11 trames, 265 o | 68 trames, 8 334 o |
+| réglages par défaut (période de 30 s), alertes à 60 s | 220 trames, 17 108 o | 223, 17 195 o |
+| réglages par défaut, alertes à 40 s | 223 trames, 21 513 o | 262, 26 724 o |
+| défavorable : sans réconciliation périodique, à 60 s | 11 trames, 265 o | 68, 8 334 o |
 
-Chaque renvoi reçu après un silence relance l'échange : l'écart est surtout de la réconciliation.
+Un renvoi reçu après un silence relance l'échange. Par défaut, la réconciliation périodique domine
+et le surcoût reste faible à 60 s ; la dernière ligne l'écarte pour isoler la relance.
 
 ### Repos de 24 h
 

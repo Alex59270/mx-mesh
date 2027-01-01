@@ -702,7 +702,7 @@ réconciliation : les écritures `Immediate` et `Routine` ; une alerte écrite p
 d'une coupure ; au-delà de 32 alertes en attente sur un lien ; les trois envois perdus. Sur un lien
 à crédit, un renvoi attend le crédit et les données `Flash` et `Immediate`.
 
-**Ce que le renvoi coûte (D-272, simulé).**
+**Ce que le renvoi coûte (D-272).** Mémoire calculée, le reste simulé.
 - **Mémoire** : 80 o par alerte en attente, soit au pire 2 560 o par lien (32 alertes), hors réserve
   de la liste.
 - **Lien lent sans crédit** : les renvois d'une rafale partent d'un bloc, devant les `Routine`
