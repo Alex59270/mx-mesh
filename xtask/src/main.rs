@@ -5,7 +5,8 @@
 //! `status` et `set-tier` le niveau de risque de la
 //! branche, `stamp-ci`, `stamp-review` et `review-pack` les tampons et le paquet de relecture,
 //! et `claim` la prise d'issue via `gh`, et `mutated-packages [--diff]` la liste des crates mutés
-//! (avec `--diff`, sur le diff d'une PR). Il n'appartient ni au cœur ni à l'architecture
+//! (avec `--diff`, sur le diff d'une PR), et `licences --target <cible> --out <fichier>` les textes
+//! de licence de ce que `mx-node` lie. Il n'appartient ni au cœur ni à l'architecture
 //! et n'est la dépendance d'aucun crate.
 #![forbid(unsafe_code)]
 
@@ -17,6 +18,7 @@ mod docs;
 mod gate;
 mod guard_hook;
 mod hygiene;
+mod licences;
 mod metadata;
 mod project_status;
 mod review;
@@ -38,6 +40,8 @@ const USAGE: &str = "usage : cargo run -p xtask -- check-deps \
                      cargo run -p xtask -- check-hygiene \
                      [--manifest-path <Cargo.toml>] [--require-core]\n       \
                      cargo run -p xtask -- check-docs [--root <répertoire>]\n       \
+                     cargo run -p xtask -- licences --target <cible> --out <fichier> \
+                     [--manifest-path <Cargo.toml>]\n       \
                      cargo run -p xtask -- guard-hook\n       \
                      cargo run -p xtask -- status\n       \
                      cargo run -p xtask -- set-tier <low|med|high>\n       \
@@ -57,6 +61,7 @@ enum Command {
     CheckCoreLints,
     CheckHygiene,
     CheckDocs,
+    Licences,
     GuardHook,
     Status,
     SetTier(Tier),
@@ -78,6 +83,7 @@ impl Command {
             Self::CheckCoreLints => "check-core-lints",
             Self::CheckHygiene => "check-hygiene",
             Self::CheckDocs => "check-docs",
+            Self::Licences => "licences",
             Self::GuardHook => "guard-hook",
             Self::Status => "status",
             Self::SetTier(_) => "set-tier",
@@ -105,6 +111,12 @@ struct Options {
     verdict: Option<VerdictArgs>,
     project_input: Option<String>,
     sessions: Vec<String>,
+    licences: Option<LicencesArgs>,
+}
+
+struct LicencesArgs {
+    target: String,
+    out: PathBuf,
 }
 
 struct VerdictArgs {
@@ -152,6 +164,7 @@ fn standalone(command: Command, valid: bool) -> Option<Options> {
         verdict: None,
         project_input: None,
         sessions: Vec::new(),
+        licences: None,
     })
 }
 
@@ -172,6 +185,24 @@ fn parse(args: &[&str]) -> Option<Options> {
             return Some(Options {
                 docs_root,
                 ..standalone(Command::CheckDocs, true)?
+            });
+        }
+        "licences" => {
+            let ["--target", target, "--out", out, tail @ ..] = rest else {
+                return None;
+            };
+            let manifest = match tail {
+                [] => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"),
+                ["--manifest-path", path] => PathBuf::from(path),
+                _ => return None,
+            };
+            return Some(Options {
+                manifest,
+                licences: Some(LicencesArgs {
+                    target: (*target).to_owned(),
+                    out: PathBuf::from(out),
+                }),
+                ..standalone(Command::Licences, true)?
             });
         }
         "guard-hook" => return standalone(Command::GuardHook, rest.is_empty()),
@@ -259,6 +290,7 @@ fn parse(args: &[&str]) -> Option<Options> {
         verdict: None,
         project_input: None,
         sessions: Vec::new(),
+        licences: None,
     })
 }
 
@@ -316,11 +348,16 @@ fn main() -> ExitCode {
     let name = options.command.name();
     let checked = match options.command {
         Command::CheckDocs => docs::check(&options.docs_root),
+        Command::Licences => match &options.licences {
+            Some(args) => licences::write(&options.manifest, &args.target, &args.out),
+            None => Err(USAGE.to_owned()),
+        },
         _ => Workspace::load(&options.manifest).and_then(|workspace| match options.command {
             Command::CheckDeps => rules::check(&workspace, options.require_core),
             Command::CheckCoreLints => core_lints::check(&workspace, options.require_core),
             Command::CheckHygiene => hygiene::check(&workspace, options.require_core),
             Command::CheckDocs
+            | Command::Licences
             | Command::GuardHook
             | Command::Status
             | Command::SetTier(_)
