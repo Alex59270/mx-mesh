@@ -98,7 +98,7 @@ fn a_closed_link_empties_the_inner_link_a_bounded_number_of_frames_per_call() {
 }
 
 #[test]
-fn closing_forgets_that_there_was_more_to_read() {
+fn closing_keeps_saying_there_is_more_to_read_while_frames_wait() {
     let mut net = Net::opened();
     for _ in 0..=MAX_DISCARDS_PER_POLL {
         net.deliver(0, &[0]);
@@ -106,7 +106,8 @@ fn closing_forgets_that_there_was_more_to_read() {
     assert_eq!(net.sides[0].link.poll_recv(), None);
     assert!(net.sides[0].link.more_to_read());
     close(&mut net, 0);
-    assert!(!net.sides[0].link.more_to_read());
+    assert!(net.sides[0].link.more_to_read());
+    assert_eq!(net.sides[0].pipe.0.borrow().incoming.len(), 1);
 }
 
 /// Les deux liens arrêtés au cours d'une ouverture demandée par le plus petit `NodeId`, après
@@ -305,7 +306,10 @@ fn a_reopening_without_a_closing_and_an_unknown_neighbor_change_nothing() {
     assert_eq!(net.sides[0].events, []);
     assert_eq!(net.send(0, VALUE), Ok(()));
     close(&mut net, 0);
+    net.take(0);
     SessionTransport::reopen(&mut net.sides[0].link, &id(0));
+    poll(&mut net.sides[0], net.now);
+    assert_eq!(net.take(0), Vec::<Vec<u8>>::new());
     assert_eq!(net.send(0, VALUE), Err(TransportError::Unreachable));
     assert_eq!(
         net.sides[0].link.send(&Destination::Broadcast, frame()),

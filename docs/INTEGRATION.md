@@ -677,15 +677,17 @@ let node = NodeBuilder::new(config)
   rien. `ExternalLink`, `AeadPskLink`, `XChaChaPskLink` et `NoiseLink` le font ; le lien interne
   doit l'implémenter lui aussi, `PacedTransport::released` ne suffit pas. Sous la façade, ne
   rappelez pas `release` vous-même : les deux vident le même compteur.
-- **Rouvrir un lien perd le compte des octets en vol.** `AeadPskLink`, `XChaChaPskLink` et
-  `NoiseLink` demandent à l'hôte de les rouvrir quand leurs compteurs sont épuisés. Sous la façade,
-  qui possède le transport, seul un type à vous qui l'enveloppe peut le faire, et le lien neuf
-  n'annonce rien de ce qui avait été remis à l'ancien. Ce crédit ne revient pas seul, et les pertes
-  s'ajoutent d'une réouverture à l'autre : quand il reste moins d'un budget de trame, les files de
-  ce voisin ne partent plus, alertes comprises, sans erreur. `link_restored` ne rend pas le crédit.
-  **Après chaque réouverture, votre type annonce une fois, par `poll_released`,
+- **Remplacer un lien par un neuf perd le compte des octets en vol.** `AeadPskLink` et
+  `XChaChaPskLink` demandent à l'hôte de les rouvrir quand leurs compteurs sont épuisés. Sous la
+  façade, qui possède le transport, seul un type à vous qui l'enveloppe peut le faire, et le lien
+  neuf n'annonce rien de ce qui avait été remis à l'ancien. Ce crédit ne revient pas seul, et les
+  pertes s'ajoutent d'une réouverture à l'autre : quand il reste moins d'un budget de trame, les
+  files de ce voisin ne partent plus, alertes comprises, sans erreur. `link_restored` ne rend pas le
+  crédit. **Après chaque réouverture, votre type annonce une fois, par `poll_released`,
   `ReleasedBytes(usize::MAX)` pour ce voisin** : le moteur plafonne le crédit à son maximum. Ce qui
   attend encore dans le lien interne peut alors s'ajouter à un crédit plein.
+  `NoiseLink` épuisé se rouvre sans lien neuf, par `SessionTransport::close` puis `reopen` : quand
+  `poll_released` sert, comme sous la façade, le compte est gardé et il n'y a rien à annoncer.
 - `next_deadline` n'annonce pas le retour du crédit : appelez `step` à période courte (10 à 100 ms).
 - À `shutdown`, ce que le crédit retient n'est pas émis, alertes comprises.
 
@@ -1743,8 +1745,9 @@ qui n'appelle plus le lien sans le détruire les garde.
 
 **Le port donne à l'hôte le moyen de fermer le lien d'un voisin** (`SessionTransport::close`, puis
 `reopen`, D-276) : l'hôte remet alors lui-même `LinkDown` à son moteur, aucun événement ne le
-disant. Tant que le lien est fermé, continuez d'appeler `poll_recv` jusqu'à ce que `more_to_read`
-soit faux, sinon ce qui attend dans le lien interne est lu après `reopen`.
+disant. Lien fermé, gardez la même boucle bornée à chaque tour, avec au moins un appel de
+`poll_recv` : ce qui attend dans le lien interne et n'est pas encore jeté est lu après `reopen`. La
+fermeture ne survit pas à un redémarrage : fermez de nouveau le lien avant son premier `poll`.
 
 **Limites** :
 

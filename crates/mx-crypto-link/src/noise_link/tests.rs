@@ -292,6 +292,19 @@ fn an_announced_credit_is_not_forgotten_by_a_closing() {
 }
 
 #[test]
+fn a_second_closing_keeps_what_was_refused_since_the_first() {
+    let [mut a, _] = opened();
+    a.credit = Credit::default();
+    a.close(&id(2));
+    assert_eq!(
+        a.send(&Destination::Peer(id(2)), mx()),
+        Err(TransportError::Unreachable)
+    );
+    a.close(&id(2));
+    assert_eq!(a.credit.release(0), 2);
+}
+
+#[test]
 fn a_reopening_restarts_a_link_with_exhausted_counters() {
     let [mut a, mut b] = opened();
     a.handshake.keys().unwrap().set_next_counter(u64::MAX);

@@ -874,7 +874,11 @@ pub trait SessionTransport: Transport {
     /// à son moteur. Le voisin n'est pas prévenu. Ce qui était déjà remis au lien de dessous peut
     /// encore partir.
     ///
-    /// Sans effet pour un voisin inconnu ou un lien déjà fermé.
+    /// [`Transport::send`] vers ce voisin rend alors [`TransportError::Unreachable`] ;
+    /// [`TransportError::Closed`] reste le propre d'un lien épuisé, que l'hôte rouvre. La
+    /// fermeture ne survit pas à un redémarrage : un lien construit de nouveau n'est pas fermé.
+    ///
+    /// Sans effet, et sans le dire, pour un voisin inconnu ; sans effet pour un lien déjà fermé.
     fn close(&mut self, peer: &NodeId);
 
     /// Rouvre un lien fermé par [`close`](Self::close) : la poignée de main repart au

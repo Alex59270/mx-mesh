@@ -562,7 +562,6 @@ impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
         self.handshake.reset();
         self.events.clear();
         self.held = None;
-        self.more = false;
         self.exhausted = false;
         // L'hôte remet `LinkDown` à son moteur, dont le crédit repartira au maximum.
         if !self.announcing {
