@@ -67,16 +67,15 @@ impl Repeats {
 
     /// Note la sortie de `body` de la file de `link`, s'il est celui d'une alerte suivie.
     pub(super) fn note_sent(&mut self, link: LinkId, monotonic: Millis, body: &[u8]) {
-        if self.pending.is_empty() {
-            return;
-        }
-        let sent = QueuedBody::of(body);
-        let Some((at, held)) = self
-            .pending
-            .iter_mut()
-            .enumerate()
-            .find(|(_, held)| held.link == link && held.queued.as_ref() == Some(&sent))
-        else {
+        // Le condensé n'est calculé que pour un corps de la bonne longueur sur ce lien.
+        let mut sent = None;
+        let Some((at, held)) = self.pending.iter_mut().enumerate().find(|(_, held)| {
+            held.link == link
+                && held.queued.as_ref().is_some_and(|queued| {
+                    queued.len == body.len()
+                        && queued == sent.get_or_insert_with(|| QueuedBody::of(body))
+                })
+        }) else {
             return;
         };
         held.queued = None;
@@ -106,8 +105,9 @@ impl<
     /// l'attente du lien, comme le couper.
     ///
     /// Aucun accusé n'est attendu : l'envoi ne dit pas que le voisin a reçu. Un renvoi ne part
-    /// qu'avec du crédit et quand la file du lien ne tient plus de `Flash` ni d'`Immediate`, un
-    /// seul à la fois. Rien ne signale un renvoi abandonné : alerte remplacée par une version
+    /// qu'avec du crédit, quand aucune donnée `Flash` ni `Immediate` n'attend et que la réserve
+    /// `Routine` n'a rien à prendre, un seul à la fois. Une alerte que la file écarte (budget
+    /// abaissé) garde sa place jusqu'à ce que la file se vide. Rien ne signale un renvoi abandonné : alerte remplacée par une version
     /// plus récente du même objet, révoquée, interdite, bloquée, renvoyée par la garde à ce
     /// voisin, trop grosse pour le budget du lien, ou journal illisible. Au-delà de 32 alertes en
     /// attente sur un lien, la suivante n'est pas renvoyée et
@@ -180,12 +180,8 @@ impl<
     fn repeatable(&mut self, link: LinkId, id: &OpId) -> Option<VerifiedOp> {
         let held = self.relayable(id).ok()??;
         let op = held.op();
-        let current = if op.class() == DataClass::Obs {
-            let latest = self.store.latest_obs(op.id()).ok()?;
-            latest.is_some_and(|latest| latest.id() == *id)
-        } else {
-            self.store.heads(op.id()).ok()?.contains(id)
-        };
+        // Le journal ne garde pas une `obs` remplacée : `relayable` ne la rend plus.
+        let current = op.class() == DataClass::Obs || self.store.heads(op.id()).ok()?.contains(id);
         let guarded = op.author() == self.signer.public_key()
             && !self.custody.is_retransmit_stopped(id)
             && self
@@ -195,8 +191,9 @@ impl<
         (current && !guarded).then_some(held)
     }
 
-    /// Met en file sur `link` un renvoi dû, s'il n'y en a pas déjà un et qu'aucune
-    /// donnée `Flash` ou `Immediate` n'y attend. L'appelant vérifie le crédit.
+    /// Met en file sur `link` un renvoi dû, seulement s'il part dans la trame suivante : aucune
+    /// donnée `Flash` ou `Immediate` n'attend et la réserve `Routine` n'a rien à prendre. Rien
+    /// d'écrit ensuite ne se trouve derrière lui. L'appelant vérifie le crédit.
     #[inline(never)]
     pub(super) fn release_repeat(&mut self, link: LinkId) {
         if self.repeat_must_wait(link) {
@@ -219,12 +216,10 @@ impl<
                 let body = encode_reply_body(&held.to_envelope(), budget)?;
                 Some((op_meta(&held, body.len()), body))
             });
-            let Some((mut meta, body)) = resend else {
+            let Some((meta, body)) = resend else {
                 self.repeats.pending.swap_remove(at);
                 continue;
             };
-            // Après les `Immediate` qui arriveraient pendant qu'il attend.
-            meta.priority = Priority::Immediate;
             if let Some(held) = self.repeats.pending.get_mut(at) {
                 held.queued = Some(QueuedBody::of(&body));
             }
@@ -234,7 +229,6 @@ impl<
     }
 
     fn repeat_must_wait(&self, link: LinkId) -> bool {
-        // Un renvoi encore en file est `Immediate` pour l'ordonnanceur : `holds_urgent` le voit.
         self.registry_syncs.contains_key(&link)
             || self
                 .schedulers
@@ -246,14 +240,14 @@ impl<
                 .is_some_and(|queue| queue.has_urgent())
     }
 
-    /// Échéance du prochain renvoi, en temps physique. Un lien sans crédit ou en amorçage n'en a
-    /// pas : son renvoi part avec ce qui le débloque.
+    /// Échéance du prochain renvoi, en temps physique. Un lien sans crédit n'en a pas : son renvoi
+    /// part avec ce qui le débloque.
     pub(super) fn next_repeat(&self) -> Option<UnixMillis> {
         let due = self
             .repeats
             .pending
             .iter()
-            .filter(|held| self.has_credit(held.link) && !self.bootstraps.contains_key(&held.link))
+            .filter(|held| self.has_credit(held.link))
             .filter_map(Pending::due)
             .min()?;
         let wait = due.0.saturating_sub(self.guard.monotonic().0);

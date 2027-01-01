@@ -670,7 +670,8 @@ pub trait Scheduler {
     /// compteur des éléments ainsi écartés. Un budget nul rend `None` sans rien écarter.
     fn next_frame(&mut self, budget_bytes: usize) -> Option<Frame>;
 
-    /// Vrai tant qu'un élément `Flash` ou `Immediate` attend en file.
+    /// Vrai tant qu'un `Immediate` mis en file maintenant ne partirait pas dans la trame
+    /// suivante : un `Flash` ou un `Immediate` attend, ou cette trame est due à une `Routine`.
     #[must_use]
     fn holds_urgent(&self) -> bool;
 }
