@@ -1,8 +1,9 @@
 # mx-node
 
-Programme d'un nœud mx relié à un serveur TAK ou, en mode texte, à un programme. Il lit un fichier de configuration, le juge avec
-les clés et les droits qu'il désigne, crée les fichiers d'un essai de deux à cinq nœuds en chaîne et, sous Linux,
-lance le nœud : un lien par voisin, journal, serveur TAK ou lignes JSON, jusqu'à un arrêt demandé.
+Programme d'un nœud mx relié à un serveur TAK ou, en mode texte, à un programme. Il lit un fichier
+de configuration, le juge avec les clés et les droits qu'il désigne, crée les fichiers d'un essai de
+deux à cinq nœuds en chaîne et, sous Linux, lance le nœud : un lien par voisin, journal, serveur TAK
+ou lignes JSON, jusqu'à un arrêt demandé.
 
 ## Limites, à lire avant de s'en servir
 
@@ -50,9 +51,9 @@ target/release/mx-node run a/node.toml    # reste au premier plan
 ```
 
 Un chemin qui commence par `~` n'est pas développé dans la configuration. Hors les lignes JSON du
-mode texte, tout est écrit sur la sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec ses seuls voisins ; puis les lignes d'état et les avis du nœud (« Lire
-l'état »).
+mode texte, tout est écrit sur la sortie d'erreur : « nœud lancé » donne la clé publique et la
+taille de trame ; sans `--json` ni section `[tak]`, le nœud le dit et tourne avec ses seuls
+voisins ; puis les lignes d'état et les avis du nœud (« Lire l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
 lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Il sort
@@ -123,8 +124,8 @@ Limites :
 - L'arrêt dure au plus 5 s pour les demandes prises, puis 5 s pour les lignes restantes, et 1 s de
   plus si la sortie d'erreur est bloquée : `docker stop` tue par défaut à 10 s (relever avec `-t`),
   systemd attend 90 s.
-- `written` dit l'écriture acceptée ici, ni envoyée ni reçue ailleurs. `durable` est faux pour une `obs` non
-  `flash`.
+- `written` dit l'écriture acceptée ici, ni envoyée ni reçue ailleurs. `durable` est faux pour une
+  `obs` non `flash`.
 - Une écriture identique à la précédente, encore sans réponse, attend un pas.
 - Sortie non lue : la dernière valeur de chaque nom, 16 Mio, puis une ligne `lost`.
 - `state` : valeur simple seulement.
@@ -435,7 +436,7 @@ refusée.
 | Réglage | Sens |
 |---|---|
 | `journal` | fichier du journal, dans un dossier existant ; ni créé ni lu par `check`. Ne pas créer de fichier vide à sa place |
-| `rights` | fichier des droits ; le nœud doit y être enrôlé et pouvoir écrire sous `<cell>/obs/cot` |
+| `rights` | fichier des droits ; le nœud doit y être enrôlé et, sans `--json`, pouvoir écrire sous `<cell>/obs/cot` |
 | `matrix.node.identity` | clé du nœud |
 | `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
 | `matrix.transport.resend_min_ms` | plus court délai avant le renvoi d'une requête de réconciliation, de 100 à 120 000 ms. Sans lui, 500 |
