@@ -1876,8 +1876,8 @@ restent `enabled: false` par défaut).
 - **Disque plein** : en marche, le nœud s'arrête (§7, « Panne du stockage »). Au démarrage,
   l'ouverture peut échouer par `RedbOpenError::Io` ou `Redb`, `is_damaged()` faux : rendez de la
   place, puis recommencez. Ne remettez pas le journal à zéro pour cela.
-- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et mx
-  n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
+- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et la
+  brique n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
   périodiquement :
   - le nombre d'opérations, `node.store().len()` (`RedbStore` comme `MemStore`) ;
   - la taille du fichier, `node.store().file_size()` (`RedbStore` seulement) : `redb` la fait
@@ -1894,6 +1894,14 @@ restent `enabled: false` par défaut).
   que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
   taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
   de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
+
+  Le programme `mx-node` fait cette surveillance pour lui-même, sous Linux, au démarrage puis toutes
+  les 10 s, et écrit un avis sur sa sortie d'erreur sans rien refuser ni effacer : place libre sous
+  le plus grand de 64 Mio et de la taille du journal ; mémoire disponible sous le plus grand de 128
+  Mio et d'un dixième du total ; 1,5 Ko par opération au-delà de la moitié de la mémoire totale
+  (risque au redémarrage). Seuils **supposés**, à vérifier sur carte. L'avis ne voit ni une limite
+  de conteneur ou de service (cgroup), ni des inodes épuisés, ni une carte SD en fin de vie, ni une
+  montée plus rapide que 10 s (`crates/mx-node/README.md`, « Avant d'être plein »).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.

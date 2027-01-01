@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use matrix::mx_core::UnixMillis;
 use matrix::ports::StoreError;
 use mx_adapter_cot::CotClient;
-use mx_store_redb::{RedbOpenError, ResetReport};
+use mx_store_redb::{RedbOpenError, RedbStore, ResetReport};
 
 use crate::cause::Cause;
 use crate::clock::wall_time;
+use crate::headroom::{Headroom, SystemMachine};
 use crate::link::link_name;
 use crate::report::Report;
-use crate::run::{run, Host, Paths, RunError};
+use crate::run::{run_with_headroom, Host, Paths, RunError};
 use crate::status::{Status, Watched};
 use crate::{AssembleError, Config, ConfigError, LinkError, LinkRank};
 
@@ -221,12 +222,14 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
             client.stop();
         }
     };
-    run(
+    let mut headroom = Headroom::new(SystemMachine, RedbStore::len);
+    run_with_headroom(
         &mut assembled,
         stop_client,
         &paths,
         host,
         &mut status,
+        Some(&mut headroom),
         report,
     )?;
     Ok(())
@@ -246,7 +249,6 @@ mod tests {
     use std::io;
 
     use matrix::mx_core::PublicKey;
-    use mx_store_redb::RedbStore;
 
     use super::*;
 
