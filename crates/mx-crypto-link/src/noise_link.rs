@@ -452,10 +452,10 @@ impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
         (bytes > 0).then_some((self.neighbor, ReleasedBytes(bytes)))
     }
 
-    /// `Unreachable` sans session de lien établie, lien fermé compris, sans rien mettre en file. `Closed` une fois les
-    /// compteurs de la session de lien épuisés : le lien n'émet ni ne lit plus rien, et l'hôte le
-    /// ferme puis le rouvre. Un lien ainsi épuisé garde ses clés jusqu'à sa fermeture ou sa
-    /// destruction.
+    /// `Unreachable` sans session de lien établie, lien fermé compris, sans rien mettre en file.
+    /// `Closed` une fois les compteurs de la session de lien épuisés : le lien n'émet ni ne lit
+    /// plus rien, et l'hôte le ferme puis le rouvre. Un lien ainsi épuisé garde ses clés jusqu'à
+    /// sa fermeture ou sa destruction.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         let (len, max) = (frame.bytes.len(), self.budget.0);
         let refusal = if self.exhausted {
@@ -483,7 +483,8 @@ impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
 
     /// Ne reçoit pas l'heure : les trames sont datées du dernier [`NoiseLink::poll`], et rien
     /// n'est lu avant le premier. Un lien fermé lit et jette tout, [`MAX_DISCARDS_PER_POLL`]
-    /// trames au plus par appel, sans les compter dans [`LinkStats`]. Un message de poignée de main au plus est traité par appel.
+    /// trames au plus par appel, sans les compter dans [`LinkStats`]. Un message de poignée de
+    /// main au plus est traité par appel.
     ///
     /// `None` : rien à rendre maintenant. Le lien interne est vide ; un événement attend d'être
     /// retiré, et rien n'est alors lu, le lien interne gardant les trames dans la limite de sa
