@@ -118,3 +118,17 @@ fn dropping_the_link_erases_every_key() {
     drop(b);
     assert_eq!(held(), Vec::<[u8; 32]>::new());
 }
+
+#[test]
+fn resetting_erases_the_current_replaced_and_unconfirmed_keys() {
+    let (mut a, mut b) = pair();
+    complete(&mut a, &mut b, Millis(0));
+    complete(&mut a, &mut b, Millis(DAY));
+    let message1 = sent(a.poll(Millis(2 * DAY)).unwrap());
+    let message2 = sent(b.receive(Millis(2 * DAY), &message1).unwrap());
+    sent(a.receive(Millis(2 * DAY), &message2).unwrap());
+    drop(b);
+    assert!(!held().is_empty());
+    a.reset();
+    assert_eq!(held(), Vec::<[u8; 32]>::new());
+}
