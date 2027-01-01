@@ -227,8 +227,7 @@ impl Found {
     }
 
     fn instant(&self, attribute: Attribute) -> Result<UnixMillis, EventError> {
-        unix_millis(self.required(attribute)?)
-            .ok_or(EventError::Invalid(attribute))
+        unix_millis(self.required(attribute)?).ok_or(EventError::Invalid(attribute))
     }
 
     /// Degrés ×10⁷, de `-max` à `max` avant arrondi.

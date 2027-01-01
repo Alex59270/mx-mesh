@@ -58,7 +58,9 @@ pub enum RevokeError {
     Rights(#[from] RightsError),
     #[error("{path:?} ne contient pas une clé d'administration de 32 octets")]
     KeyLength { path: PathBuf },
-    #[error("la clé de {path:?} n'est pas une clé d'administration de ces droits : rien n'est signé")]
+    #[error(
+        "la clé de {path:?} n'est pas une clé d'administration de ces droits : rien n'est signé"
+    )]
     NotOurKey { path: PathBuf },
     #[error("clé publique visée : 64 chiffres hexadécimaux en minuscules attendus")]
     Target,
@@ -72,13 +74,15 @@ pub enum RevokeError {
     #[error("{path:?} et {other:?} sont le même fichier : rien n'est écrit")]
     SameFile { path: PathBuf, other: PathBuf },
     #[error(
-        "{path:?} porte déjà l'exclusion de {} à la date {} : signer la même clé à la même date \
-         exactement ; rien n'est ajouté",
+        "{path:?} : opération {rank} : {} ; le fichier porte l'exclusion de {} à la date {} : \
+         signer la même clé à la même date exactement ; rien n'est ajouté",
+        LineFault::OtherTarget,
         hex::encode(&.target.0),
         readable(millis(*.horizon))
     )]
     OtherRequest {
         path: PathBuf,
+        rank: OperationRank,
         target: PublicKey,
         horizon: Hlc,
     },
@@ -314,6 +318,7 @@ fn appended(
                     match checked(&path, rights, before.unwrap_or_default()) {
                         Ok(first) => RevokeError::OtherRequest {
                             path,
+                            rank,
                             target: first.target,
                             horizon: first.horizon,
                         },
@@ -469,8 +474,8 @@ pub fn prepare_revocation(
     let stamp = |at: UnixMillis| Hlc::from_raw(at.0.saturating_mul(1 << COUNTER_BITS));
     // Toutes les écritures de la milliseconde demandée restent sous l'horizon.
     let horizon = Hlc::from_raw(stamp(date).to_raw() | ((1 << COUNTER_BITS) - 1));
-    let (entity, payload) = mx_registry::revocation(rights.theatre(), &target, horizon)
-        .map_err(RevokeError::Build)?;
+    let (entity, payload) =
+        mx_registry::revocation(rights.theatre(), &target, horizon).map_err(RevokeError::Build)?;
     let op = Operation::new(
         entity,
         Vec::new(),
@@ -577,7 +582,7 @@ impl core::fmt::Display for PreparedRevocation {
              - la machine reçoit toujours tant que son lien et la clé partagée ne changent pas ;\n\
              - qui détient sa clé peut dater ses écritures d'avant l'exclusion : choisir la date \
              du dernier contact sûr ;\n\
-             - elle est garantie hors partition simultanée seulement."
+             - révocation garantie hors partition simultanée."
         )?;
         if self.written {
             write!(f, "Signature écrite dans {file:?}.")

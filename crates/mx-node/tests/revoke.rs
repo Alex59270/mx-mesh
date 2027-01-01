@@ -141,7 +141,7 @@ fn preparing_shows_everything_and_writes_nothing() {
         "puis relancer chaque nœud".to_owned(),
         "reçoit toujours".to_owned(),
         "dernier contact sûr".to_owned(),
-        "hors partition simultanée".to_owned(),
+        "révocation garantie hors partition simultanée".to_owned(),
         "Rien n'est écrit sans `--sign`".to_owned(),
     ] {
         assert!(said.contains(&expected), "{expected} : {said}");
@@ -156,7 +156,10 @@ fn the_effect_comes_from_the_registry() {
         let content = mx_registry::revocation("t1", &key(ADMIN), Hlc::from_raw(2_000));
         signed(content.expect("révocation"), &signer(by))
     };
-    let trial = Trial::with(&[ADMIN, SECOND, THIRD], &[excluded(SECOND), excluded(THIRD)]);
+    let trial = Trial::with(
+        &[ADMIN, SECOND, THIRD],
+        &[excluded(SECOND), excluded(THIRD)],
+    );
     trial.sign(ADMIN);
     let said = trial.sign(SECOND);
     assert!(said.contains("signatures        : 2\n"), "{said}");
@@ -176,7 +179,10 @@ fn a_target_already_excluded_shows_the_date_of_the_registry() {
     let earlier = signed(earlier.expect("révocation"), &signer(ADMIN));
     let trial = Trial::with(&[ADMIN], &[earlier]);
     let said = trial.sign(ADMIN);
-    assert!(said.contains(&format!("date demandée     : {DATE}")), "{said}");
+    assert!(
+        said.contains(&format!("date demandée     : {DATE}")),
+        "{said}"
+    );
     let from = format!("{EXCLUDED}2026-12-01T00:00:00Z");
     assert!(said.contains(&from), "{said}");
 }
@@ -226,10 +232,17 @@ fn a_wrong_key_or_target_is_refused() {
     let node = key(NODE_A);
     secret(&trial.path("e0.key"), &seed(0xe0));
     let said = refused(&trial, 0xe0, &node, DATE, "lost.toml");
-    assert!(said.contains("n'est pas une clé d'administration"), "{said}");
+    assert!(
+        said.contains("n'est pas une clé d'administration"),
+        "{said}"
+    );
+    assert!(said.ends_with("rien n'est signé"), "{said}");
     for target in [key(0xe1), key(SECOND)] {
         let said = refused(&trial, ADMIN, &target, DATE, "lost.toml");
-        assert!(said.contains("enrôlée dans les droits : rien n'est signé"), "{said}");
+        assert!(
+            said.contains("enrôlée dans les droits : rien n'est signé"),
+            "{said}"
+        );
     }
     secret(&trial.path("e2.key"), b"trop court");
     let said = refused(&trial, 0xe2, &node, DATE, "lost.toml");
@@ -290,7 +303,9 @@ fn a_file_that_is_an_input_is_refused() {
         date: DATE,
         file: &trial.path("lost.toml"),
     };
-    let said = prepare_revocation(&request, NOW).expect_err("refus").to_string();
+    let said = prepare_revocation(&request, NOW)
+        .expect_err("refus")
+        .to_string();
     assert!(said.contains("sont le même fichier"), "{said}");
 }
 
@@ -363,7 +378,10 @@ fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
     assert!(shown.stdout.is_empty());
     let shown = String::from_utf8(shown.stderr).expect("UTF-8");
     assert!(shown.contains(EXCLUDED), "{shown}");
-    assert!(shown.contains("relancer la même commande avec `--sign`"), "{shown}");
+    assert!(
+        shown.contains("relancer la même commande avec `--sign`"),
+        "{shown}"
+    );
     assert_eq!(trial.names(), before);
 
     assert_eq!(program(&trial, &["--force"]).status.code(), Some(2));
@@ -380,7 +398,12 @@ fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
 
     let written = std::fs::read(trial.path("lost.toml")).expect("fichier");
     let seed = seed(ADMIN);
-    for text in [shown.as_bytes(), said.as_bytes(), refused.as_bytes(), &written] {
+    for text in [
+        shown.as_bytes(),
+        said.as_bytes(),
+        refused.as_bytes(),
+        &written,
+    ] {
         for secret in [seed.to_vec(), hex(&seed).into_bytes()] {
             assert!(!text.windows(secret.len()).any(|part| part == secret));
         }
