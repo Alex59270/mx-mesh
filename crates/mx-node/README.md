@@ -118,6 +118,8 @@ Limites :
   lignes encore dans le tube, et celle lue pendant l'arrêt, restent sans réponse : les refaire sous
   le même nom. Après une panne du stockage, les demandes prises sont refusées `storage` ; les lignes
   encore dans le tube peuvent n'avoir aucune réponse.
+- Une demande prise que l'arrêt n'a pas pu faire à temps est refusée `stopping` : la refaire à la
+  relance. `internal` désigne une faute de mx.
 - L'arrêt dure au plus 5 s pour les demandes prises, puis 5 s pour les lignes restantes, et 1 s de
   plus si la sortie d'erreur est bloquée : `docker stop` tue par défaut à 10 s (relever avec `-t`),
   systemd attend 90 s.
