@@ -4902,7 +4902,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200, D-267, D-270 et D-272
+  précise D-144 ; amendée par D-200, D-267, D-270, D-272 et D-278
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -5078,7 +5078,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-200 : une seule `05` par lien et par période, et trois envois de `_mx` avant d'espacer
 
-- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195 ; amendée par D-267
+- **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-195 ; amendée par D-267 ;
+  amendée par D-278
 - **Contexte** : la première version de D-195 (#453, `9a218ca`) doublait l'attente dès le premier
   envoi de `_mx` et laissait passer, par sens et par période, une annonce `05` et une réponse.
   Mesuré : p99 d'une révocation sur 3 sauts à 30 % de perte de 462,6 s ; 70 o au repos par sens et
@@ -7055,3 +7056,24 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   `docs/SECURITE.md`.
 - **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si l'autre
   machine doit être prévenue d'une fermeture.
+
+## D-278 : un renvoi répété du registre part au rythme d'un nœud de classe 0
+
+- **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#704`) ; amende D-195 et D-200
+- **Contexte** : un nœud de classe 0 vérifie 3 signatures d'emblée puis 33 par seconde, et garde 16
+  trames en attente. Un registre de quelques dizaines d'opérations envoyé d'un trait déborde cette
+  file, et ce sont toujours les mêmes opérations qui tombent : elles n'arrivaient jamais (simulé).
+- **Décision** : les envois de `_mx` de sortie d'amorçage et le premier renvoi d'un écart partent à
+  pleine vitesse. À partir du deuxième renvoi du même écart, les opérations sont mises en file à 30
+  par seconde, rafale de 3, sans réglage public ; `next_deadline` annonce la suite. L'espacement
+  entre envois ne change pas et se compte toujours depuis la sortie de file du précédent.
+- **Alternatives écartées** : cadencer dès le premier envoi (une alerte `Flash` écrite pendant
+  l'amorçage attend la fin de l'envoi, jusqu'à 6,7 s pour 200 opérations, et 400 opérations entre
+  nœuds ordinaires à 10 Mbit/s passent de 0,1 s à 6 s, simulé) ; cadencer dès le premier renvoi
+  (médiane d'un nœud neuf ramenée à environ 1 min, mais un premier renvoi sur un écart ordinaire
+  serait ralenti).
+- **Conséquences** : un nœud neuf de classe 0 reçoit tout le registre, mais en 3 à 4 minutes de
+  médiane et 22 minutes au pire (simulé) : il attend surtout le premier renvoi, déclenché par sa
+  propre empreinte, qu'il n'émet qu'à sa `sync_period` de 120 s.
+- **On y revient si** : ce délai gêne un déploiement, ou si un voisin plus lent que la classe 0
+  doit recevoir le registre.
