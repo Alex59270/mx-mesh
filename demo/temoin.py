@@ -130,7 +130,7 @@ def client(dossier, nom):
     return contexte(dossier, serveur=False).wrap_socket(brut, server_hostname=nom)
 
 
-def recevoir(liaison, duree, fini=lambda vu: False):
+def recevoir(liaison, duree, fini=lambda vu: False, ferme=lambda: None):
     """Lit pendant `duree` secondes au plus, ou jusqu'à ce que `fini(vu)` soit vrai."""
     flux, vu, limite = Flux(), {}, time.monotonic() + duree
     while (reste := limite - time.monotonic()) > 0 and not fini(vu):
@@ -140,6 +140,7 @@ def recevoir(liaison, duree, fini=lambda vu: False):
         except TimeoutError:
             break
         if not octets:
+            ferme()
             break
         for uid, position in flux.lire(octets):
             if uid not in vu or instant(position.heure) >= instant(vu[uid].heure):
@@ -211,12 +212,11 @@ def main(commande, *args):
         guet = commande == "guetter"
         duree = float(args[0]) if guet else 3
         fini = (lambda vu: not ecarts(attendu, vu)) if guet else (lambda vu: False)
-        limite = time.monotonic() + duree
         with client(dossier, nom) as liaison:
-            vu = recevoir(liaison, duree, fini)
+            # Une lecture écourtée ne conclut ni « jamais » ni un nombre de manquants.
+            ferme = lambda: sys.exit("connexion fermée par le serveur : rien de mesuré")
+            vu = recevoir(liaison, duree, fini, ferme)
         accord = not ecarts(attendu, vu)
-        if not (guet and accord) and time.monotonic() < limite - 1:
-            sys.exit("connexion fermée par le serveur : rien de mesuré")
         if guet:
             print(f"{time.time():.1f}" if accord else "jamais")
         elif args[0] not in vu:

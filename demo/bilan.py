@@ -6,6 +6,8 @@ import sys
 
 CAS = ("S1", "S2", "M")
 ENTIERS = ("tour", "coupure", "m55", "m180", "octets", "octets_liens")
+# Absents des séries d'avant leur relevé : le tableau les dit non mesurés.
+TARDIFS = {"coupure_reelle": float, "emis": int, "emis_liens": int}
 # Seuils fixés avant la mesure : au-delà de la charge (1 min) ou sous la mémoire disponible (Mio),
 # le bloc est à refaire en entier, quel que soit son résultat.
 CHARGE_MAX, MEMOIRE_MIN = 6.0, 4096
@@ -41,9 +43,15 @@ def lire(ligne):
             valeurs[champ] = convertir(champs[champ])
         except (KeyError, ValueError):
             raise Incomplet(f"champ {champ} absent ou illisible : {ligne!r}") from None
-    for champ in ("octets", "octets_liens"):
-        if valeurs[champ] <= 0:
-            raise Incomplet(f"champ {champ} nul : le compteur n'a rien mesuré : {ligne!r}")
+    for champ, convertir in TARDIFS.items():
+        if champ in champs:
+            try:
+                valeurs[champ] = convertir(champs[champ])
+            except ValueError:
+                raise Incomplet(f"champ {champ} illisible : {ligne!r}") from None
+    for champ in ("octets", "octets_liens", *TARDIFS):
+        if valeurs.get(champ, 1) <= 0:
+            raise Incomplet(f"champ {champ} nul : rien n'a été mesuré : {ligne!r}")
     return valeurs
 
 
@@ -68,14 +76,29 @@ def bilan(lignes, voulus):
     for cas, les_siens in par_cas.items():
         if voulus < 1 or len(les_siens) != voulus:
             raise Incomplet(f"{cas} : {len(les_siens)} passages sur {voulus}")
+    for champ in TARDIFS:
+        if 0 < sum(champ in p for p in passages) < len(passages):
+            raise Incomplet(f"champ {champ} absent d'une partie des passages")
+
+    def octets(champ):
+        return lambda p: mesure([x[champ] for x in p], "{:.0f}") if champ in p[0] else "non mesuré"
+
+    def coupure(p):
+        reelle = "coupure_reelle" in p[0]
+        vue = mesure([x["coupure_reelle"] for x in p], "{:.1f}") if reelle else "non mesurée"
+        return f"{vue} ; {mesure([x['coupure'] for x in p])}"
+
     rangs = (
         ("Passages", lambda p: str(len(p))),
+        ("Coupure réelle ; demandée (s)", coupure),
         ("Manquants 55 s après le retour", lambda p: mesure([x["m55"] for x in p])),
         ("Manquants 180 s après le retour", lambda p: mesure([x["m180"] for x in p])),
         ("Retour à un état commun", retour),
         ("Repère final", lambda p: f"identique {sum(x['repere'] for x in p)} sur {len(p)}"),
-        ("Octets sur `lien-cd`", lambda p: mesure([x["octets"] for x in p], "{:.0f}")),
-        ("Octets, tous les liens", lambda p: mesure([x["octets_liens"] for x in p], "{:.0f}")),
+        ("Octets émis sur `lien-cd`", octets("emis")),
+        ("Octets passés sur `lien-cd`", octets("octets")),
+        ("Octets émis, tous les liens", octets("emis_liens")),
+        ("Octets passés, tous les liens", octets("octets_liens")),
     )
     texte = ["| Médiane (étendue) | " + " | ".join(CAS) + " |", "|---|" + "---|" * len(CAS)]
     for nom, calcul in rangs:

@@ -6255,17 +6255,23 @@ cas** (`lien-cd`, `10.214.3.0/24`), coupé par `netem` (100 % de pertes aux deux
 |---|---|---|
 | S1, diffusion simple | une passerelle par site envoie à l'autre chaque position, une fois, en datagramme UDP ; aucune mémoire, aucun renvoi | c'est la diffusion de positions CoT sur UDP : ce qui est perdu attend l'envoi suivant de son auteur |
 | S2, relais honnête | un petit relais relié aux deux `taky` en TLS ; il garde la dernière version de chaque objet (heure CoT la plus récente), sonde chaque serveur toutes les 5 s, se reconnecte après 12 s de silence et renvoie à chaque côté ce qui lui manque | c'est ce qu'un intégrateur écrirait : `taky` rend ses objets à la connexion, il suffit de se reconnecter et de fusionner |
-| M, mx | la chaîne `a – b – c – d – e` de la démonstration | l'état actuel du dépôt |
+| M, mx | la chaîne `a – b – c – d – e` de la démonstration | le code du commit mesuré ; `9ae7ba2c` ne contient pas la relance d'alerte de `#720` |
 
 mx traverse trois liens et deux relais d'un `taky` à l'autre, les cas sans mx un seul lien. S1 passe
 en clair et sans authentification ; S2 en TLS ; mx en trames scellées.
 
-Un tour joue les trois cas dans un ordre tiré au hasard, avec la même durée de coupure (90 à 119 s,
-tirée par tour) ; chaque passage part d'une pile neuve. Avant la coupure, un objet de chaque site et
-un repère commun sont posés et l'accord des deux `taky` attendu. Instants comptés depuis la coupure
-: +10 s un objet `a1` sur le site a et `d1` sur le site d ; +20 s le repère modifié sur a ; +30 s le
-même repère modifié sur d (la dernière modification) ; +40 s un objet de chaque site, `r-a` et
-`r-d`, **renvoyés** 60 s après le retour du lien. La fin du passage est 180 s après le retour.
+Un tour joue les trois cas dans un ordre tiré au hasard, avec la même durée de coupure demandée (90
+à 119 s, tirée par tour). La coupure réelle est plus longue de quelques secondes (contrôles faits
+avant le rétablissement) ; chaque passage l'écrit désormais. Chaque passage part d'une pile neuve.
+Avant la coupure, un objet de chaque site et un repère commun sont posés et l'accord des deux `taky`
+attendu. Instants comptés depuis la coupure : +10 s un objet `a1` sur le site a et `d1` sur le site
+d ; +20 s le repère modifié sur a ; +30 s le même repère modifié sur d (la dernière modification) ;
++40 s un objet de chaque site, `r-a` et `r-d`, **renvoyés** 60 s après le retour du lien. La fin du
+passage est 180 s après le retour.
+
+Octets : « passés » sont ceux sortis des interfaces ; « émis » sont ceux présentés à `netem`,
+comptés par un filtre `tc` placé avant lui, au même endroit dans les trois cas (`netem` seul ne
+compte que les paquets qu'il jette).
 
 ### Attendu, écrit avant la première mesure
 
@@ -6284,7 +6290,7 @@ toutes les 5 s), plus haut en comptant ses quatre liens.
 
 ### Mesuré : 6 passages par montage, médiane (étendue)
 
-Mesuré sur conteneurs, une seule machine, ni radio ni terrain.
+Mesuré sur conteneurs, une seule machine, ni radio ni terrain. Code `9ae7ba2c`.
 
 | Mesure | S1 | S2 | M |
 |---|---|---|---|
@@ -6292,13 +6298,23 @@ Mesuré sur conteneurs, une seule machine, ni radio ni terrain.
 | Manquants 180 s après le retour | 3 | 0 | 0 |
 | Retour à un état commun | jamais 6 sur 6 | 1,4 (1,1 à 2,2) s | 39,2 (23,4 à 44,6) s |
 | Repère final identique | 0 sur 6 | 6 sur 6 | 6 sur 6 |
-| Octets sur `lien-cd` | 834 | 37 726 (37 721 à 38 543) | 12 192 (10 678 à 13 582) |
-| Octets, tous les liens | 834 | 37 726 (37 721 à 38 543) | 61 760 (58 888 à 64 599) |
+| Coupure réelle | non relevée | non relevée | non relevée |
+| Octets émis | non mesurés | non mesurés | non mesurés |
+| Octets passés sur `lien-cd` | 834 | 37 726 (37 721 à 38 543) | 12 192 (10 678 à 13 582) |
+| Octets passés, tous les liens | 834 | 37 726 (37 721 à 38 543) | 61 760 (58 888 à 64 599) |
 
-Aucun écart hors des bornes de l'attendu. **mx perd** contre S2 sur le retour (28 fois plus long en
-médiane, à chaque passage) et sur les octets de tous ses liens (1,6 fois) ; il en émet 74 fois plus
-que S1. Sur le seul `lien-cd`, mx émet 3 fois moins que ce relais-ci, réglé à une sonde toutes les 5
-s. Commit `9ae7ba2c`, 3 blocs de 2 tours, aucun écarté : charge 3,51 au plus, mémoire disponible 12
-340 Mio au moins. Sur 6 passages, le p99 est le maximum. **Non établi** : TAK Server et sa
-fédération, la radio, les pertes partielles, d'autres coupures, plus d'objets, un autre réglage de
-S2.
+Aucun écart hors des bornes de l'attendu ; sur les octets, il n'est jugé que sur les octets passés.
+**mx perd** contre S2 sur le retour, plus long à chaque passage (médianes 39,2 s et 1,4 s), et passe
+plus d'octets que lui sur l'ensemble de ses liens. Les octets jetés par `netem` manquent aux octets
+passés : S1 envoie 8 positions par passage et ses 834 o n'en comptent que 2.
+
+3 blocs de 2 tours, aucun écarté ni refait : charge 3,51 au plus, mémoire disponible 12 340 Mio au
+moins. Deux séries antérieures, de 15 passages prévus et lancées avant ces règles, ne sont **pas
+publiées** : la première complète, avec une charge jusqu'à 18,6 ; la seconde arrêtée faute de
+mémoire. Sur 6 passages, le p99 est le maximum.
+
+**Limites.** Personne n'écrit pendant les 60 s qui suivent le retour : la relance sur réception
+(D-260) ne joue donc pas pour mx. Le « jamais » de S1 vient de ce que `a1`, `d1` et le repère ne
+sont pas renvoyés. Le temps de retour ne lit que les deux `taky` ; `b`, `c` et `e` ne sont lus qu'à
+la fin, sur le seul repère. **Non établi** : TAK Server et sa fédération, la radio, les pertes
+partielles, d'autres coupures, plus d'objets, un autre réglage de S2.

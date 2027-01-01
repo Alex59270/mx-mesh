@@ -1,10 +1,16 @@
 """Essais de la comparaison avec et sans mx : relais honnête, bilan et liens des cas sans mx."""
 
+import contextlib
+import io
 import os
+import tempfile
+import time
 import unittest
+from unittest import mock
 
 import bilan
 import passerelle
+import temoin
 import test_demo
 import test_liens
 
@@ -42,8 +48,9 @@ class Memoire(unittest.TestCase):
 
 
 def passage(cas, tour=1, **champs):
-    valeurs = dict(cas=cas, tour=tour, coupure=100, m55=0, m180=0, retour="3.0", repere="oui",
-                   octets=1000, octets_liens=4000, charge_max="2.0", memoire_min=9000)  # fmt: skip
+    valeurs = dict(cas=cas, tour=tour, coupure=100, coupure_reelle="107.0", m55=0, m180=0,
+                   retour="3.0", repere="oui", octets=1000, octets_liens=4000, emis=1500,
+                   emis_liens=4500, charge_max="2.0", memoire_min=9000)  # fmt: skip
     valeurs.update(champs)
     return " ".join(f"{k}={v}" for k, v in valeurs.items() if v is not None)
 
@@ -62,6 +69,21 @@ class Bilan(unittest.TestCase):
         self.assertIn("jamais 1 sur 3", texte)
         self.assertIn("identique 2 sur 3", texte)
 
+    def test_emis_passes_et_coupure_reelle_publies(self):
+        texte, _ = bilan.bilan(serie(2), 2)
+        self.assertIn("| Octets émis sur `lien-cd` | 1500 | 1500 | 1500 |", texte)
+        self.assertIn("| Octets passés sur `lien-cd` | 1000 | 1000 | 1000 |", texte)
+        self.assertIn("| Coupure réelle ; demandée (s) | 107.0 ; 100 |", texte)
+
+    def test_une_serie_d_avant_ces_champs_les_dit_non_mesures(self):
+        anciennes = serie(2, coupure_reelle=None, emis=None, emis_liens=None)
+        texte, code = bilan.bilan(anciennes, 2)
+        self.assertEqual(code, 0)
+        self.assertIn("| Octets émis sur `lien-cd` |" + " non mesuré |" * 3, texte)
+        self.assertIn("| Coupure réelle ; demandée (s) | non mesurée ; 100 |", texte)
+        with self.assertRaisesRegex(bilan.Incomplet, "absent d'une partie"):
+            bilan.bilan(serie(2)[:-1] + anciennes[-1:], 2)
+
     def test_un_cas_ou_un_passage_absent_est_une_erreur(self):
         sans_s2 = [ligne for ligne in serie(2) if "cas=S2" not in ligne]
         for lignes, message in ((sans_s2, "S2 : 0 passages"), (serie(2)[:-1], "M : 1 passages")):
@@ -69,8 +91,9 @@ class Bilan(unittest.TestCase):
                 bilan.bilan(lignes, 2)
 
     def test_une_case_vide_ou_absente_n_est_pas_un_zero(self):
-        for champ in ("m180", "octets", "retour", "charge_max", "memoire_min"):
-            for vide in ("", None, *(["0"] if champ == "octets" else [])):
+        nouveaux = ("coupure_reelle", "emis", "emis_liens")
+        for champ in ("m180", "octets", "retour", "charge_max", "memoire_min", *nouveaux):
+            for vide in ("", None, *(["0"] if champ in ("octets", *nouveaux) else [])):
                 lignes = serie(1)
                 lignes[1] = passage("S2", **{champ: vide})
                 with self.assertRaisesRegex(bilan.Incomplet, champ, msg=(champ, vide)):
@@ -93,6 +116,64 @@ class Bilan(unittest.TestCase):
             bilan.etat_commun(100.0, "", "102.0")
 
 
+class FauxServeur:
+    """Rend `recu`, puis ferme la connexion (ou se tait) après `attente` secondes."""
+
+    def __init__(self, recu=b"", ferme=True, attente=0.0):
+        self.recu, self.ferme, self.attente, self.delai = [recu] if recu else [], ferme, attente, 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *erreur):
+        return False
+
+    def settimeout(self, delai):
+        self.delai = delai
+
+    def recv(self, _):
+        if self.recu:
+            return self.recu.pop()
+        if not self.ferme:
+            time.sleep(self.delai)
+            raise TimeoutError
+        time.sleep(self.attente)
+        return b""
+
+
+class Guet(unittest.TestCase):
+    ICI = temoin.Position("1", "2", heure(1))
+    ATTENDU = "repere=1,2," + heure(1)
+
+    def lancer(self, serveur, *arguments):
+        sortie = io.StringIO()
+        with mock.patch.object(temoin, "client", lambda *_: serveur):
+            with contextlib.redirect_stdout(sortie):
+                temoin.main(*arguments)
+        return sortie.getvalue().split()
+
+    def test_accord_date_ou_jamais_au_bout_du_delai(self):
+        recu = temoin.evenement("repere", self.ICI)
+        [instant] = self.lancer(FauxServeur(recu), "guetter", "5", self.ATTENDU)
+        self.assertLess(abs(float(instant) - time.time()), 2)
+        muet = FauxServeur(ferme=False)
+        self.assertEqual(self.lancer(muet, "guetter", "0.2", self.ATTENDU), ["jamais"])
+
+    def test_connexion_fermee_meme_dans_la_derniere_seconde_n_est_pas_jamais(self):
+        with self.assertRaisesRegex(SystemExit, "fermée"):
+            self.lancer(FauxServeur(attente=0.1), "guetter", "0.5", self.ATTENDU)
+        with self.assertRaisesRegex(SystemExit, "fermée"):
+            self.lancer(FauxServeur(attente=2.1), "manquants", "repere", self.ATTENDU)
+
+    def test_manquants_compte_et_lit_le_repere(self):
+        recu = temoin.evenement("repere", self.ICI)
+        serveur = FauxServeur(recu, ferme=False)
+        vu = self.lancer(serveur, "manquants", "repere", self.ATTENDU, "a1=1,2," + heure(1))
+        self.assertEqual(vu, ["1", "1"])
+        with self.assertRaisesRegex(SystemExit, "rien de mesuré"):
+            self.lancer(FauxServeur(ferme=False), "manquants", "repere", self.ATTENDU)
+
+
 class LiensDesCasSansMx(unittest.TestCase):
     def lancer(self, cas, *arguments):
         os.environ["MX_DEMO_CAS"] = cas
@@ -106,6 +187,13 @@ class LiensDesCasSansMx(unittest.TestCase):
             journal = self.lancer(cas, "couper", "cd")[1]
             self.assertEqual(journal, test_liens.coupes(f"{a} 10.214.3.2", f"{d} 10.214.3.3"), cas)
 
+    def test_octets_passes_et_emis_sommes_aux_deux_bouts(self):
+        fait, journal = test_liens.lancer("octets", "cd", sortie="10 25")
+        self.assertEqual((fait.returncode, fait.stdout), (0, "20 50\n"), fait.stderr)
+        self.assertEqual(journal, [f"{bout} octets" for bout in test_liens.CD])
+        self.assertNotEqual(test_liens.lancer("octets", "cd", sortie="10")[0].returncode, 0)
+        self.assertEqual(test_liens.lancer("armer", "cd")[1], [f"{b} armer" for b in test_liens.CD])
+
     def test_octets_illisibles_sortent_en_erreur(self):
         fait, _ = test_liens.lancer("octets", "cd")
         self.assertNotEqual(fait.returncode, 0)
@@ -118,6 +206,19 @@ class Deroule(unittest.TestCase):
         self.assertNotEqual(fait.returncode, 0)
         self.assertNotIn("| Manquants", fait.stdout)
         self.assertIn(" down --volumes", journal)
+
+    def test_fichier_relatif_au_dossier_de_l_appelant_et_jamais_ecrase(self):
+        with tempfile.TemporaryDirectory() as dossier, contextlib.chdir(dossier):
+            fait, _ = test_demo.demo("comparaison", "1", "serie.txt")
+            self.assertTrue(os.path.exists(f"{dossier}/serie.txt"), fait.stderr)
+            with open("serie.txt", "w") as fichier:
+                fichier.write("garde-moi\n")
+            fait, journal = test_demo.demo("comparaison", "1", "serie.txt")
+            self.assertEqual(fait.returncode, 1)
+            self.assertIn("n'est pas vide", fait.stderr)
+            self.assertEqual(journal.count(" up "), 0)
+            with open("serie.txt") as fichier:
+                self.assertEqual(fichier.read(), "garde-moi\n")
 
     def test_une_demonstration_en_marche_n_est_pas_touchee(self):
         fait, journal = test_demo.demo("comparaison", "1", reste=True)

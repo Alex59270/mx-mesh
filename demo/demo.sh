@@ -1,6 +1,7 @@
 #!/bin/sh
 # Démonstration à cinq nœuds : sh demo/demo.sh, sans argument pour l'usage.
 set -eu
+APPELANT=$PWD
 cd "$(dirname "$0")"
 
 PROJET=mx-demo
@@ -303,11 +304,12 @@ compter() {
     manquants=$((${lu_a% *} + ${lu_d% *}))
 }
 
-# Les octets du lien coupé, puis de tous les liens entre nœuds (le même, sans mx).
+# Octets passés et émis, du lien coupé puis de tous les liens entre nœuds (le même, sans mx).
 compteurs() {
-    sur_cd=$(sh liens.sh octets cd)
-    sur_tous=$sur_cd
-    [ -n "${MX_DEMO_CAS:-}" ] || sur_tous=$(sh liens.sh octets ab bc cd de)
+    lu=$(sh liens.sh octets cd)
+    passes_cd=${lu% *} emis_cd=${lu#* }
+    [ -n "${MX_DEMO_CAS:-}" ] || lu=$(sh liens.sh octets ab bc cd de)
+    passes_tous=${lu% *} emis_tous=${lu#* }
 }
 
 # Une ligne « charge mémoire_disponible_Mio » toutes les 10 s.
@@ -345,10 +347,11 @@ passage_compare() {
         '' | jamais) echo "ÉCHEC : $cas_mesure, pas d'accord avant la coupure" >&2 && exit 1 ;;
         esac
     done
+    sh liens.sh armer $([ "$cas_mesure" = M ] && echo ab bc de) cd
     compteurs
-    debut_cd=$sur_cd debut_tous=$sur_tous
+    debut="$passes_cd $passes_tous $emis_cd $emis_tous"
     sh liens.sh couper cd
-    t0=$(date +%s)
+    t0=$(date +%s) coupe_a=$(date +%s.%N)
     echo "lien c–d coupé"
     jusqu_a 10
     a1=$(poser_un a a1 2.10000)
@@ -371,6 +374,7 @@ passage_compare() {
     done
     sh liens.sh retablir cd
     retour_lien=$(date +%s.%N)
+    coupure_reelle=$(awk -v a="$coupe_a" -v b="$retour_lien" 'BEGIN { printf "%.1f", b - a }')
     t_retour=$(date +%s)
     duree=$((t_retour - t0))
     compter 55 "$a1" "$d1" "$repere" "$r_a" "$r_d"
@@ -393,9 +397,11 @@ passage_compare() {
     kill $releveur
     releve=$(awk 'NR == 1 { c = $1; m = $2 } $1 > c { c = $1 } $2 < m { m = $2 }
         END { if (NR) print "charge_max=" c " memoire_min=" m }' "$tmp/releve")
-    echo "cas=$cas_mesure tour=$2 coupure=$3 m55=$m55 m180=$manquants retour=$retour" \
-        "repere=$identique octets=$((sur_cd - debut_cd)) octets_liens=$((sur_tous - debut_tous))" \
-        "$releve" | tee -a "$fichier"
+    set -- "$1" "$2" "$3" $debut
+    echo "cas=$cas_mesure tour=$2 coupure=$3 coupure_reelle=$coupure_reelle m55=$m55" \
+        "m180=$manquants retour=$retour repere=$identique" \
+        "octets=$((passes_cd - $4)) octets_liens=$((passes_tous - $5))" \
+        "emis=$((emis_cd - $6)) emis_liens=$((emis_tous - $7)) $releve" | tee -a "$fichier"
     sh demo.sh arreter
     a_arreter=
 }
@@ -407,6 +413,8 @@ comparaison() {
     proteger
     [ -z "$(restes)" ] || { echo "déjà lancée : sh demo/demo.sh arreter" >&2; exit 1; }
     fichier=${2:-$(mktemp "${TMPDIR:-/tmp}/mx-demo-comparaison.XXXXXX")}
+    case $fichier in /*) ;; *) fichier=$APPELANT/$fichier ;; esac
+    [ ! -s "$fichier" ] || { echo "$fichier n'est pas vide : en choisir un autre" >&2; exit 1; }
     : >"$fichier"
     echo "passages écrits dans $fichier"
     tmp=$(mktemp -d)
