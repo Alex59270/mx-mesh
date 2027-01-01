@@ -797,11 +797,12 @@ fn access_policy_implementations_work_behind_a_dyn_reference() {
     assert!(dynamic.can_write(&alice, &entity, Hlc::default()));
 }
 
-/// Implémentation de test : sa compilation prouve que `SessionTransport` demande ces quatre
+/// Implémentation de test : sa compilation prouve que `SessionTransport` demande ces six
 /// méthodes et un type d'erreur, en plus de `Transport`.
 struct OpenedOnce {
     peer: NodeId,
     pending: bool,
+    closed: bool,
 }
 
 impl Transport for OpenedOnce {
@@ -818,7 +819,7 @@ impl SessionTransport for OpenedOnce {
     type Error = TransportError;
 
     fn is_up(&self, peer: &NodeId) -> bool {
-        *peer == self.peer && !self.pending
+        *peer == self.peer && !self.pending && !self.closed
     }
 
     fn poll(&mut self, _now: Millis) -> Result<(), TransportError> {
@@ -832,6 +833,14 @@ impl SessionTransport for OpenedOnce {
     fn more_to_read(&self) -> bool {
         false
     }
+
+    fn close(&mut self, peer: &NodeId) {
+        self.closed |= *peer == self.peer;
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        self.closed &= *peer != self.peer;
+    }
 }
 
 #[test]
@@ -840,6 +849,7 @@ fn a_session_transport_is_driven_through_a_trait_object() {
     let mut link = OpenedOnce {
         peer,
         pending: true,
+        closed: false,
     };
     let port: &mut dyn SessionTransport<Error = TransportError> = &mut link;
     assert_eq!(port.poll(Millis(0)), Err(TransportError::Closed));
@@ -849,6 +859,10 @@ fn a_session_transport_is_driven_through_a_trait_object() {
     assert_eq!(port.poll_event(), None);
     assert!(!port.more_to_read());
     assert_eq!(port.poll_recv(), None);
+    port.close(&peer);
+    assert!(!port.is_up(&peer));
+    port.reopen(&peer);
+    assert!(port.is_up(&peer));
 }
 
 #[test]
@@ -857,6 +871,7 @@ fn a_transport_announces_nothing_unless_it_says_otherwise() {
     let mut transport = OpenedOnce {
         peer,
         pending: false,
+        closed: false,
     };
     assert_eq!(transport.poll_released(Millis(0)), None);
 }

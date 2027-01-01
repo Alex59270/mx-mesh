@@ -6695,7 +6695,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 
 - **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051) ;
-  complétée par D-268
+  complétée par D-268 et D-276
 - **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
   `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
   peut donc pas employer `NoiseLink`.
@@ -6966,3 +6966,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : la forme de l'annonce, sa taille et sa protection sont à concevoir et à montrer
   avant le code (#611) ; deux versions du produit restent compatibles tant que ce jeu commun existe.
 - **On y revient si** : un autre logiciel que mx doit parler directement ces trames.
+
+## D-276 : `SessionTransport` ferme et rouvre le lien d'un voisin
+
+- **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#473`) ; complète D-265 ; ajout au
+  port gelé (D-031, D-045, D-051)
+- **Contexte** : l'hôte n'a aucun moyen de couper la session de lien d'un voisin révoqué : sans lui,
+  le lien resterait ouvert ou se rouvrirait de lui-même.
+- **Décision** :
+  - le port `SessionTransport` ferme aussi le lien d'un voisin et le rouvre ;
+  - fermé, un lien oublie ses clés de session, n'émet rien et jette ce qu'il reçoit, demandes
+    d'ouverture comprises, jusqu'à ce que l'hôte le rouvre ;
+  - une fermeture demandée par l'hôte ne rend pas de changement : l'hôte remet lui-même `LinkDown` ;
+  - aucune méthode par défaut ; fermer et rouvrir ne rendent pas d'erreur ; `Transport` ne change
+    pas.
+- **Alternatives écartées** : remettre seulement `LinkDown` au moteur (la session et ses clés
+  resteraient, et le lien répondrait encore) ; détruire le lien et en créer un autre (la façade
+  possède le transport et ne sait pas le refaire).
+- **Conséquences** : une enveloppe d'un lien à session doit écrire aussi ces deux méthodes ; l'autre
+  machine n'est pas prévenue d'une fermeture ; sans effet en clé partagée ou en `external`, où il
+  n'y a pas de session. Le port ne décide pas quand fermer : une révocation ne ferme un lien que si
+  l'hôte appelle cette méthode (`#473`). L'effacement des clés a les limites déjà dites dans
+  `docs/SECURITE.md`.
+- **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si l'autre
+  machine doit être prévenue d'une fermeture.

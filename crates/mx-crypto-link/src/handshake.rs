@@ -336,6 +336,16 @@ impl<E: Entropy> Handshake<E> {
         }
     }
 
+    /// Comme à la construction : tout ce qui a été gardé est détruit.
+    pub(crate) fn reset(&mut self) {
+        self.reply_secret = None;
+        self.gave_up = false;
+        self.gave_up_at = None;
+        self.pending = None;
+        self.established = None;
+        self.doubt = None;
+    }
+
     /// La session de lien établie, s'il y en a une.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {

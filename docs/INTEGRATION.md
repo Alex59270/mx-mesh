@@ -1741,6 +1741,11 @@ reçue sous la nouvelle, et 5 min au plus (`previous_kept`). Rien n'est émis so
 session remplacée sont effacées au plus tard au premier `poll` qui suit sa durée de garde ; un hôte
 qui n'appelle plus le lien sans le détruire les garde.
 
+**Le port donne à l'hôte le moyen de fermer le lien d'un voisin** (`SessionTransport::close`, puis
+`reopen`, D-276) : l'hôte remet alors lui-même `LinkDown` à son moteur, aucun événement ne le
+disant. Tant que le lien est fermé, continuez d'appeler `poll_recv` jusqu'à ce que `more_to_read`
+soit faux, sinon ce qui attend dans le lien interne est lu après `reopen`.
+
 **Limites** :
 
 - un voisin redémarré après 23 h 50 de session est annoncé `Renewed`, sans `LinkDown`. C'est

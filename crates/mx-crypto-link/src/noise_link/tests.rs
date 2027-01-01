@@ -9,6 +9,7 @@ use mx_crypto::Ed25519Signer;
 use mx_ports::{SessionTransport, Signer};
 
 use super::*;
+use crate::cipher::witness::held;
 use crate::credit::ENTRY_SIZE;
 use crate::noise::{EntropyError, LinkKey};
 
@@ -255,4 +256,62 @@ fn debug_names_the_link_and_shows_no_key() {
         "{shown}"
     );
     assert!(!shown.contains("Handshake"), "{shown}");
+}
+
+#[test]
+fn closing_erases_the_keys_of_the_link() {
+    let [mut a, _b] = opened();
+    assert_eq!(held().len(), 4);
+    a.close(&id(2));
+    assert_eq!(held().len(), 2);
+}
+
+fn mx() -> Frame {
+    Frame {
+        bytes: b"mx".to_vec(),
+    }
+}
+
+#[test]
+fn what_was_handed_over_before_a_closing_is_not_rendered_after_it() {
+    let [mut a, _] = opened();
+    a.credit = Credit::default();
+    a.send(&Destination::Peer(id(2)), mx()).unwrap();
+    a.close(&id(2));
+    assert_eq!(a.credit.release(1_000), 0);
+}
+
+#[test]
+fn an_announced_credit_is_not_forgotten_by_a_closing() {
+    let [mut a, _] = opened();
+    a.credit = Credit::default();
+    assert_eq!(a.poll_released(Millis(2_000)), None);
+    a.send(&Destination::Peer(id(2)), mx()).unwrap();
+    a.close(&id(2));
+    assert_eq!(a.credit.release(1_000), 2);
+}
+
+#[test]
+fn a_reopening_restarts_a_link_with_exhausted_counters() {
+    let [mut a, mut b] = opened();
+    a.handshake.keys().unwrap().set_next_counter(u64::MAX);
+    let to = Destination::Peer(id(2));
+    assert_eq!(a.send(&to, mx()), Err(TransportError::Closed));
+    a.close(&id(2));
+    assert_eq!(a.send(&to, mx()), Err(TransportError::Unreachable));
+    a.reopen(&id(2));
+    a.inner.sent.clear();
+    a.poll(Millis(5_000)).unwrap();
+    for _ in 0..4 {
+        for bytes in core::mem::take(&mut a.inner.sent) {
+            b.inner.incoming.push_back((id(1), bytes));
+        }
+        while b.poll_event().is_some() || b.poll_recv().is_some() {}
+        for bytes in core::mem::take(&mut b.inner.sent) {
+            a.inner.incoming.push_back((id(2), bytes));
+        }
+        while a.poll_event().is_some() || a.poll_recv().is_some() {}
+    }
+    assert!(SessionTransport::is_up(&a, &id(2)));
+    assert_eq!(a.send(&to, mx()), Ok(()));
 }
