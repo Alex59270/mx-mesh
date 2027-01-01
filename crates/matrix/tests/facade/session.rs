@@ -357,10 +357,13 @@ fn a_session_closed_by_the_link_takes_the_engine_link_down() {
     assert!(data_frames(&sides[high].inbox) > 0, "lien ouvert");
     lose(&sides, high);
     // Plus rien du voisin : la demande est abandonnée et la session de lien jamais prouvée fermée.
+    // Une écriture à chaque pas : au pas qui ferme le lien, sa trame ne doit pas partir.
     for ms in (1_000..130_000).step_by(500) {
+        sides[low].put(&format!("w{ms}"));
         sides[low].step(ms);
         lose(&sides, high);
     }
+    assert_eq!(send_failures(&sides[low].notices), 0, "au pas de la fermeture");
     sides[low].put("ferme");
     sides[low].step(130_000);
     assert_eq!(
