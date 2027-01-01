@@ -150,11 +150,11 @@ une valeur typique d'un seul. Les cas `noeud`, `partage` et `pertes` ne sont pas
 
 ## Avec et sans mx
 
-`sh demo/demo.sh comparaison [passages] [fichier]` (5 passages ; `python3` requis, aucune
-démonstration déjà lancée) joue la même coupure dans trois montages, décrits avec leurs résultats dans
-[`docs/RESULTATS.md`](../docs/RESULTATS.md). Compter six minutes par passage et par montage. Codes :
-0, tableau écrit ; 1, un passage n'a pas pu être mesuré, **aucun tableau**, pile effacée ; 4,
-tableau écrit mais charge au-delà de 6, série à refaire.
+`sh demo/demo.sh comparaison [passages] [fichier]` (`python3` requis, aucune démonstration lancée)
+joue la même coupure dans trois montages ([`docs/RESULTATS.md`](../docs/RESULTATS.md)), six minutes
+par passage et par montage. Codes : 0, tableau ; 1, un passage non mesuré, **aucun tableau**, pile
+effacée ; 4, charge au-delà de 6 ou moins de 4 Gio disponibles pendant un passage : relancer le bloc.
+Plusieurs blocs : concaténer leurs fichiers, puis `python3 demo/bilan.py TOURS FICHIER`.
 
 ## Temps observés
 

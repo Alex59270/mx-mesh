@@ -185,6 +185,7 @@ remettre() {
     # Ni un second signal ni un lecteur disparu (`| tee`, `| head`) ne doivent laisser un lien coupé.
     trap '' INT TERM HUP PIPE
     [ -z "${dormeur:-}" ] || kill "$dormeur" 2>/dev/null || :
+    [ -z "${releveur:-}" ] || kill "$releveur" 2>/dev/null || :
     if [ -n "${tmp:-}" ]; then
         [ $code -eq 0 ] || cat "$tmp/sortie" >&2 2>/dev/null || :
         rm -rf "$tmp"
@@ -285,9 +286,7 @@ mesurer_retour() {
 }
 
 # poser_un SITE UID LON : un objet à une latitude neuve ; écrit « uid=lat,lon,heure ».
-poser_un() {
-    dans "taky-$1" poser "$2" "$(latitude)" "$3"
-}
+poser_un() { dans "taky-$1" poser "$2" "$(latitude)" "$3"; }
 
 # jusqu_a SECONDES : depuis la coupure (`t0`).
 jusqu_a() {
@@ -311,11 +310,20 @@ compteurs() {
     [ -n "${MX_DEMO_CAS:-}" ] || sur_tous=$(sh liens.sh octets ab bc cd de)
 }
 
+# Une ligne « charge mémoire_disponible_Mio » toutes les 10 s.
+relever() {
+    while :; do
+        echo "$(cut -d' ' -f1 /proc/loadavg) $(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)"
+        sleep 10
+    done
+}
+
 # passage_compare CAS TOUR DUREE : une pile neuve, la coupure, une ligne dans $fichier.
 passage_compare() {
     cas_mesure=$1
     duree=$3
-    charge_debut=$(cut -d' ' -f1 /proc/loadavg)
+    relever >"$tmp/releve" 9>&- &
+    releveur=$!
     case $cas_mesure in
     M) export MX_DEMO_CAS= && SERVICES="a b c d e taky-a taky-d temoin-b temoin-c temoin-e" ;;
     S1) export MX_DEMO_CAS=S1 && SERVICES="taky-a taky-d passerelle-a passerelle-d" ;;
@@ -382,9 +390,12 @@ passage_compare() {
         for n in b c e; do dans temoin-$n controler $n "$repere" >&2 || identique=non; done
     fi
     en_marche
+    kill $releveur
+    releve=$(awk 'NR == 1 { c = $1; m = $2 } $1 > c { c = $1 } $2 < m { m = $2 }
+        END { if (NR) print "charge_max=" c " memoire_min=" m }' "$tmp/releve")
     echo "cas=$cas_mesure tour=$2 coupure=$3 m55=$m55 m180=$manquants retour=$retour" \
         "repere=$identique octets=$((sur_cd - debut_cd)) octets_liens=$((sur_tous - debut_tous))" \
-        "charge_debut=$charge_debut charge_fin=$(cut -d' ' -f1 /proc/loadavg)" | tee -a "$fichier"
+        "$releve" | tee -a "$fichier"
     sh demo.sh arreter
     a_arreter=
 }

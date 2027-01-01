@@ -4,6 +4,7 @@
 ce que HOTE et PAIR diffusent.
 """
 
+import contextlib
 import datetime
 import os
 import select
@@ -132,10 +133,9 @@ def diffusion(hote, pair):
                         if not octets:
                             raise OSError("fermée par le serveur")
                         for _, _, brut in flux.morceaux(octets):
-                            try:
+                            # Pair injoignable : perdu, sans renvoi.
+                            with contextlib.suppress(OSError):
                                 udp.sendto(brut, (pair, PORT_DIFFUSION))
-                            except OSError as erreur:
-                                print(f"diffusion : perdu : {erreur}", file=sys.stderr, flush=True)
         except (OSError, ValueError) as erreur:
             print(f"diffusion : {erreur} ; nouvelle connexion", file=sys.stderr, flush=True)
             time.sleep(1)

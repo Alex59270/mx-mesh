@@ -19,15 +19,10 @@ class Memoire(unittest.TestCase):
         self.memoire.ouvrir("a")
         self.memoire.ouvrir("d")
 
-    def test_un_objet_part_de_l_autre_cote_une_seule_fois(self):
-        self.memoire.noter("a", "u", heure(1), b"v1")
-        self.assertEqual(self.memoire.a_envoyer("a"), [])
-        self.assertEqual(self.memoire.a_envoyer("d"), [b"v1"])
-        self.assertEqual(self.memoire.a_envoyer("d"), [])
-
-    def test_modifie_des_deux_cotes_la_plus_recente_gagne_partout(self):
+    def test_modifie_des_deux_cotes_la_plus_recente_gagne_partout_une_seule_fois(self):
         self.memoire.noter("a", "u", heure(1), b"de-a")
-        self.memoire.a_envoyer("d")
+        self.assertEqual(self.memoire.a_envoyer("a"), [])
+        self.assertEqual(self.memoire.a_envoyer("d"), [b"de-a"])
         self.memoire.noter("d", "u", heure(2), b"de-d")
         self.assertEqual(self.memoire.a_envoyer("a"), [b"de-d"])
         self.assertEqual(self.memoire.a_envoyer("d"), [])
@@ -48,7 +43,7 @@ class Memoire(unittest.TestCase):
 
 def passage(cas, tour=1, **champs):
     valeurs = dict(cas=cas, tour=tour, coupure=100, m55=0, m180=0, retour="3.0", repere="oui",
-                   octets=1000, octets_liens=4000, charge_debut="1.0", charge_fin="2.0")  # fmt: skip
+                   octets=1000, octets_liens=4000, charge_max="2.0", memoire_min=9000)  # fmt: skip
     valeurs.update(champs)
     return " ".join(f"{k}={v}" for k, v in valeurs.items() if v is not None)
 
@@ -74,19 +69,21 @@ class Bilan(unittest.TestCase):
                 bilan.bilan(lignes, 2)
 
     def test_une_case_vide_ou_absente_n_est_pas_un_zero(self):
-        for champ in ("m180", "octets", "retour", "charge_fin"):
+        for champ in ("m180", "octets", "retour", "charge_max", "memoire_min"):
             for vide in ("", None, *(["0"] if champ == "octets" else [])):
                 lignes = serie(1)
                 lignes[1] = passage("S2", **{champ: vide})
                 with self.assertRaisesRegex(bilan.Incomplet, champ, msg=(champ, vide)):
                     bilan.bilan(lignes, 1)
 
-    def test_charge_au_dela_de_6_refaire_la_serie(self):
-        lignes = serie(2)
-        lignes[3] = passage("S1", 1, charge_fin="6.1")
-        texte, code = bilan.bilan(lignes, 2)
-        self.assertEqual(code, 4)
-        self.assertIn("refaire la série", texte)
+    def test_hors_seuil_de_charge_ou_de_memoire_refaire_le_bloc(self):
+        for champ, valeur in (("charge_max", "6.1"), ("memoire_min", 4095)):
+            lignes = serie(2)
+            lignes[3] = passage("S1", 1, **{champ: valeur})
+            texte, code = bilan.bilan(lignes, 2)
+            self.assertEqual(code, 4, champ)
+            self.assertIn("refaire le bloc", texte)
+        self.assertEqual(bilan.bilan(serie(1, charge_max="6.0", memoire_min=4096), 1)[1], 0)
 
     def test_retour_au_dernier_des_deux_sites(self):
         for guets, voulu in ((("102.5", "109.0"), "9.0"), (("99.5", "99.8"), "0.0"),

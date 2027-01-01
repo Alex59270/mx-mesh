@@ -1,6 +1,6 @@
 """Tableau de la comparaison, une ligne par passage ; refuse toute série incomplète.
 
-`bilan.py ordre` tire l'ordre des cas d'un tour ; `bilan.py retour LIEN GUET GUET` date l'accord ; `bilan.py PASSAGES FICHIER` écrit le tableau.
+`bilan.py ordre`, `bilan.py retour LIEN GUET GUET`, ou `bilan.py PASSAGES FICHIER` (le tableau).
 """
 
 import random
@@ -9,8 +9,9 @@ import sys
 
 CAS = ("S1", "S2", "M")
 ENTIERS = ("tour", "coupure", "m55", "m180", "octets", "octets_liens")
-# Au-delà, les temps ne sont pas comparables : toute la série est à refaire.
-CHARGE_MAX = 6.0
+# Seuils fixés avant la mesure : au-delà de la charge (1 min) ou sous la mémoire disponible (Mio),
+# le bloc est à refaire en entier, quel que soit son résultat.
+CHARGE_MAX, MEMOIRE_MIN = 6.0, 4096
 
 
 class Incomplet(Exception):
@@ -36,8 +37,8 @@ def lire(ligne):
         *((c, int) for c in ENTIERS),
         ("retour", lambda v: None if v == "jamais" else float(v)),
         ("repere", {"oui": True, "non": False}.__getitem__),
-        ("charge_debut", float),
-        ("charge_fin", float),
+        ("charge_max", float),
+        ("memoire_min", int),
     ):
         try:
             valeurs[champ] = convertir(champs[champ])
@@ -51,11 +52,8 @@ def lire(ligne):
 
 def mesure(valeurs, forme="{:g}"):
     """« médiane (de min à max) », ou la seule valeur commune."""
-    bas, haut = min(valeurs), max(valeurs)
-    milieu = forme.format(statistics.median(valeurs))
-    if bas == haut:
-        return milieu
-    return f"{milieu} (de {forme.format(bas)} à {forme.format(haut)})"
+    milieu, bas, haut = map(forme.format, (statistics.median(valeurs), min(valeurs), max(valeurs)))
+    return milieu if bas == haut else f"{milieu} (de {bas} à {haut})"
 
 
 def retour(passages):
@@ -80,18 +78,17 @@ def bilan(lignes, voulus):
         ("Retour à un état commun", retour),
         ("Repère final", lambda p: f"identique {sum(x['repere'] for x in p)} sur {len(p)}"),
         ("Octets sur `lien-cd`", lambda p: mesure([x["octets"] for x in p], "{:.0f}")),
-        (
-            "Octets sur tous les liens entre sites et nœuds",
-            lambda p: mesure([x["octets_liens"] for x in p], "{:.0f}"),
-        ),
+        ("Octets, tous les liens", lambda p: mesure([x["octets_liens"] for x in p], "{:.0f}")),
     )
     texte = ["| Médiane (étendue) | " + " | ".join(CAS) + " |", "|---|" + "---|" * len(CAS)]
     for nom, calcul in rangs:
         texte.append(f"| {nom} | " + " | ".join(calcul(par_cas[cas]) for cas in CAS) + " |")
-    charges = [p[c] for p in passages for c in ("charge_debut", "charge_fin")]
-    texte.append(f"\nCharge de la machine (1 min) : de {min(charges)} à {max(charges)}.")
-    if max(charges) > CHARGE_MAX:
-        texte.append(f"ÉCHEC : charge au-delà de {CHARGE_MAX:g} : refaire la série entière.")
+    charge = max(p["charge_max"] for p in passages)
+    memoire = min(p["memoire_min"] for p in passages)
+    texte.append(f"\nPendant les passages : charge (1 min) {charge} au plus, mémoire disponible "
+                 f"{memoire} Mio au moins.")  # fmt: skip
+    if charge > CHARGE_MAX or memoire < MEMOIRE_MIN:
+        texte.append(f"ÉCHEC : hors seuil ({CHARGE_MAX:g} ; {MEMOIRE_MIN} Mio) : refaire le bloc.")
         return "\n".join(texte), 4
     return "\n".join(texte), 0
 
