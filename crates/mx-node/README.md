@@ -213,6 +213,32 @@ cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 | « lien fermé » | relancer `mx-node` |
 | « erreur du moteur » | le nœud continue ; garder la ligne |
 
+## Avant d'être plein
+
+Rien ne borne le journal, et rien n'est purgé. Sous Linux, `run` lit au démarrage puis toutes les
+10 s la place libre du disque qui porte le journal (celle d'un utilisateur ordinaire) et la mémoire
+disponible de la machine (`/proc/meminfo`), et écrit un avis sur la sortie d'erreur. Il ne refuse,
+n'efface et ne retarde rien. Hors Linux, il n'y a pas d'avis.
+
+| Ligne | Écrite quand | Que faire |
+|---|---|---|
+| « AVIS disque » | la place libre passe sous le plus grand de 64 Mio et de la taille du journal | libérer de la place sur ce disque sans toucher au journal |
+| « AVIS mémoire » | la mémoire disponible passe sous le plus grand de 128 Mio et d'un dixième de la mémoire totale | arrêter d'autres programmes, ou prévoir une machine avec plus de mémoire |
+| « AVIS redémarrage » | 1 500 octets par opération dépassent la moitié de la mémoire totale | le prochain démarrage risque d'échouer : ne pas arrêter le nœud sans besoin, prévoir une machine avec plus de mémoire |
+
+Chaque avis dit la valeur lue, le seuil, le nombre d'opérations et le journal. Il est redit toutes
+les 60 s tant que le manque dure, et cesse quand la valeur repasse 10 % au-dessus du seuil (pour le
+redémarrage : quand la moitié de la mémoire vaut 10 % de plus que le besoin estimé). Une lecture
+impossible est dite une fois, et le nœud continue.
+
+Les seuils sont fixes et **supposés**, à vérifier sur une vraie carte (machine visée : Raspberry Pi
+de 1 Go) ; les 1 500 octets par opération sont mesurés sur PC, au pic de l'ouverture du journal.
+
+**Ce que l'avis ne voit pas** : une limite de mémoire de conteneur ou de service (cgroup) ; des
+inodes épuisés, ou un quota ; une carte SD en fin de vie ; une montée plus rapide que les 10 s entre
+deux lectures. Personne n'est prévenu si personne ne lit la sortie d'erreur. L'absence d'avis ne
+dit donc pas que le nœud a de quoi continuer.
+
 ## Commandes
 
 ```text

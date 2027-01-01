@@ -329,6 +329,12 @@ que mx fait, ce qui est reporté.
 - **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
   seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
   d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
+- **Avis (`mx-node`, sous Linux).** Il écrit sur sa sortie d'erreur quand la place libre passe sous
+  le plus grand de 64 Mio et de la taille du journal, quand la mémoire disponible passe sous le plus
+  grand de 128 Mio et d'un dixième du total, et quand 1,5 Ko par opération dépasse la moitié de la
+  mémoire totale (seuils **supposés**). Il n'arrête pas l'attaque : il ne refuse et n'efface rien.
+  Il ne voit ni une limite de conteneur ou de service, ni des inodes épuisés, ni une carte SD en fin
+  de vie, ni une montée plus rapide que 10 s, et ne sert que si la sortie est lue.
 - **Reporté.** Quotas et purge, après le MVP (D-054, D-221).
 - **Statut.** Risque accepté pour le MVP pour les `state` et `_mx` (D-221). La part des `obs` de
   noms toujours neufs est ouverte, suivie par `#583` (`docs/LIMITES.md` L-35).

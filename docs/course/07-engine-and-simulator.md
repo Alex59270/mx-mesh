@@ -89,7 +89,7 @@ Slice 6a shipped two scenarios in `crates/mx-sim/scenarios/`, each over 12 seeds
 
 A third file, `reference-3-noeuds.toml`, is the reference for three nodes. These scenarios found real defects: before the fix of D-190, S1 converged on 0 seeds out of 12 and S2 on 3 out of 12 with the default settings (chapter 11).
 
-Slice 6b added a shared half-duplex radio channel (D-206), Meshtastic `ShortFast` and `LongFast` profiles, and `S3` (compromise then revocation) and `S4` (permanent node loss). `S3` does not converge on every seed (`L-32`, `docs/RESULTATS.md`).
+Slice 6b added a shared half-duplex radio channel (D-206), Meshtastic `ShortFast` and `LongFast` profiles, and `S3` (compromise then revocation) and `S4` (permanent node loss). Since `#521`, `S3` converges on all of its 30 seeds; other revocation cases can still leave nodes in disagreement (`L-32`, `L-44`, `docs/RESULTATS.md`).
 
 ## Counting what a node does: `mx-metrics`
 

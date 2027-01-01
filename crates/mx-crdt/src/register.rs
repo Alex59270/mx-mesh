@@ -1,4 +1,4 @@
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use mx_core::{Hlc, OpId, PublicKey};
@@ -50,7 +50,7 @@ impl Register {
         if self.heads.contains_key(&entry.id) {
             return Ok(());
         }
-        let known: BTreeSet<OpId> = self.heads.keys().copied().collect();
+        let known = mx_core::ordered::set(self.heads.keys().copied());
         for covered in reached(dag, entry.parents, &known).map_err(StateError::Causality)? {
             self.heads.remove(&covered);
         }

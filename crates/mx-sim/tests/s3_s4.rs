@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 
 use common::each_seed;
 use mx_core::{EntityName, OpId, PublicKey};
-use mx_engine::Ingestion;
 use mx_ports::Store;
 use mx_sim::scenario::{Run, Scenario, ScenarioError};
 use mx_sim::{Simulation, TraceEntry, START};
@@ -283,56 +282,64 @@ fn s3_withdraws_every_write_beyond_the_horizon_on_30_seeds() {
     thirty_runs(S3, |seed, run| check_withdrawal(seed, &run));
 }
 
-/// Comportement actuel, pas celui attendu : `b` n'a pas l'écriture retirée qui sert de parent, et
-/// sans elle n'obtient jamais l'écriture honnête faite par-dessus (#521).
+/// `b`, coupé quand `c` écrit après l'horizon, ne l'a pas reçu : il obtient pourtant l'écriture de
+/// `a` posée dessus, et ne publie à aucun moment ce que la révocation retire.
 #[test]
-fn s3_a_cut_off_node_never_gets_an_honest_write_made_on_top_of_a_withdrawn_one() {
+fn s3_a_cut_off_node_gets_an_honest_write_made_on_top_of_a_withdrawn_one() {
     let on_top = thirty_runs(S3, |seed, run| {
         let sim = &run.simulation;
         let (id, beyond) = write_on_top(sim);
-        for node in [0, 1, A] {
+        for node in HONEST {
             assert!(holds(sim, node, &id), "graine {seed}, nœud {node}");
-            assert_eq!(published(sim, node, SHARED), Some(vec![0; 16]));
+            assert_eq!(
+                published(sim, node, SHARED),
+                Some(vec![0; 16]),
+                "graine {seed}, nœud {node}"
+            );
         }
-        assert_eq!(holds(sim, B, &id), !beyond, "graine {seed}");
-        let kept = if beyond { 12 } else { 16 };
-        assert_eq!(
-            published(sim, B, SHARED),
-            Some(vec![0; kept]),
+        assert!(
+            sim.published(B)
+                .iter()
+                .all(|update| update.value.len() != BEYOND),
             "graine {seed}"
         );
-        assert_eq!(run.outcome.converged(), !beyond, "graine {seed}");
-        let waited = sim.trace().iter().any(|entry| {
-            matches!(entry, TraceEntry::Ingested {
-                node,
-                ingestion: Ingestion::AwaitingReferences { .. },
-                ..
-            } if *node == B)
-        });
-        assert!(!beyond || waited, "graine {seed}");
         beyond
     });
     assert!(on_top.contains(&true), "aucune graine ne montre le cas");
     assert!(on_top.contains(&false), "toutes les graines le montrent");
 }
 
-/// Défaut connu, suivi par #521. La liste est exacte : tout changement, dans un sens ou dans
-/// l'autre, rend ce test rouge. Elle dépend des instants de réveil du moteur, qui décident de ce
-/// que `a` a reçu quand il écrit : les graines en échec sont celles où il écrit sur une écriture
-/// retirée.
 #[test]
-fn s3_converges_on_only_11_of_30_seeds_until_521() {
-    let failing: Vec<u64> = thirty_runs(S3, |seed, run| (!run.outcome.converged()).then_some(seed))
-        .into_iter()
-        .flatten()
-        .collect();
-    assert_eq!(
-        failing,
-        [1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 15, 17, 20, 24, 25, 26, 28, 29, 30],
-        "graines de S3 sans convergence changées (#521). Défaut corrigé : exiger `check_converged` \
-         sur les 30 graines, puis mettre à jour L-32 et docs/RESULTATS.md. Sinon : expliquer \
-         l'écart avant de toucher à la liste."
+fn s3_converges_on_30_seeds() {
+    thirty_runs(S3, |seed, run| check_converged(seed, &run));
+}
+
+/// Cinq écritures de `a` sur `shared` après la révocation, en plus de celle posée avant.
+#[test]
+fn s3_keeps_every_honest_write_made_after_the_revocation_on_30_seeds() {
+    let text = format!(
+        "{S3}\n[[events]]\nkind = \"write\"\nat_ms = 400_000\nnode = \"a\"\n\
+         entity = \"{SHARED}\"\npriority = \"routine\"\npayload_o = 14\ncount = 5\n\
+         every_ms = 60_000\n"
     );
+    thirty_runs(&text, |seed, run| {
+        let sim = &run.simulation;
+        check_withdrawal(seed, &run);
+        check_converged(seed, &run);
+        let ours = written(sim, A, sim.key(A).expect("a"), SHARED);
+        assert_eq!(ours.len(), 6, "graine {seed}");
+        for node in HONEST {
+            assert!(
+                ours.iter().all(|id| holds(sim, node, id)),
+                "graine {seed}, nœud {node}"
+            );
+            assert_eq!(
+                published(sim, node, SHARED),
+                Some(vec![4; 14]),
+                "graine {seed}, nœud {node}"
+            );
+        }
+    });
 }
 
 #[test]

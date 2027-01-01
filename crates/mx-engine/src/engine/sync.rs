@@ -505,7 +505,7 @@ impl SyncSchedule {
 
     /// Rend l'ensemble pris par [`Self::take_cut`], limité à `MAX_CUT_PER_WINDOW` identifiants.
     fn keep_cut(&mut self, link: LinkId, skipped: BTreeSet<OpId>) {
-        let kept: BTreeSet<OpId> = skipped.into_iter().take(MAX_CUT_PER_WINDOW).collect();
+        let kept = mx_core::ordered::set(skipped.into_iter().take(MAX_CUT_PER_WINDOW));
         self.cut.insert(link, kept);
     }
 
