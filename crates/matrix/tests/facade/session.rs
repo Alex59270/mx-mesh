@@ -561,6 +561,14 @@ impl SessionTransport for Switch {
     fn more_to_read(&self) -> bool {
         false
     }
+
+    fn close(&mut self, _peer: &NodeId) {
+        unreachable!("la façade ne ferme aucun lien à session (#473)");
+    }
+
+    fn reopen(&mut self, _peer: &NodeId) {
+        unreachable!("la façade ne rouvre aucun lien à session (#473)");
+    }
 }
 
 #[test]

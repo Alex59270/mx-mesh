@@ -1265,12 +1265,11 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   par exemple, sont de plus bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire,
   suivez `next_deadline`, qui demande un pas immédiat tant qu'il reste à lire.
 - **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
-  10 ms.** Avec un lien à session, seule l'échéance suffit (« Lecture » ci-dessus). Sinon un voisin
-  prend du retard, puis perd des trames, même sous sa part. Au plus 128 trames vont au moteur à tour
-  de rôle par `step`, et 128 de plus quand une file pleine en jetterait. Un pas qui valide le
-  journal dure au moins le temps de cette écriture : l'écart réel `P` entre deux pas ne descend pas
-  sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de `P` secondes, deux bornes
-  s'appliquent à chaque voisin, et la plus basse l'emporte :
+  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
+  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
+  jetterait. Un pas qui valide le journal dure au moins le temps de cette écriture : l'écart réel
+  `P` entre deux pas ne descend pas sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de
+  `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus basse l'emporte :
   - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
     émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
   - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
@@ -1280,7 +1279,8 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin. Au-delà, elles baissent en
   proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
   par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 12 ms et
-  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée.
+  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée. Avec un lien à
+  session, seule l'échéance suffit (« Lecture » ci-dessus).
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
   rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 12 ms
