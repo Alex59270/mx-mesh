@@ -101,6 +101,8 @@ struct Monde<'a> {
     auteurs: BTreeMap<Vec<u8>, PublicKey>,
     /// Contenu et auteur des écritures `state` qu'un nœud a acceptées.
     acceptees: BTreeMap<Vec<u8>, PublicKey>,
+    /// Écritures antidatées par clé et par entité.
+    antidatees: BTreeMap<(PublicKey, EntityName), usize>,
     rang: u64,
     contourne: Contourne,
 }
@@ -144,6 +146,7 @@ impl<'a> Monde<'a> {
             revoques: BTreeMap::new(),
             auteurs: BTreeMap::new(),
             acceptees: BTreeMap::new(),
+            antidatees: BTreeMap::new(),
             rang: 0,
             contourne,
         };
@@ -175,11 +178,22 @@ impl<'a> Monde<'a> {
         Ok(())
     }
 
+    /// Chaque écriture antidatée est une racine : au-delà de ce que la classe 0 garde par auteur
+    /// et par entité, les suivantes ne sont pas écrites, car un nœud les refuserait et un autre
+    /// non.
     fn antidate(&mut self, cle: usize, entite: EntityName, recul_s: u16) -> Result<(), Echec> {
         if self.cles.is_empty() {
             return Ok(());
         }
         let cle = &self.cles[cle % self.cles.len()];
+        let deja = self
+            .antidatees
+            .entry((cle.public_key(), entite.clone()))
+            .or_default();
+        if *deja >= EngineConfig::class_0().max_heads_per_author.get() {
+            return Ok(());
+        }
+        *deja += 1;
         self.rang += 1;
         let valeur = self.rang.to_be_bytes().to_vec();
         let payload = contenu(&entite, &valeur)?;
