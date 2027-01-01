@@ -368,6 +368,48 @@ fn flash_and_immediate_data_leave_before_a_due_resend() {
 }
 
 #[test]
+fn a_resend_is_not_queued_behind_waiting_flash_data() {
+    let mut engine = credited();
+    ready(&mut engine, 0);
+    let due = data(&alert(&mut engine, ALERT, 100));
+    let waiting = alert(&mut engine, "/t1/c42/obs/alert/waiting", 3_100);
+    assert_eq!(data(&waiting), Vec::<Frame>::new());
+    assert_eq!(ready(&mut engine, 3_200).len(), 1);
+    // Écrite après le départ de la `Flash` : le renvoi, pas encore en file, passe après elle.
+    let urgent = write(
+        &mut engine,
+        "/t1/c42/obs/track/later",
+        Priority::Immediate,
+        3_300,
+    );
+    assert_eq!(data(&urgent), Vec::<Frame>::new());
+    let next = ready(&mut engine, 3_400);
+    assert_eq!(next.len(), 1);
+    assert_ne!(next, due);
+    assert_eq!(ready(&mut engine, 3_500), due);
+}
+
+#[test]
+fn a_first_send_the_queue_drops_frees_its_place() {
+    let mut engine = credited();
+    ready(&mut engine, 0);
+    write(
+        &mut engine,
+        "/t1/c42/obs/track/spent",
+        Priority::Routine,
+        50,
+    );
+    for n in 0..32 {
+        alert(&mut engine, &format!("/t1/c42/obs/alert/a{n}"), 100);
+    }
+    engine.set_link_frame_budget(LINK, FrameBudget(100));
+    assert_eq!(ready(&mut engine, 200), Vec::<Frame>::new());
+    engine.set_link_frame_budget(LINK, FrameBudget(1_200));
+    alert(&mut engine, ALERT, 300);
+    assert_eq!(engine.flash_repeats_capped(), 0);
+}
+
+#[test]
 fn one_resend_at_a_time_is_queued() {
     let mut engine = credited();
     ready(&mut engine, 0);

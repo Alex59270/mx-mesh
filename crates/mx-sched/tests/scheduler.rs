@@ -841,6 +841,22 @@ fn composite_frames_are_accounted_with_their_actual_wire_bytes() {
     );
 }
 
+#[test]
+fn only_waiting_flash_or_immediate_counts_as_urgent() {
+    for (priority, urgent) in [
+        (Priority::Flash, true),
+        (Priority::Immediate, true),
+        (Priority::Routine, false),
+    ] {
+        let mut scheduler = scheduler(0);
+        assert!(!scheduler.holds_urgent(), "file vide");
+        scheduler.enqueue(operation(priority, "/t1/c42/obs/track/a", 1, 40));
+        assert_eq!(scheduler.holds_urgent(), urgent, "{priority:?}");
+        scheduler.next_frame(1_200).expect("une trame");
+        assert!(!scheduler.holds_urgent(), "sortie");
+    }
+}
+
 proptest! {
     #[test]
     fn every_frame_respects_the_budget_and_preserves_queued_items(
