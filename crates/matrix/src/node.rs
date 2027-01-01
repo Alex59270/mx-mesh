@@ -18,7 +18,7 @@ mod metrics;
 mod session;
 
 pub(crate) use session::Session;
-use session::{SESSION_READS_PER_STEP, SESSION_WAKE};
+use session::{SESSION_IDLE_READS_PER_STEP, SESSION_WAKE};
 
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
@@ -93,7 +93,7 @@ pub enum Notice {
     /// Le lien à session n'a pas pu mener ses sessions, faute d'aléa par exemple : le nœud
     /// continue et réessaie à chaque pas. Rendu à l'entrée en panne, puis de nouveau seulement
     /// après un succès ou si le texte change.
-    SessionPollFailed(String),
+    SessionPollFailed { error: String },
     /// Trame écartée : son émetteur n'est pas un voisin déclaré.
     UnknownPeer(NodeId),
     /// Opération de registre du journal ignorée au démarrage : un enrôlement, un octroi ou un
@@ -304,8 +304,9 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// Avec un [`NodeBuilder::session_transport`](crate::NodeBuilder::session_transport), le lien
     /// d'un voisin n'est ouvert dans le moteur que quand sa session l'est, et se ferme avec elle :
     /// la file de ses trames est alors vidée, comme à son remplacement. Le premier appel mène les
-    /// sessions avant de lire ; les suivants lisent, au plus 32 fois, événements compris, puis les
-    /// mènent.
+    /// sessions avant de lire ; les suivants lisent puis les mènent. Les trames lues ont la même
+    /// borne qu'avec un transport ordinaire ; les événements et les lectures qui ne rendent rien,
+    /// 4 au plus par pas.
     ///
     /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
     /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
@@ -419,11 +420,12 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             None => self.read(now)?,
             Some(session) => {
                 let unread = self.read_session(session, now)?;
+                let mut changed = false;
                 if !first {
                     self.poll_session(session, now);
-                    self.session_events(session, now)?;
+                    changed = self.session_events(session, now)?;
                 }
-                unread
+                unread || changed
             }
         };
         self.serve(&mut served, now)?;
@@ -451,18 +453,24 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Ok(true)
     }
 
-    /// Comme [`read`](Self::read), chaque événement relayé avant la trame qui le suit.
+    /// Comme [`read`](Self::read), chaque événement relayé avant la trame qui le suit. Les
+    /// événements et les lectures sans trame ont leur borne, bien plus basse.
     fn read_session(&mut self, session: Session<T>, now: HostTime) -> Result<bool, NodeError> {
-        let mut overflowed = 0;
-        for _ in 0..SESSION_READS_PER_STEP {
+        let (mut reads, mut idle, mut overflowed) = (0, 0, 0);
+        while reads < READS_PER_STEP && idle < SESSION_IDLE_READS_PER_STEP {
             if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
+                idle += 1;
                 self.link_changed(peer, change, now)?;
             } else if let Some((peer, frame)) = self.transport.poll_recv() {
+                reads += 1;
                 self.enqueue(peer, frame, &mut overflowed, now)?;
             } else if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
                 // La lecture s'est arrêtée à cet événement.
+                idle += 1;
                 self.link_changed(peer, change, now)?;
-            } else if !(session.more_to_read)(&self.transport) {
+            } else if (session.more_to_read)(&self.transport) {
+                idle += 1;
+            } else {
                 return Ok(false);
             }
         }
@@ -474,22 +482,27 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             Ok(()) => self.poll_failure = None,
             Err(error) => {
                 if self.poll_failure.as_ref() != Some(&error) {
-                    self.notices.push(Notice::SessionPollFailed(error.clone()));
+                    self.notices.push(Notice::SessionPollFailed {
+                        error: error.clone(),
+                    });
                     self.poll_failure = Some(error);
                 }
             }
         }
     }
 
-    /// Les événements que `poll` a laissés.
-    fn session_events(&mut self, session: Session<T>, now: HostTime) -> Result<(), NodeError> {
-        for _ in 0..SESSION_READS_PER_STEP {
+    /// Relaie les événements que `poll` a laissés. Rend vrai s'il y en avait : la lecture qu'ils
+    /// retenaient, et ceux au-delà de la borne, attendent un pas immédiat.
+    fn session_events(&mut self, session: Session<T>, now: HostTime) -> Result<bool, NodeError> {
+        let mut changed = false;
+        for _ in 0..SESSION_IDLE_READS_PER_STEP {
             let Some((peer, change)) = (session.poll_event)(&mut self.transport) else {
                 break;
             };
+            changed = true;
             self.link_changed(peer, change, now)?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn link_changed(
@@ -522,10 +535,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         let Some(neighbor) = self.neighbors.get_mut(at) else {
             return Ok(());
         };
-        neighbor.up = true;
         let link = neighbor.link;
         self.handle(Event::LinkUp { link, now })
-            .map_err(|error| self.fail(error))
+            .map_err(|error| self.fail(error))?;
+        if let Some(neighbor) = self.neighbors.get_mut(at) {
+            neighbor.up = true;
+        }
+        Ok(())
     }
 
     /// Ferme le lien dans le moteur et jette ce qui restait de la session de lien, reçu ou à
@@ -602,7 +618,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne le fait seul que pour un
     /// voisin déclaré en [`LinkKind::Ip`](crate::LinkKind), à la réception d'une opération
     /// ([`NodeBuilder::neighbor_over`](crate::NodeBuilder::neighbor_over)). Avant le premier
-    /// `step`, l'appel n'ajoute rien : ce pas ouvre les liens. Moins d'une seconde monotone après
+    /// `step`, l'appel n'ajoute rien : le nœud n'a encore aucun lien à relancer. Moins d'une seconde monotone après
     /// la dernière relance de ce voisin, la nouvelle est faite à la fin de cette seconde, par le
     /// `step` que `next_deadline` demande alors.
     ///
@@ -999,9 +1015,9 @@ mod tests {
         fn publish(&mut self, _update: mx_ports::EntityUpdate) {}
     }
 
-    #[test]
-    fn a_closed_link_empties_what_the_neighbor_had_waiting_and_takes_no_more_frames() {
-        let peer = NodeId([9; 32]);
+    /// Nœud dont le seul voisin, déjà ouvert, a une trame en file, une composite entamée, une
+    /// attente, un retour annoncé et un envoi retenu.
+    fn loaded_node(peer: NodeId) -> Node<Mute, Mute> {
         let signer = Ed25519Signer::from_seed([1; 32]);
         let admin = Ed25519Signer::from_seed([2; 32]);
         let registry = mx_registry::Registry::new("t1", [mx_ports::Signer::public_key(&admin)])
@@ -1021,30 +1037,59 @@ mod tests {
             credit: None,
         };
         let mut node = Node::new(engine, Mute, Mute, None, vec![setting], 500, Vec::new());
-        let now = HostTime::new(UnixMillis(1_000), Millis(0));
-        node.step(now).expect("pas");
-        let frame = || Frame { bytes: vec![0; 4] };
-        let mut overflowed = 0;
-        node.enqueue(peer, frame(), &mut overflowed, now)
+        node.step(instant()).expect("pas");
+        node.enqueue(peer, stale(), &mut 0, instant())
             .expect("trame");
         let neighbor = &mut node.neighbors[0];
-        neighbor.parts.push_back(frame());
+        neighbor.parts.push_back(stale());
         (neighbor.waiting, neighbor.restored) = (true, true);
-        node.held.push(Action::Send {
+        node.held = vec![Action::Send {
             to: LinkId(0),
-            frame: frame(),
-        });
+            frame: stale(),
+        }];
+        node
+    }
 
-        node.link_changed(peer, LinkChange::Closed, now)
-            .expect("fermeture");
-        node.enqueue(peer, frame(), &mut overflowed, now)
-            .expect("trame");
+    fn instant() -> HostTime {
+        HostTime::new(UnixMillis(1_000), Millis(0))
+    }
 
+    fn stale() -> Frame {
+        Frame { bytes: vec![0; 4] }
+    }
+
+    fn assert_emptied(node: &Node<Mute, Mute>) {
         let neighbor = &node.neighbors[0];
         assert_eq!((neighbor.queue.len(), neighbor.bytes), (0, 0));
         assert!(neighbor.parts.is_empty() && !neighbor.waiting && !neighbor.restored);
-        assert!(!neighbor.up);
-        assert!(node.held.is_empty(), "{:?}", node.held);
+        let old = |a: &Action| matches!(a, Action::Send { frame, .. } if *frame == stale());
+        assert!(!node.held.iter().any(old), "{:?}", node.held);
+    }
+
+    #[test]
+    fn a_closed_link_empties_what_the_neighbor_had_waiting_and_takes_no_more_frames() {
+        let peer = NodeId([9; 32]);
+        let mut node = loaded_node(peer);
+
+        node.link_changed(peer, LinkChange::Closed, instant())
+            .expect("fermeture");
+        node.enqueue(peer, stale(), &mut 0, instant())
+            .expect("trame");
+
+        assert_emptied(&node);
+        assert!(!node.neighbors[0].up);
+    }
+
+    #[test]
+    fn a_replaced_link_empties_what_the_neighbor_had_waiting_then_opens_again() {
+        let peer = NodeId([9; 32]);
+        let mut node = loaded_node(peer);
+
+        node.link_changed(peer, LinkChange::Replaced, instant())
+            .expect("remplacement");
+
+        assert_emptied(&node);
+        assert!(node.neighbors[0].up);
     }
 
     #[test]

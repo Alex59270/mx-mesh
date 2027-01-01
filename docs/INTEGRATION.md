@@ -1203,8 +1203,9 @@ while !stop_requested() {
 node.shutdown(clock())?.into_iter().for_each(&mut handle);
 ```
 
-Le premier `step` ouvre un lien par voisin ; chaque `step` fait au plus 64 écritures et lit au plus
-1 024 trames, et `next_deadline` demande alors un appel immédiat. `Notice` rend les actions autres
+Le premier `step` ouvre un lien par voisin (avec un lien à session, §9, chacun quand sa session de
+lien l'est) ; chaque `step` fait au plus 64 écritures et lit au plus 1 024 trames, et
+`next_deadline` demande un appel immédiat quand il en reste. `Notice` rend les actions autres
 que `Send` et `Publish` (`Retract`, `ClockFault`…), les écritures en échec, les trames non émises
 ou d'un émetteur non déclaré. Une opération reçue que le moteur refuse n'est pas signalée. mx ne
 crée aucun fil d'exécution en mode A.
@@ -1223,7 +1224,10 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
   perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
   1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
-- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels,
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Avec un lien à session, les événements et
+  les lectures qui ne rendent pas de trame, un message de poignée de main par exemple, sont de plus
+  bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire, suivez `next_deadline`,
+  qui demande un pas immédiat tant qu'il reste à lire. Si plus arrivent entre deux appels,
   elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
 - **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
   10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
@@ -1716,6 +1720,12 @@ moteur que quand sa session de lien l'est ; ce qui est écrit avant part à l'ou
   toujours, appelez aussi `step` à l'arrivée d'une trame.
 - Si le lien ne peut pas mener ses sessions, faute d'aléa par exemple, le nœud continue et le
   signale par `Notice::SessionPollFailed`.
+- **Budget** : le lien porte moins que son lien interne ; déclarez `frame_budget(voisin,
+  FrameBudget(link.budget().0))` avant de donner le lien au constructeur.
+- **Compteurs** : le nœud prend le lien. Pour lire `LinkStats` ensuite, donnez-lui une enveloppe à
+  vous qui le partage (`Rc<RefCell<NoiseLink<…>>>`) et implémente `SessionTransport`, dont vous
+  gardez une poignée. Elle transmet toutes les méthodes de `Transport`, `poll_released` comprise, et
+  de `SessionTransport` (le `poll_event` du port, et non celui de `NoiseLink`).
 - `mx-node` n'offre pas encore le mode `noise`.
 
 À chaque tour de boucle :

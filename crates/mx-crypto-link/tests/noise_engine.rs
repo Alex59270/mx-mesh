@@ -758,8 +758,8 @@ fn a_value_lost_in_a_frame_of_the_replaced_session_is_caught_up_by_the_engine() 
     Ok(())
 }
 
-/// Un hôte de la façade ne relaie aucun remplacement : ce que `poll_released` annonce ne doit
-/// rien oublier, sinon le lien reste bloqué.
+/// Un hôte qui annonce le crédit par `poll_released` peut ne pas relayer un remplacement : ce qui
+/// est annoncé ne doit rien oublier, sinon le lien reste bloqué.
 #[test]
 fn announced_bytes_leave_no_link_blocked_by_an_unrelayed_replacement() -> AppResult<()> {
     let mut net = Net::new(&EngineConfig::class_0(), Some(SLOW), false)?;

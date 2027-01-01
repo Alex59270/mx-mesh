@@ -1,10 +1,9 @@
 use mx_core::{Millis, NodeId};
 use mx_ports::{LinkChange, SessionTransport};
 
-/// Lectures d'un pas sur un lien à session, événements retirés compris. Chaque message de poignée
-/// de main en prend une et peut coûter un calcul de clé : la borne est de quelques dizaines, très
-/// sous celle des trames d'un [`Transport`](mx_ports::Transport) ordinaire.
-pub(crate) const SESSION_READS_PER_STEP: usize = 32;
+/// Événements et lectures sans trame d'un pas sur un lien à session : borne le travail d'un pas.
+/// Les trames gardent la borne d'un [`Transport`](mx_ports::Transport) ordinaire.
+pub(crate) const SESSION_IDLE_READS_PER_STEP: usize = 4;
 
 /// Réveil demandé tant qu'un lien n'est pas ouvert : le port ne donne aucune échéance, et ce délai
 /// est celui du premier renvoi par défaut de la poignée de main `noise`. Un renvoi réglé plus

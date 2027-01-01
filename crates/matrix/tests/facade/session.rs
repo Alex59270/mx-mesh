@@ -20,8 +20,8 @@ const A: u8 = 1;
 const B: u8 = 2;
 /// Charge utile d'un datagramme UDP qui passe sans fragmentation.
 const INNER_BUDGET: usize = 1_232;
-/// Lectures d'un pas sur un lien à session.
-const READS: usize = 32;
+/// Lectures d'un pas qui ne rendent pas de trame, sur un lien à session.
+const IDLE_READS: usize = 4;
 
 /// Aléa qui ne se répète pas, et que l'essai peut mettre en panne.
 #[derive(Clone)]
@@ -206,21 +206,8 @@ fn a_write_made_before_the_link_opens_arrives_afterwards() {
 
 #[test]
 fn a_link_already_open_when_handed_over_carries_writes() {
-    let (wa, wb) = Wire::pair(A, B);
-    let mut links = [
-        noise(wa, INNER_BUDGET, A, B, Draws::of(A)),
-        noise(wb, INNER_BUDGET, B, A, Draws::of(B)),
-    ];
-    for turn in 0..20 {
-        for link in &mut links {
-            while link.poll_recv().is_some() || link.poll_event().is_some() {}
-            link.poll(Millis(turn * 10)).expect("poignée");
-            while link.poll_event().is_some() {}
-        }
-    }
-    assert!(links.iter().all(|link| link.session().is_some()));
     let hosts = [Host::default(), Host::default()];
-    let [la, lb] = links;
+    let [la, lb] = open_links();
     let mut a = builder(A, B, &hosts[0])
         .session_transport(la)
         .build()
@@ -307,7 +294,7 @@ fn a_dry_entropy_source_is_told_once_per_outage_and_the_link_opens_once_it_retur
     let told = |side: &Side| {
         side.notices
             .iter()
-            .filter(|n| matches!(n, Notice::SessionPollFailed(_)))
+            .filter(|n| matches!(n, Notice::SessionPollFailed { .. }))
             .count()
     };
     broken.set(true);
@@ -358,11 +345,14 @@ fn a_session_closed_by_the_link_takes_the_engine_link_down() {
     lose(&sides, high);
     // Plus rien du voisin : la demande est abandonnée et la session de lien jamais prouvée fermée.
     // Une écriture à chaque pas : au pas qui ferme le lien, sa trame ne doit pas partir.
+    let mut immediate = 0;
     for ms in (1_000..130_000).step_by(500) {
         sides[low].put(&format!("w{ms}"));
         sides[low].step(ms);
+        immediate += usize::from(sides[low].node.next_deadline().map(|t| t.0) == Some(0));
         lose(&sides, high);
     }
+    assert_eq!(immediate, 1, "le pas de la fermeture en demande un autre");
     assert_eq!(
         send_failures(&sides[low].notices),
         0,
@@ -382,6 +372,48 @@ fn a_session_closed_by_the_link_takes_the_engine_link_down() {
         Some(at(130_500).unix),
         "lien fermé"
     );
+}
+
+/// Deux liens dont les sessions sont ouvertes, menés sans nœud.
+fn open_links() -> [Link; 2] {
+    let (wa, wb) = Wire::pair(A, B);
+    let mut links = [
+        noise(wa, INNER_BUDGET, A, B, Draws::of(A)),
+        noise(wb, INNER_BUDGET, B, A, Draws::of(B)),
+    ];
+    for turn in 0..20 {
+        for link in &mut links {
+            while link.poll_recv().is_some() || link.poll_event().is_some() {}
+            link.poll(Millis(turn * 10)).expect("poignée");
+            while link.poll_event().is_some() {}
+        }
+    }
+    assert!(links.iter().all(|link| link.session().is_some()));
+    links
+}
+
+#[test]
+fn one_step_reads_every_data_frame_waiting_on_an_open_link() {
+    let [la, mut lb] = open_links();
+    let inbox = la.inner().inbox.clone();
+    inbox.borrow_mut().clear();
+    for n in 0..256_u16 {
+        lb.send(
+            &Destination::Peer(neighbor(A)),
+            Frame {
+                bytes: n.to_le_bytes().to_vec(),
+            },
+        )
+        .expect("envoi");
+    }
+    assert_eq!(inbox.borrow().len(), 256);
+    let host = Host::default();
+    let mut a = builder(A, B, &host)
+        .session_transport(la)
+        .build()
+        .expect("nœud");
+    a.step(at(200)).expect("pas");
+    assert_eq!(inbox.borrow().len(), 0);
 }
 
 /// Un fil qui apporte `left` demandes de session différentes, et compte les lectures.
@@ -407,7 +439,7 @@ impl Transport for Flood {
 
 #[test]
 fn a_flood_of_handshake_messages_is_read_a_bounded_number_of_times_per_step() {
-    let left = Rc::new(Cell::new(2 * READS + 4));
+    let left = Rc::new(Cell::new(2 * IDLE_READS + 2));
     let reads = Rc::new(Cell::new(0));
     let flood = Flood {
         left: Rc::clone(&left),
@@ -418,10 +450,10 @@ fn a_flood_of_handshake_messages_is_read_a_bounded_number_of_times_per_step() {
         .session_transport(noise(flood, INNER_BUDGET, A, B, Draws::of(A)))
         .build()
         .expect("nœud");
-    for (step, remaining) in [(0, READS + 4), (1, 4)] {
+    for (step, remaining) in [(0, IDLE_READS + 2), (1, 2)] {
         reads.set(0);
         node.step(at(step)).expect("pas");
-        assert_eq!(reads.get(), READS, "pas {step}");
+        assert_eq!(reads.get(), IDLE_READS, "pas {step}");
         assert_eq!(left.get(), remaining);
         assert_eq!(
             node.next_deadline().map(|t| t.0),
