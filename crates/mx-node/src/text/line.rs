@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Read};
 use std::str::FromStr;
 
 use matrix::mx_core::{DataClass, EntityName, NameError, Priority};
@@ -168,31 +168,24 @@ impl<R: BufRead> LineReader<R> {
     /// suivant la reprend.
     pub fn read_request(&mut self) -> io::Result<Option<Result<WriteRequest, Rejection>>> {
         loop {
-            let chunk = match self.input.fill_buf() {
-                Ok(chunk) => chunk,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            };
-            if chunk.is_empty() {
-                if self.buffer.is_empty() && !self.too_long {
-                    return Ok(None);
+            // Un octet de plus que la borne : le `\n` d'une ligne pleine, ou la preuve qu'elle déborde.
+            let room = MAX_LINE_BYTES + 1 - self.buffer.len();
+            let added = (&mut self.input)
+                .take(room as u64)
+                .read_until(b'\n', &mut self.buffer)?;
+            if self.buffer.last() == Some(&b'\n') {
+                self.buffer.pop();
+                if let Some(outcome) = self.finish_line() {
+                    return Ok(Some(outcome));
                 }
-                return Ok(Some(Err(self.finish_unterminated())));
-            }
-            let newline = chunk.iter().position(|&byte| byte == b'\n');
-            let part = newline.and_then(|end| chunk.get(..end)).unwrap_or(chunk);
-            if self.too_long || self.buffer.len() + part.len() > MAX_LINE_BYTES {
+            // `added` : à la fin de l'entrée, aucune branche ne doit reboucler.
+            } else if added != 0 && self.buffer.len() > MAX_LINE_BYTES {
                 self.too_long = true;
                 self.buffer.clear();
+            } else if self.buffer.is_empty() && !self.too_long {
+                return Ok(None);
             } else {
-                self.buffer.extend_from_slice(part);
-            }
-            let used = part.len() + usize::from(newline.is_some());
-            self.input.consume(used);
-            if newline.is_some() {
-                if let Some(read) = self.finish_line() {
-                    return Ok(Some(read));
-                }
+                return Ok(Some(Err(self.finish_unterminated())));
             }
         }
     }

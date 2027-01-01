@@ -13,7 +13,14 @@ type Outcome = Result<WriteRequest, Rejection>;
 
 fn read_all(input: &[u8]) -> Vec<Outcome> {
     let mut reader = LineReader::new(input);
-    std::iter::from_fn(|| reader.read_request().expect("lecture en mémoire")).collect()
+    // Borné : un lecteur qui n'avance plus échoue ici au lieu de remplir la mémoire.
+    let lines = input.split(|&byte| byte == b'\n').count();
+    let mut all = Vec::new();
+    while let Some(outcome) = reader.read_request().expect("lecture en mémoire") {
+        assert!(all.len() < lines, "plus de résultats que de lignes");
+        all.push(outcome);
+    }
+    all
 }
 
 /// La ligne `line`, `\n` ajouté, doit donner exactement un résultat.
@@ -326,6 +333,14 @@ fn a_last_line_without_newline_is_refused() {
         [not_understood(1, Fault::TooLong)]
     );
     assert_eq!(read_all(b""), []);
+    // Une ligne de la longueur permise, coupée avant son `\n`, n'est pas trop longue.
+    assert!(matches!(
+        read_all(of_length(16_384).as_bytes())[..],
+        [Err(Rejection::NotUnderstood {
+            fault: Fault::Unterminated,
+            ..
+        })]
+    ));
 }
 
 /// Les trois lignes `error` du contrat : rang, faute et message.
