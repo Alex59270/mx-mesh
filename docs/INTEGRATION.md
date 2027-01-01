@@ -620,8 +620,8 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; `flash_relay`, `flash_repeat`, `frame_budget` ou `link_credit` vise un voisin jamais
-déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
+est déclaré deux fois ; `flash_relay`, `flash_repeat`, `frame_budget` ou `link_credit` vise un voisin
+jamais déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
 journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
 par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
@@ -1496,8 +1496,8 @@ remises au transport.
 Avant le premier `step`, aucun lien n'est ouvert : `links()` est vide et `link(LinkKey(0))` rend
 `None`.
 
-`abandoned`, `evicted`, `answers_dropped`, `flash_repeats_capped`, `deactivated`, les rejets et les relances se cumulent ;
-les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
+`abandoned`, `evicted`, `answers_dropped`, `flash_repeats_capped`, `deactivated`, les rejets et les relances
+se cumulent ; les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
 deux fois compte deux fois.
 
 **Ce qui ne bouge aucun compteur**, et qu'il faut chercher ailleurs :

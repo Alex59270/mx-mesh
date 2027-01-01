@@ -6262,8 +6262,8 @@ Tout est **simulé** (`mx-sim` et moteurs), essais jetables : rien n'est mesuré
 
 ### Alertes sous pertes
 
-Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde d'un
-côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées). Coupures :
+Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde
+d'un côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées). Coupures :
 20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
 
 | pertes | coupures | avant p50 / p99 / max | après p50 / p99 / max | octets |
@@ -6290,8 +6290,8 @@ Alertes non arrivées à la fin de l'essai à 30 % : 83 avant, 24 après.
 
 **Condition de D-272, deux lectures, sans perte.**
 
-- Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`), sous
-  les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
+- Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`),
+  sous   les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
 - À graine égale, écart du pire retard des `obs` : **111 rafales sur 240 au-delà de 2 s**, médiane
   **+1,4 s**, maximum **+4,3 s**. Pour les `state` : aucune au-delà de 2 s, maximum +1,0 s.
 
