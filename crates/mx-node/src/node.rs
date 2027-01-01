@@ -68,7 +68,8 @@ impl Config {
         })
     }
 
-    /// Comme [`assemble`](Self::assemble), avec `adapter` à la place de celui du serveur TAK.
+    /// Comme [`assemble`](Self::assemble), avec `adapter` à la place de celui du serveur TAK. Une
+    /// section `[tak]` de la configuration, `publish = true` compris, est ignorée sans erreur.
     ///
     /// # Errors
     ///

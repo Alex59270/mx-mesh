@@ -192,7 +192,14 @@ fn a_closed_input_stops_the_node_once_its_requests_are_done() {
 fn a_tak_section_is_refused_with_json() {
     let (_, [a, _]) = essai();
     change(&a, "# [tak]", "[tak]");
-    for name in ["connection", "address", "server_name", "authorities"] {
+    for name in [
+        "connection",
+        "address",
+        "server_name",
+        "authorities",
+        "presentation",
+        "publish",
+    ] {
         change(&a, &format!("# {name} ="), &format!("{name} ="));
     }
     let (status, said) = Program::run(&a).end();
