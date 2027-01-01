@@ -36,8 +36,8 @@ Flash et pile **mesurées** (même machine, même dossier des sources ; Renode, 
 
 | classe 0 | `main` | reconnaissance | et cadence |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | @F0@ | @F1@ | @F2@ |
-| pic de pile (o, plafond 24 576) | @S0@ | @S1@ | @S2@ |
+| Flash du moteur (o, plafond 450 000) | 436 448 | 439 372 | 440 016 |
+| pic de pile (o, plafond 24 576) | 22 628 | 22 708 | 22 740 |
 
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 

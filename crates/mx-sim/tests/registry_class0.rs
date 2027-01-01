@@ -69,12 +69,13 @@ fn arrival(sim: &mut Simulation, from: u64, want: usize) -> Option<u64> {
     })
 }
 
-/// Après `arrival`, six périodes sans qu'aucune opération n'arrive encore.
+/// Deux périodes de classe 0 après l'arrivée à `from`, quatre sans qu'aucune opération ne soit
+/// reçue.
 fn assert_quiet(sim: &mut Simulation, from: u64) {
-    let period = EngineConfig::default().sync_period.0;
-    sim.run_until(at(from + 4 * period)).expect("avance");
+    let period = EngineConfig::class_0().sync_period.0;
+    sim.run_until(at(from + 2 * period)).expect("avance");
     let mark = sim.trace().len();
-    sim.run_until(at(from + 10 * period)).expect("avance");
+    sim.run_until(at(from + 6 * period)).expect("avance");
     let received = sim.trace()[mark..]
         .iter()
         .filter(|entry| matches!(entry, TraceEntry::Ingested { .. }))
@@ -120,7 +121,7 @@ fn missed_revocation(seed: u64, count: u64) {
 
     let after = arrival(&mut sim, now, want);
     assert!(after.is_some_and(|after| after <= 10_000), "{after:?}");
-    assert_quiet(&mut sim, now);
+    assert_quiet(&mut sim, now + after.expect("arrivé"));
 }
 
 /// Un nœud de réglage `small` qui n'a rien reçu se connecte à un registre de `count`
@@ -141,7 +142,7 @@ fn new_node(seed: u64, count: u64, small: EngineConfig, rate: Option<u64>, withi
 
     let after = arrival(&mut sim, now, want);
     assert!(after.is_some_and(|after| after <= within), "{after:?}");
-    assert_quiet(&mut sim, now);
+    assert_quiet(&mut sim, now + after.expect("arrivé"));
 }
 
 #[test]
