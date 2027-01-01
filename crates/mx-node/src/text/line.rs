@@ -19,7 +19,7 @@ pub const MAX_LINE_BYTES: usize = 16_384;
 /// Longueur maximale d'un `id`, en caractères Unicode.
 pub const MAX_ID_CHARS: usize = 64;
 
-const VERSION: u64 = 1;
+pub(super) const VERSION: u64 = 1;
 
 /// Ce qu'un message répète au plus d'une valeur reçue, en caractères.
 const SHOWN_CHARS: usize = 40;

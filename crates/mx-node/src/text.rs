@@ -2,8 +2,10 @@
 //! sortie standard.
 
 mod line;
+mod reply;
 
 pub use line::{
     Fault, LineNumber, LineReader, ReadRefusal, Rejection, RequestId, WriteRequest, MAX_ID_CHARS,
     MAX_LINE_BYTES,
 };
+pub use reply::{Data, ErrorReason, Origin, Refusal, Reply};
