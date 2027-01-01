@@ -328,7 +328,7 @@ pub use content::{
     Altitude, ConnectionId, CotObservation, CotType, DecodeError, Field, FieldError, Latitude,
     Longitude, Precision, MAX_CONTENT_LEN,
 };
-pub use event::{Attribute, EventError};
+pub use event::{date_time, unix_millis, Attribute, EventError};
 pub use name::{AreaError, EntityArea, Uid};
 pub use output::{CotOutput, PublicationCounts};
 pub use stream::{CotStream, Refusal, StreamError, MAX_EVENT_LEN};
