@@ -4,8 +4,13 @@ use alloc::vec::Vec;
 use mx_core::{EntityName, Millis, OpId, PublicKey, UnixMillis};
 use mx_ports::Outgoing;
 
+use crate::bucket::ShareBucket;
 use crate::clock_guard::shifted;
 use crate::engine::RetryLimit;
+
+/// Cadence d'un envoi répété du registre, que la vérification d'un nœud de classe 0 suit.
+const PACED_BURST: u32 = 3;
+const PACED_PER_SECOND: u32 = 30;
 
 /// Élément retenu sur un lien tant que l'empreinte du voisin n'est pas connue.
 #[derive(Debug)]
@@ -102,10 +107,19 @@ pub(crate) struct RegistrySync {
     pub(crate) after_op: Option<OpId>,
     pub(crate) skip: BTreeSet<OpId>,
     held: Vec<HeldItem>,
+    // `None` : à pleine vitesse.
+    pace: Option<ShareBucket>,
+    // Instant monotone avant lequel la cadence ne laisse rien partir.
+    due: Option<Millis>,
 }
 
 impl RegistrySync {
-    pub(crate) fn new(admins: Vec<PublicKey>, skip: BTreeSet<OpId>, held: Vec<HeldItem>) -> Self {
+    pub(crate) fn new(
+        admins: Vec<PublicKey>,
+        skip: BTreeSet<OpId>,
+        held: Vec<HeldItem>,
+        paced: bool,
+    ) -> Self {
         Self {
             admins,
             admin_index: 0,
@@ -114,7 +128,44 @@ impl RegistrySync {
             after_op: None,
             skip,
             held,
+            pace: paced.then(|| ShareBucket::new(PACED_BURST, PACED_PER_SECOND)),
+            due: None,
         }
+    }
+
+    pub(crate) fn is_paced(&self) -> bool {
+        self.pace.is_some()
+    }
+
+    /// L'instant monotone que la cadence fait attendre ; `None` si rien ne la fait attendre.
+    pub(crate) fn due(&self) -> Option<Millis> {
+        self.due
+    }
+
+    /// Ouvre une étape à `now` ; faux si la cadence la fait encore attendre.
+    pub(crate) fn start_step(&mut self, now: Millis) -> bool {
+        if self.due.is_some_and(|due| now < due) {
+            return false;
+        }
+        self.due = None;
+        if let Some(pace) = self.pace.as_mut() {
+            pace.refill(now);
+        }
+        true
+    }
+
+    /// Vrai si une opération de plus peut partir, qu'elle compte alors ; sinon note l'instant
+    /// du prochain jeton.
+    pub(crate) fn take_slot(&mut self, now: Millis) -> bool {
+        let Some(pace) = self.pace.as_mut() else {
+            return true;
+        };
+        if !pace.ready(None) {
+            self.due = Some(Millis(now.0.saturating_add(pace.wait(None).0)));
+            return false;
+        }
+        pace.spend(None);
+        true
     }
 
     pub(crate) fn into_held(self) -> Vec<HeldItem> {

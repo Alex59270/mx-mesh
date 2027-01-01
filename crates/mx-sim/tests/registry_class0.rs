@@ -1,5 +1,4 @@
-//! Une révocation manquée parmi plus d'opérations qu'un nœud de classe 0 n'en vérifie d'un coup
-//! finit par lui arriver.
+//! Un registre plus grand que ce qu'un nœud de classe 0 vérifie d'un coup finit par lui arriver.
 
 use std::num::NonZeroU64;
 
@@ -124,7 +123,43 @@ fn missed_revocation(seed: u64, count: u64) {
     assert_quiet(&mut sim, now);
 }
 
+/// Un nœud de réglage `small` qui n'a rien reçu se connecte à un registre de `count`
+/// enrôlements.
+fn new_node(seed: u64, count: u64, small: EngineConfig, rate: Option<u64>, within: u64) {
+    let (keys, _) = keys(seed, count);
+    let mut sim = simulation(seed, small);
+    let mut now = 1_000;
+    for key in &keys {
+        sim.enrol(ADMIN, key).expect("enrôlement");
+        now += 10;
+        sim.run_until(at(now)).expect("avance");
+    }
+    let want = registry_ops(&sim, ADMIN);
+
+    sim.connect_with_profiles(ADMIN, SMALL, link(20), profile(rate), profile(rate))
+        .expect("lien");
+
+    let after = arrival(&mut sim, now, want);
+    assert!(after.is_some_and(|after| after <= within), "{after:?}");
+    assert_quiet(&mut sim, now);
+}
+
 #[test]
 fn a_missed_revocation_among_fifty_operations_reaches_a_class_0_node() {
     missed_revocation(101, 50);
+}
+
+#[test]
+fn a_new_class_0_node_gets_a_registry_of_fifty_operations() {
+    new_node(101, 50, EngineConfig::class_0(), Some(250_000), 240_000);
+}
+
+#[test]
+fn a_registry_larger_than_the_default_burst_reaches_a_new_node_at_unlimited_rate() {
+    new_node(101, 400, EngineConfig::default(), None, 40_000);
+}
+
+#[test]
+fn a_registry_of_512_operations_reaches_a_new_node_at_ten_megabits() {
+    new_node(101, 512, EngineConfig::default(), Some(10_000_000), 40_000);
 }

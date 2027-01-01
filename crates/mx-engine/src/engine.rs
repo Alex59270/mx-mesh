@@ -1243,6 +1243,7 @@ impl<
             self.syncs.next_resend(),
             self.syncs.next_work(),
             self.next_repeat(),
+            self.next_paced_send(),
         ]
         .into_iter()
         .flatten()
@@ -1259,6 +1260,19 @@ impl<
             deadline = Some(deadline.map_or(at, |current| UnixMillis(current.0.min(at.0))));
         }
         deadline
+    }
+
+    /// Échéance de la prochaine opération d'un envoi cadencé du registre, en temps physique.
+    fn next_paced_send(&self) -> Option<UnixMillis> {
+        let due = self
+            .registry_syncs
+            .values()
+            .filter_map(RegistrySync::due)
+            .min()?;
+        let wait = due.0.saturating_sub(self.guard.monotonic().0);
+        Some(UnixMillis(
+            self.guard.last_physical().0.saturating_add(wait),
+        ))
     }
 
     /// Entrées abandonnées faute de réponse après toutes les relances, depuis la création,
@@ -1821,7 +1835,11 @@ impl<
         held: Vec<HeldItem>,
     ) -> Result<(), EngineError> {
         let admins: Vec<PublicKey> = self.registry.anchor().collect();
-        let mut sync = RegistrySync::new(admins, skip, held);
+        let paced = self
+            .registry_links
+            .get(&link)
+            .is_some_and(RegistryLink::repeats_resend);
+        let mut sync = RegistrySync::new(admins, skip, held, paced);
         if self.step_registry_sync(link, &mut sync)? {
             self.enqueue_held(link, sync.into_held(), true);
         } else {
@@ -1851,6 +1869,9 @@ impl<
         sync: &mut RegistrySync,
     ) -> Result<bool, EngineError> {
         const ENTITY_PAGE: usize = 16;
+        if !sync.start_step(self.guard.monotonic()) {
+            return Ok(false);
+        }
         let limit = self.config.parents_answer_capacity.get();
         let mut enqueued = 0_usize;
 
@@ -1930,7 +1951,7 @@ impl<
             let Some(body) = encode_reply_body(&held.to_envelope(), self.budget_of(link)) else {
                 continue;
             };
-            if *enqueued == limit {
+            if *enqueued == limit || !sync.take_slot(self.guard.monotonic()) {
                 return Ok(false);
             }
             if let Some(state) = self.registry_links.get_mut(&link) {
@@ -2830,8 +2851,8 @@ impl<
         answers_waiting
             || self
                 .registry_syncs
-                .keys()
-                .any(|&link| self.has_credit(link))
+                .iter()
+                .any(|(&link, sync)| sync.due().is_none() && self.has_credit(link))
             || self.merged.awaiting_len() > 0
     }
 

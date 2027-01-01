@@ -41,6 +41,7 @@ mod receive;
 mod reconcile;
 mod registry;
 mod registry_known;
+mod registry_pace;
 mod registry_propagation;
 mod relay;
 mod republication;

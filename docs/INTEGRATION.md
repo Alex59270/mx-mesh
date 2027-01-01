@@ -327,13 +327,17 @@ rustflags = [
   les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant l'attente
   jusqu'à `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que
   le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par
-  `LinkReady`. À la réception, une opération `_mx` déjà au journal est reconnue à son `OpId` sans
-  vérifier de signature, au prix d'un seizième de jeton de vérification du lien ; la copie reçue
-  n'est ni gardée ni relayée (#704). Une `sync_period` nulle coupe l'empreinte périodique. Coûts
-  et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de
-  `reconcile`. Un lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond
-  à une empreinte au plus une fois par lien et par période, plus une fois quand un envoi du
-  registre vient d'être accordé parce que les registres diffèrent (D-267).
+  `LinkReady`. L'envoi d'amorçage et le premier renvoi d'un écart partent à pleine vitesse ; à
+  partir du deuxième renvoi du même écart, les opérations sont mises en file à 30 par seconde,
+  rafale de 3, et `next_deadline` annonce la suite : un voisin de classe 0, qui vérifie 33
+  signatures par seconde, finit par tout recevoir (#704). À la réception, une opération `_mx` déjà
+  au journal est reconnue à son `OpId` sans vérifier de signature, au prix d'un seizième de jeton
+  de vérification du lien ; la copie reçue n'est ni gardée ni relayée (#704). Une `sync_period`
+  nulle coupe l'empreinte périodique. Coûts et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni
+  le relais ni l'empreinte ne dépendent de `reconcile`. Un lien dont le budget ne porte pas la
+  trame est passé sans erreur. Un nœud répond à une empreinte au plus une fois par lien et par
+  période, plus une fois quand un envoi du registre vient d'être accordé parce que les registres
+  diffèrent (D-267).
 - **Renvoi des alertes `Flash`** (D-272) : `Engine::set_link_flash_repeat(link, true)` fait repartir
   sur `link` une opération `Flash` hors `_mx`, écrite par le nœud ou relayée par lui, deux fois au
   plus, 3 s et 8 s après son premier envoi, au temps monotone et sans attendre d'accusé. Coupé par

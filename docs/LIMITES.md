@@ -932,6 +932,9 @@ Si un seul sens était coupé, elle peut tarder bien davantage, jusqu'à `sync_p
 l'émetteur, qui recevait encore les `05`, a usé ses envois dans le vide et leur espacement s'est
 allongé (mesuré en simulation : 30 s après 45 s de coupure, 390 s après 10 min, malgré l'appel)
 (D-267).
+Un nœud de classe 0 ne vérifie pas un registre de plus de quelques dizaines d'opérations envoyé
+d'un trait : ce qui lui manque n'arrive qu'au deuxième renvoi, cadencé. Un nœud neuf peut ainsi
+attendre quelques minutes (simulé, `docs/RESULTATS.md`, `#704`).
 **Statut (2026-12-26) : acceptée (D-200).**
 
 ## L-32 : après une révocation, une écriture honnête peut ne pas atteindre un nœud coupé (#486, #521)

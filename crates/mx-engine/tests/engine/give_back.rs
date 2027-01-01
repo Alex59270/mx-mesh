@@ -253,6 +253,18 @@ fn nothing_is_given_to_a_neighbor_of_another_registry() {
 }
 
 #[test]
+fn a_cut_write_is_given_to_a_neighbor_that_caught_up_with_the_registry() {
+    let mut engine = node();
+    let (cut, _) = scene(&mut engine, 1);
+    hear(&mut engine, Some(RegistryFingerprint::new([0xab; 32])));
+    assert!(given(&mut engine, &cut).is_empty());
+
+    hear(&mut engine, None);
+
+    assert_eq!(given(&mut engine, &cut), ids(&cut));
+}
+
+#[test]
 fn the_registry_is_compared_at_the_time_of_the_answer() {
     let mut engine = node();
     let (cut, _) = scene(&mut engine, 1);
