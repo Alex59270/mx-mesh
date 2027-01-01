@@ -135,6 +135,8 @@ pub struct NoiseLink<T, E> {
     more: bool,
     /// Compteurs de la session de lien épuisés.
     exhausted: bool,
+    /// Fermé par l'hôte : rien n'est mené, et tout ce qui est lu est jeté.
+    closed: bool,
     credit: Credit,
     /// Le crédit est rendu par `poll_released` : rien n'en est plus oublié.
     announcing: bool,
@@ -176,6 +178,7 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
             held: None,
             more: false,
             exhausted: false,
+            closed: false,
             credit: Credit::default(),
             announcing: false,
             stats: LinkStats::default(),
@@ -221,8 +224,8 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// renouvellement ne se relaie pas ainsi et les octets restent dus. Pour la même raison le
     /// lien interne compte aussi ce qu'il perd, comme le demande [`PacedTransport::released`].
     ///
-    /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne peut pas
-    /// relayer un remplacement, la façade `matrix`, reste ainsi débloqué.
+    /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne relaie pas
+    /// un remplacement reste ainsi débloqué.
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
         let event = self.events.pop_front()?;
         // Le moteur ne repart pas d'un crédit plein à un renouvellement.
@@ -236,7 +239,8 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// monotone, que le lien garde pour les trames lues jusqu'à l'appel suivant.
     ///
     /// Sur un lien au compteur d'envoi épuisé, rien n'est mené ni effacé : il garde ses clés
-    /// jusqu'à sa destruction.
+    /// jusqu'à sa destruction ou sa fermeture ([`SessionTransport::close`]). Sur un lien fermé,
+    /// rien n'est mené non plus.
     ///
     /// # Errors
     /// [`HandshakeError::Entropy`] si l'hôte ne donne pas d'aléa pour une nouvelle demande :
@@ -244,7 +248,7 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// qu'un message est parti, ni qu'une session de lien est ouverte.
     pub fn poll(&mut self, now: Millis) -> Result<(), HandshakeError> {
         self.now = Some(now);
-        if !self.exhausted {
+        if !self.exhausted && !self.closed {
             let actions = self.handshake.poll(now)?;
             self.act(now, None, actions);
         }
@@ -423,9 +427,10 @@ fn count(counter: &mut u64) {
 impl<T: PacedTransport, E: Entropy> NoiseLink<T, E> {
     /// Octets de trames mx à passer au moteur : ceux que le lien interne a écoulés, surcoûts,
     /// messages de poignée de main et trames vides retirés, et sans ceux remis avant le dernier
-    /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement. Ceux des
-    /// trames que `send` a refusées sans les remettre au lien interne sont rendus aussi, sauf
-    /// refus antérieur à un tel événement. À appeler à chaque tour de boucle.
+    /// événement retiré ([`poll_event`](Self::poll_event)) autre qu'un renouvellement, ou avant
+    /// la dernière fermeture ([`SessionTransport::close`]). Ceux des trames que `send` a refusées
+    /// sans les remettre au lien interne sont rendus aussi, sauf refus antérieur à un tel
+    /// événement ou à une telle fermeture. À appeler à chaque tour de boucle.
     pub fn release(&mut self, now: Millis) -> ReleasedBytes {
         let drained = self.inner.released(now);
         ReleasedBytes(self.credit.release(drained.0))
@@ -447,9 +452,10 @@ impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
         (bytes > 0).then_some((self.neighbor, ReleasedBytes(bytes)))
     }
 
-    /// `Unreachable` sans session de lien établie, sans rien mettre en file. `Closed` une fois les
-    /// compteurs de la session de lien épuisés : le lien n'émet ni ne lit plus rien, et l'hôte le
-    /// rouvre. Un lien ainsi épuisé garde ses clés jusqu'à sa destruction.
+    /// `Unreachable` sans session de lien établie, lien fermé compris, sans rien mettre en file.
+    /// `Closed` une fois les compteurs de la session de lien épuisés : le lien n'émet ni ne lit
+    /// plus rien, et l'hôte le ferme puis le rouvre. Un lien ainsi épuisé garde ses clés jusqu'à
+    /// sa fermeture ou sa destruction.
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         let (len, max) = (frame.bytes.len(), self.budget.0);
         let refusal = if self.exhausted {
@@ -476,12 +482,18 @@ impl<T: Transport, E: Entropy> Transport for NoiseLink<T, E> {
     }
 
     /// Ne reçoit pas l'heure : les trames sont datées du dernier [`NoiseLink::poll`], et rien
-    /// n'est lu avant le premier. Un message de poignée de main au plus est traité par appel.
+    /// n'est lu avant le premier. Un lien fermé lit et jette tout, [`MAX_DISCARDS_PER_POLL`]
+    /// trames au plus par appel, sans les compter dans [`LinkStats`]. Un message de poignée de
+    /// main au plus est traité par appel.
     ///
     /// `None` : rien à rendre maintenant. Le lien interne est vide ; un événement attend d'être
     /// retiré, et rien n'est alors lu, le lien interne gardant les trames dans la limite de sa
     /// propre file ; ou une borne est atteinte, ce que [`NoiseLink::more_to_read`] dit.
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        if self.closed {
+            self.more = (0..MAX_DISCARDS_PER_POLL).all(|_| self.inner.poll_recv().is_some());
+            return None;
+        }
         let now = self.now?;
         if self.exhausted || !self.events.is_empty() {
             return None;
@@ -540,6 +552,27 @@ impl<T: Transport, E: Entropy> SessionTransport for NoiseLink<T, E> {
 
     fn more_to_read(&self) -> bool {
         NoiseLink::more_to_read(self)
+    }
+
+    fn close(&mut self, peer: &NodeId) {
+        if *peer != self.neighbor || self.closed {
+            return;
+        }
+        self.closed = true;
+        self.handshake.reset();
+        self.events.clear();
+        self.held = None;
+        self.exhausted = false;
+        // L'hôte remet `LinkDown` à son moteur, dont le crédit repartira au maximum.
+        if !self.announcing {
+            self.credit.forget();
+        }
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        if *peer == self.neighbor {
+            self.closed = false;
+        }
     }
 }
 

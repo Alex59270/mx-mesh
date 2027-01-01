@@ -9,7 +9,7 @@
 //! | [`AccessPolicy`] | `AllowAll`, `StaticAccessPolicy` | le moteur |
 //! | [`Reconciler`] | `mx-sync` | le moteur |
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
-//! | [`SessionTransport`] | `mx-crypto-link` (`NoiseLink`) | personne encore |
+//! | [`SessionTransport`] | `mx-crypto-link` (`NoiseLink`) | la façade |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
 //! | [`OrderHandler`] | personne, volontairement | personne |
 //!
@@ -850,7 +850,7 @@ pub enum LinkChange {
 ///
 /// Un lien épuisé, dont `send` rend [`TransportError::Closed`], n'est plus ouvert
 /// ([`is_up`](Self::is_up)) et ne rend pas [`LinkChange::Closed`] pour le dire : l'hôte le
-/// rouvre.
+/// ferme ([`close`](Self::close)) puis le rouvre ([`reopen`](Self::reopen)).
 pub trait SessionTransport: Transport {
     /// Ce que [`poll`](Self::poll) peut refuser.
     type Error: core::error::Error;
@@ -871,6 +871,27 @@ pub trait SessionTransport: Transport {
 
     /// Vrai quand la lecture s'est arrêtée à une borne et que des trames attendent peut-être.
     fn more_to_read(&self) -> bool;
+
+    /// Ferme le lien vers `peer` jusqu'à [`reopen`](Self::reopen). Fermé, le lien oublie ses clés
+    /// de session et les événements non retirés, ne remet plus rien au lien de dessous et jette ce
+    /// qu'il lit, demandes d'ouverture comprises : l'hôte continue de l'appeler
+    /// ([`Transport::poll_recv`]). Aucun changement n'est rendu : l'hôte remet lui-même `LinkDown`
+    /// à son moteur. Le voisin n'est pas prévenu. Ce qui était déjà remis au lien de dessous peut
+    /// encore partir.
+    ///
+    /// [`Transport::send`] vers ce voisin rend alors [`TransportError::Unreachable`] ;
+    /// [`TransportError::Closed`] reste le propre d'un lien épuisé, que l'hôte rouvre. La
+    /// fermeture ne survit pas à un redémarrage : un lien construit de nouveau n'est pas fermé.
+    ///
+    /// Sans effet, et sans le dire, pour un voisin inconnu ; sans effet pour un lien déjà fermé.
+    fn close(&mut self, peer: &NodeId);
+
+    /// Rouvre un lien fermé par [`close`](Self::close) : la poignée de main repart au
+    /// [`poll`](Self::poll) suivant. Ce que le lien de dessous a reçu pendant la fermeture et que
+    /// [`Transport::poll_recv`] n'a pas encore jeté est alors lu comme une trame en retard.
+    ///
+    /// Sans effet pour un voisin inconnu ou un lien que `close` n'a pas fermé.
+    fn reopen(&mut self, peer: &NodeId);
 }
 
 /// Côté système hôte : ce que l'intégrateur implémente (docs/INTEGRATION.md).

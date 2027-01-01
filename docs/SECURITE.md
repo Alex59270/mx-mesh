@@ -34,7 +34,8 @@ que mx fait, ce qui est reporté.
   garde ; puis à la fermeture, à l'abandon d'une poignée de main non confirmée, à un second
   remplacement et à la destruction du lien. Un hôte qui n'appelle plus le lien sans le détruire
   garde ces clés. De même, un lien au compteur d'envoi épuisé (2^64 trames, théorique) ne mène
-  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction.
+  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction ou
+  sa fermeture par l'hôte (`SessionTransport::close`, D-276).
   **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible par qui lit la
   mémoire.** Constaté par essai sur x86-64 en `--release` : la clé de chaînage d'une poignée de
   main a été retrouvée en mémoire, et une clé de transport recalculée à partir d'elle. Ce que
@@ -325,7 +326,8 @@ que mx fait, ce qui est reporté.
 - **Menace.** Un nœud autorisé, fautif ou capturé, écrit des `state`, des `_mx` ou des `obs` sous
   des noms toujours neufs (`#583`) jusqu'à remplir la mémoire ou le disque de ses pairs, qui
   s'arrêtent alors (D-220 pour le disque). La révocation de sa clé arrête ses écritures
-  suivantes, mais n'enlève pas du journal ses `state`.
+  suivantes, mais n'enlève pas du journal ses `state`. Les essais créés par `mx-node create`
+  donnent à chaque nœud le droit d'écrire sous `<cellule>/state` (`#714`).
 - **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
   seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
   d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).

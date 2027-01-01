@@ -48,7 +48,7 @@ fn fault_of(result: Result<Rights, RightsError>) -> OperationFault {
 }
 
 #[test]
-fn creation_enrols_both_nodes_and_lets_them_write_the_cot_space() {
+fn creation_enrols_both_nodes_and_lets_them_write_obs_and_state() {
     let dir = trial();
     let file = std::fs::read(dir.join("a/rights.toml")).expect("droits de a");
     assert_eq!(
@@ -70,6 +70,10 @@ fn creation_enrols_both_nodes_and_lets_them_write_the_cot_space() {
                 Right::Grant {
                     key: key(node),
                     prefix: prefix("c1/obs"),
+                },
+                Right::Grant {
+                    key: key(node),
+                    prefix: prefix("c1/state"),
                 },
             ]
         })
@@ -527,6 +531,10 @@ fn a_trial_of_five_shares_one_rights_file_that_covers_every_key() {
                 Right::Grant {
                     key: key(node),
                     prefix: prefix("c1/obs"),
+                },
+                Right::Grant {
+                    key: key(node),
+                    prefix: prefix("c1/state"),
                 },
             ]
         })

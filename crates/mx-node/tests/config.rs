@@ -1,11 +1,13 @@
 //! Lecture de la configuration, depuis un fichier et depuis un texte : les refus.
 
 mod common;
+#[path = "common/wire.rs"]
+mod wire;
 
 use std::path::{Path, PathBuf};
 
 use common::{key, rights_text, seed, signed, signer, trial, write, ADMIN, NODE_A, NODE_B};
-use matrix::mx_core::{EntityPrefix, Hlc};
+use matrix::mx_core::{EntityPrefix, Hlc, NodeId};
 use matrix::mx_registry;
 use mx_node::{Config, ConfigError, FileError, LinkSettingError, OperationFault, RightsError};
 
@@ -622,4 +624,24 @@ fn a_tak_refusal_names_the_configuration_file() {
         said.starts_with(&format!("section [tak] de {file:?} : ")),
         "{said}"
     );
+}
+
+/// Ce que dit la documentation de `assemble_over` : la section `[tak]` n'y sert à rien et n'est
+/// pas une erreur.
+#[test]
+fn assembly_over_another_adapter_ignores_a_publishing_tak_section() {
+    let (dir, text) = node_a();
+    certificates(&dir);
+    let config = Config::from_toml(&format!("{text}{TAK}"), &dir).expect("configuration");
+    assert!(config.has_tak());
+    let neighbors = config.neighbors();
+    let wire = wire::Wire {
+        me: NodeId(config.public_key().0),
+        inbox: Default::default(),
+        outbox: Default::default(),
+    };
+    let adapter = mx_node::text::TextAdapter::new();
+    config
+        .assemble_over(adapter, wire, mx_store_mem::MemStore::new(), neighbors)
+        .expect("assemblage");
 }
