@@ -59,6 +59,20 @@ fn the_host_turns_the_resend_off_for_one_neighbor() {
 }
 
 #[test]
+fn turning_the_resend_off_for_one_neighbor_leaves_it_on_for_the_other() {
+    let both: Declare = |b| {
+        b.neighbor(neighbor(2))
+            .neighbor(neighbor(3))
+            .flash_repeat(neighbor(2), false)
+    };
+    let other: Declare = |b| b.neighbor(neighbor(1));
+    let mut net = Net::new([both, other, other]);
+    net.write_lost(0, Priority::Flash, 0);
+    net.settle(8_000);
+    assert_eq!([net.alerts(1), net.alerts(2)], [0, 1]);
+}
+
+#[test]
 fn a_resend_setting_for_an_undeclared_neighbor_is_refused() {
     let (host, wire) = (Host::default(), Wire::alone(1));
     let built = crate::node::builder(1, &host, &wire)

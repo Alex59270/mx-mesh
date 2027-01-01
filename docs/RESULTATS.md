@@ -6291,12 +6291,27 @@ Alertes non arrivées à la fin de l'essai à 30 % : 83 avant, 24 après.
 **Condition de D-272, deux lectures, sans perte.**
 
 - Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`),
-  sous   les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
+  sous les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
 - À graine égale, écart du pire retard des `obs` : **111 rafales sur 240 au-delà de 2 s**, médiane
   **+1,4 s**, maximum **+4,3 s**. Pour les `state` : aucune au-delà de 2 s, maximum +1,0 s.
 
 Cause : sans crédit de lien, le moteur remet chaque renvoi dès qu'il est dû ; les 32 renvois d'une
 rafale sont dus presque ensemble et occupent le lien d'un bloc, environ 4 s.
+
+**Avec un crédit de 2 trames** (avant et après, sans perte, mêmes graines) : **1 rafale sur 240**
+au-delà de 2 s à graine égale (`obs`, maximum +2,3 s), médiane 0 ; pire retard global inchangé.
+
+### Relance chez le voisin (D-271)
+
+Lien IP, 20 alertes `state` espacées de 60 s, réconciliation périodique écartée, une graine. Trames
+émises par le voisin qui les reçoit, toutes catégories.
+
+| renvoi | coupé | allumé |
+|---|---:|---:|
+| sans alerte | 5 trames, 61 o | 5 trames, 61 o |
+| 20 alertes | 11 trames, 265 o | 68 trames, 8 334 o |
+
+Chaque renvoi reçu après un silence relance l'échange : l'écart est surtout de la réconciliation.
 
 ### Repos de 24 h
 

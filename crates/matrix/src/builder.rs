@@ -232,8 +232,9 @@ impl<A, T, S> NodeBuilder<A, T, S> {
 
     /// Déclare un voisin et la nature du lien qui le joint. Sur [`LinkKind::Ip`], une opération
     /// `Flash` hors `_mx`, reçue d'un autre voisin et nouvelle dans le journal, est aussi mise en
-    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'est ni acquittée ni
-    /// réémise : seule la réconciliation rattrape sa perte.
+    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'attend aucun accusé ; le
+    /// renvoi des alertes ([`flash_repeat`](Self::flash_repeat), actif par défaut) la fait
+    /// repartir deux fois au plus, et au-delà seule la réconciliation rattrape sa perte.
     ///
     /// Sur [`LinkKind::Ip`] toujours, une opération que le nœud ne refuse pas, reçue de ce voisin
     /// après un silence d'au moins 3 s et d'au moins deux fois le plus grand de ses deux derniers

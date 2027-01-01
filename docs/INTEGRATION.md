@@ -343,7 +343,11 @@ rustflags = [
   - Le voisin peut la recevoir deux ou trois fois : l'`OpId` absorbe les doublons, l'hôte n'en
     voit qu'une. Aucun format de trame ne change. Rien ne dit qu'elle est arrivée.
   - Une alerte écrite plus de 8 s avant le retour d'un lien coupé n'en profite pas : elle attend
-    la relance (§7) ou la réconciliation. Coûts mesurés : `docs/RESULTATS.md` (`#564`).
+    la relance (§7) ou la réconciliation. Coûts simulés : `docs/RESULTATS.md` (`#564`).
+  - **Lien lent sans crédit** : les renvois d'une rafale sont dus presque ensemble et partent d'un
+    bloc (simulé, 9 600 bit/s, 50 alertes : environ 4 s d'antenne, devant les `Routine`). Deux
+    parades : déclarez `link_credit` si le transport annonce ses octets libérés (§5), ce qui laisse
+    les renvois attendre leur tour, ou coupez-les pour ce voisin avec `flash_repeat(id, false)`.
 - **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
@@ -375,10 +379,11 @@ rustflags = [
     boucles, mais des copies en double sont émises et coûtent du débit. Avec la façade, déclarez
     Meshtastic ou MeshCore `Radio` ; pour un lien IP dans un de ces cas, ajoutez
     `flash_relay(id, false)`. Coût mesuré : `docs/RESULTATS.md` (`#454`, `#565`).
-  - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
-    que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
-    rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
-    obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
+  - **Ce qu'il ne garantit pas** : une copie relayée n'attend aucun accusé. Le renvoi des alertes
+    (ci-dessus), s'il est actif sur ce lien, la fait repartir deux fois au plus ; au-delà, et pour
+    une opération que le budget du lien ne porte pas, passée sans erreur, seule la
+    réconciliation rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il
+    les obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
     avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
     révocation.
   - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).

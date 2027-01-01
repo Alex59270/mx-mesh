@@ -128,7 +128,7 @@ fn ip_chain() -> [Declare; 3] {
 }
 
 /// Trois nœuds, chacun voisin IP des deux autres.
-fn ip_chain_closed() -> [Declare; 3] {
+fn ip_loop() -> [Declare; 3] {
     [
         |b| {
             b.neighbor_over(neighbor(2), LinkKind::Ip)
@@ -387,7 +387,7 @@ fn an_ip_loop_goes_quiet_and_each_host_gets_the_alert_once() {
 
 #[test]
 fn an_ip_loop_with_resends_goes_quiet_and_each_host_gets_the_alert_once() {
-    let mut net = Net::new(ip_chain_closed());
+    let mut net = Net::new(ip_loop());
     net.write(0, Priority::Flash, 0);
     for ms in (1_000..=9_000).step_by(1_000) {
         net.settle(ms);
