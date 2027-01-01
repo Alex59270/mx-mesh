@@ -6259,15 +6259,15 @@ cas** (`lien-cd`, `10.214.3.0/24`), coupé par `netem` (100 % de pertes aux deux
 | S2, relais honnête | un petit relais relié aux deux `taky` en TLS ; il garde la dernière version de chaque objet (heure CoT la plus récente), sonde chaque serveur toutes les 5 s, se reconnecte après 12 s de silence et renvoie à chaque côté ce qui lui manque | c'est ce qu'un intégrateur écrirait : `taky` rend ses objets à la connexion, il suffit de se reconnecter et de fusionner |
 | M, mx | la chaîne `a – b – c – d – e` de la démonstration | l'état actuel du dépôt |
 
-mx traverse trois liens et deux relais d'un `taky` à l'autre, les cas sans mx un seul lien. S1 passe en
-clair et sans authentification ; S2 en TLS ; mx en trames scellées.
+mx traverse trois liens et deux relais d'un `taky` à l'autre, les cas sans mx un seul lien. S1 passe
+en clair et sans authentification ; S2 en TLS ; mx en trames scellées.
 
 Un tour joue les trois cas dans un ordre tiré au hasard, avec la même durée de coupure (90 à 119 s,
-tirée par tour) ; chaque passage part d'une pile neuve. Avant la coupure, un objet de chaque site et un
-repère commun sont posés et l'accord des deux `taky` attendu. Instants comptés depuis la coupure :
-+10 s un objet `a1` sur le site a et `d1` sur le site d ; +20 s le repère modifié sur a ; +30 s le même
-repère modifié sur d (la dernière modification) ; +40 s un objet de chaque site, `r-a` et `r-d`, **renvoyés**
-60 s après le retour du lien. La fin du passage est 180 s après le retour.
+tirée par tour) ; chaque passage part d'une pile neuve. Avant la coupure, un objet de chaque site et
+un repère commun sont posés et l'accord des deux `taky` attendu. Instants comptés depuis la coupure
+: +10 s un objet `a1` sur le site a et `d1` sur le site d ; +20 s le repère modifié sur a ; +30 s le
+même repère modifié sur d (la dernière modification) ; +40 s un objet de chaque site, `r-a` et
+`r-d`, **renvoyés** 60 s après le retour du lien. La fin du passage est 180 s après le retour.
 
 ### Attendu, écrit avant la première mesure
 
