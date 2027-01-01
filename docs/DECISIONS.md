@@ -3991,7 +3991,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-174 : contrôle d'accès par préfixe (`AccessPolicy`) en 5b : écriture seule, `_mx` *fail-closed* et retrait à horizon
 
 - **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
-  D-026, D-028, D-029, D-051, D-130, D-161 et D-162 ; complétée par D-180
+  D-026, D-028, D-029, D-051, D-130, D-161 et D-162 ; complétée par D-180 et D-277
 - **Contexte** : le registre n'offre qu'une autorisation binaire par théâtre (Q-1, R-8, M-6) :
   toute clé enrôlée écrit partout hors `_mx`. Un contrôle de lecture/relais par préfixe casserait
   la garde (T5) et la réconciliation globale (T6) sans apporter de confidentialité avant l'E2E
@@ -4902,7 +4902,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200 et D-267
+  précise D-144 ; amendée par D-200 et D-267 ; complétée par D-277
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -6966,3 +6966,18 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : la forme de l'annonce, sa taille et sa protection sont à concevoir et à montrer
   avant le code (#611) ; deux versions du produit restent compatibles tant que ce jeu commun existe.
 - **On y revient si** : un autre logiciel que mx doit parler directement ces trames.
+
+## D-277 : `mx-node` range au journal les opérations de son fichier des droits
+
+- **Statut** : acceptée (2027-01-01, choix du mainteneur, `#672`) ; complète D-174 et D-195
+- **Contexte** : données au seul registre, ces opérations n'étaient pas transmises aux voisins ;
+  ajouter un nœud imposait de changer le fichier des droits de tous les autres.
+- **Décision** : au démarrage, `mx-node` range au journal les opérations du fichier des droits qui y
+  manquent, les valide, puis assemble le nœud ; une panne empêche le démarrage. Le moteur les
+  transmet comme toute autre opération.
+- **Alternative écartée** : recopier le même fichier sur tous les nœuds à chaque ajout.
+- **Conséquences** : un nœud neuf se fait connaître par son propre fichier. Effacer une ligne d'un
+  fichier, ou un nœud de ce fichier, ne retire plus aucun droit : seuls un retrait signé du droit ou
+  une révocation de la clé le font, et ils sont définitifs. Des fichiers différents d'un nœud à
+  l'autre s'additionnent.
+- **On y revient si** : un usage demande d'écarter un nœud sans clé d'administration.

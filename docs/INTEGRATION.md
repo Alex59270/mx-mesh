@@ -626,7 +626,8 @@ que son registre ne connaît pas. La clé d'administration n'a rien à faire sur
 ailleurs, et transportez les octets de `seal(...)?.encode()`, que le nœud relit par
 `open(Envelope::decode(&octets)?)?`. Une opération donnée au seul `registry` n'est **pas**
 transmise aux voisins : seul ce qui est au journal l'est (§11). `mx-node` range pour cette raison au
-journal, au démarrage, les opérations de son fichier des droits (`Store::insert`, puis `commit`).
+journal, au démarrage, les opérations de son fichier des droits (`Store::insert`, puis `commit` ;
+D-277).
 
 ### Transport et `NodeId`
 

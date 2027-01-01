@@ -389,13 +389,13 @@ autre nœud est accepté, et les écritures de celui-ci sont alors refusées tan
 ne sont pas arrivées par un voisin.
 
 Au démarrage, `run` range au journal les opérations du fichier qu'il n'a pas, et le nœud les
-**transmet à ses voisins** ; un journal déjà garni les reçoit en plus de ses données. Une machine
-neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à déclarer le
-lien chez son voisin et à relancer celui-ci. Les propres droits de la machine neuve suffisent dans
-son fichier : ses voisins lui transmettent ceux qu'ils ont au journal. Un fichier réduit ne limite
-donc pas ce qu'elle lit. Exception : un voisin d'une version antérieure n'a pas ses droits au
-journal, et la machine neuve ne voit alors pas ce que les autres écrivent ; lui donner dans ce cas
-un fichier complet.
+**transmet à ses voisins** (D-277) ; un journal déjà garni les reçoit en plus de ses données. Une
+machine neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à
+déclarer le lien chez son voisin et à relancer celui-ci. Les propres droits de la machine neuve
+suffisent dans son fichier : ses voisins lui transmettent ceux qu'ils ont au journal. Un fichier
+réduit ne limite donc pas ce qu'elle lit. Exception : un voisin d'une version antérieure n'a pas
+ses droits au journal, et la machine neuve ne voit alors pas ce que les autres écrivent ; lui
+donner dans ce cas un fichier complet.
 
 Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
 les voisins (« Écarter une machine »).
