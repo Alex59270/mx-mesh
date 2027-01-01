@@ -27,6 +27,9 @@ use rustix::process::{kill_process, Pid, Signal};
 /// Court, pour que la mutation voie un programme qui ne répond pas comme un échec.
 const LIMIT: Duration = Duration::from_secs(15);
 
+/// L'exemple du dépôt.
+const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/echange.py");
+
 /// Le programme lancé, tué s'il reste à la fin du test.
 struct Program {
     child: Child,
@@ -407,10 +410,9 @@ fn reset_epoch_does_not_require_the_right_to_write_cot_objects() {
 /// L'exemple du dépôt, tel quel, sur un nœud ; `python3` est tué à la fin, et `mx-node` s'arrête
 /// avec son entrée.
 fn example(config: &Path) -> (Program, Receiver<String>) {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/echange.py");
     let mut program = Program::spawn(
         Command::new("python3")
-            .arg(script)
+            .arg(EXAMPLE)
             .arg(env!("CARGO_BIN_EXE_mx-node"))
             .arg(config),
     );
@@ -440,6 +442,22 @@ fn the_python_example_exchanges_an_observation_a_state_and_an_alert() {
             });
         }
     }
+}
+
+#[test]
+fn the_python_example_says_so_when_the_node_refuses_to_start() {
+    let (dir, _) = essai();
+    let done = Command::new("python3")
+        .arg(EXAMPLE)
+        .arg(env!("CARGO_BIN_EXE_mx-node"))
+        .arg(dir.join("absent.toml"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("lancement");
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert_eq!(done.status.code(), Some(1), "{said}");
+    assert!(said.contains("mx-node n'a pas démarré"), "{said}");
+    assert!(!said.contains("Traceback"), "{said}");
 }
 
 /// Lit la sortie de `program` jusqu'à ce que chaque texte attendu soit venu sur une ligne `data`.

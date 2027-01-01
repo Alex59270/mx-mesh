@@ -114,8 +114,9 @@ Chaque ligne, dans les deux sens, porte `"v":1`. Une demande a les champs `op` (
 (1 à 64 caractères, rendu dans la réponse), `entity` (classe `obs` ou `state`), `priority` (`flash`,
 `immediate` ou `routine`, par défaut) et un seul de `text` ou `hex` (chiffres `0-9a-f`). Elle fait
 16 384 octets au plus et finit par `\n` : `\r\n`, un champ inconnu ou en double sont refusés.
-Le contenu, lui, doit tenir dans une trame du lien avec le nom et la signature, soit environ 1 000
-octets à 1 207 par trame : au-delà, `refused` `too_large`.
+Le contenu, lui, doit tenir avec la signature dans une trame du lien. Avec `frame_bytes = 1200`,
+qu'écrit `create` : 1 100 octets passent pour une `obs` et 1 207 sont refusés (`too_large`) ; un
+`state` réécrit en accepte un peu moins (1 079 octets mesurés).
 
 | `type` en sortie | Autres champs | Dit |
 |---|---|---|
@@ -153,7 +154,7 @@ python3 crates/mx-node/examples/echange.py target/release/mx-node essai/b/node.t
   nœud redit après un redémarrage.
 - **Le journal ne se vide pas** : un nom neuf par alerte le fait grandir sans borne, sur disque et en
   mémoire (L-35 de `docs/LIMITES.md`). Avec beaucoup de noms, le démarrage prend aussi de la
-  mémoire : 126 Mio pour 100 000 noms de 1 000 octets (mesuré).
+  mémoire.
 
 Limites :
 

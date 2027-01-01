@@ -4,7 +4,7 @@ import json, secrets, signal, subprocess, sys, threading
 node = subprocess.Popen([sys.argv[1], "run", sys.argv[2], "--json"],
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
 signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C arrête le nœud, la boucle finit avec lui
-ready = json.loads(node.stdout.readline())
+ready = json.loads(node.stdout.readline() or "null") or sys.exit("mx-node n'a pas démarré : voir son message ci-dessus")
 root, me = f"/{ready['theatre']}/{ready['cell']}", ready["node"][:8]
 
 def write(name, priority, text):
@@ -25,3 +25,4 @@ write(f"obs/alert/{me}-{secrets.token_hex(4)}", "flash", "batterie faible")  # u
 while reader.is_alive():  # tant que le nœud tourne, l'entrée reste ouverte
     write(f"obs/pos/{me}", "routine", "48.85,2.35")
     reader.join(2)
+sys.exit(node.wait())  # le nœud s'est arrêté : son code

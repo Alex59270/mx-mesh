@@ -11,7 +11,8 @@ une vraie radio, la portée, la batterie, le nombre d'appareils ou des horloges 
 
 Avec un serveur TAK, seules les positions passent : **ni alerte, ni évacuation, ni dessin ; ne pas
 compter sur mx pour l'urgence.** Le mode texte de `mx-node`, hors de cette démonstration, porte des
-écritures d'un programme, alertes comprises, sans garantir leur arrivée. mx garde la dernière position de chaque objet, pas son trajet.
+écritures d'un programme, alertes comprises, sans garantir leur arrivée. mx garde la dernière
+position de chaque objet, pas son trajet.
 
 Les cinq nœuds partagent une même clé d'essai pour leurs liens. Les coupures sont posées par le
 noyau de la machine (`netem`) sur des liens virtuels. Aucune comparaison avec et sans mx, ni

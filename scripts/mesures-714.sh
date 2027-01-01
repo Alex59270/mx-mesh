@@ -1,9 +1,8 @@
 #!/usr/bin/env sh
 # Délai entre deux programmes par deux `mx-node run --json` (#714) : de l'écriture sur l'entrée de
 # l'un à la ligne `data` sur la sortie de l'autre. Une seule machine, boucle locale UDP, à lancer au
-# repos : MX_PRIORITE=0 ~/direction/lourd.sh sh scripts/mesures-714.sh, ou seul sur la machine.
-# La sortie est le tableau de docs/RESULTATS.md. Linux seulement, environ une minute après la
-# compilation. Réglages : MX_PASSAGES (200 par priorité).
+# repos, seul sur la machine. La sortie donne les lignes des tableaux de docs/RESULTATS.md. Linux
+# seulement, environ une minute après la compilation. Réglages : MX_PASSAGES (200 par priorité).
 set -eu
 cd "$(dirname "$0")/.."
 cargo build -q --release -p mx-node
