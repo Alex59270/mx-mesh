@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::cause::Cause;
 
-/// Taille maximale d'un fichier texte lu : configuration, droits, certificats et clé TAK.
+/// Taille maximale d'un fichier texte lu : configuration, droits, exclusion,
+/// certificats et clé TAK.
 pub(crate) const TEXT_LIMIT: u64 = 1 << 20;
 
 /// Longueur d'une graine Ed25519, et donc d'un fichier de clé.
