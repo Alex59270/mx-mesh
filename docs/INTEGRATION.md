@@ -248,6 +248,7 @@ rustflags = [
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
+| places de l'antichambre (fixées par `leaf`) | 96 | 12 |
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
@@ -419,14 +420,19 @@ rustflags = [
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
   base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
-  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris l'envoi
-  de `_mx` à l'amorçage ou sur écart d'empreinte) pour les opérations des autres. Il continue
-  d'émettre ses propres écritures locales et son empreinte de registre, et de recevoir et
-  fusionner les opérations des autres. Le mode
+  (réponse à une demande de parents ou de noms, relais à la réception) pour les opérations des
+  autres. Il continue d'émettre ses propres écritures locales et son empreinte de registre, et de
+  recevoir et fusionner les opérations des autres. Le registre fait exception : à l'amorçage ou sur
+  écart d'empreinte, il envoie les opérations `_mx` stockées, celles des autres comprises, comme un
+  nœud complet (D-270). Le mode
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
-  l'assemblage et ne reçoit pas de réémission de garde.
+  l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
+  l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
+  quelle que soit la classe. En mode feuille, un seul voisin qui doit de longues chaînes retirées
+  sur plusieurs entités à la fois peut suffire : des écritures honnêtes peuvent ne jamais entrer au
+  journal (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
@@ -450,9 +456,10 @@ rustflags = [
 - **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
   d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
   budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
-  le budget de 8). Aucune écriture révoquée n'est relayée ni répondue pendant ce temps. Un hôte qui
-  ne peut pas tolérer cette fenêtre fixe un budget plus grand, au prix d'un `Tick` plus long
-  (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
+  le budget de 8). Aucune écriture révoquée n'est relayée pendant ce temps ; un nœud qui n'est pas
+  une feuille peut encore en redonner une à un voisin de même registre qui la demande comme parent
+  d'une écriture valide (D-234). Un hôte qui ne peut pas tolérer cette fenêtre fixe un budget plus
+  grand, au prix d'un `Tick` plus long (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
 
 Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
@@ -1570,7 +1577,9 @@ deux fois compte deux fois.
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
   tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
   renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
-  noms, D-138). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
+  noms, D-138). Exception : une écriture `state` retirée est redonnée, sur demande seulement, à
+  un voisin de même registre, si une écriture servie en descend, et jamais par une feuille
+  (D-234). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
   jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement (D-028, D-138). Depuis la
   tranche 5b, le contrôle d'accès par préfixe (`AccessPolicy`) est branché en mode *fail-closed*
   (voir « Contrôle d'accès par préfixe » ci-dessous, D-174) : une clé enrôlée ne peut plus
@@ -2102,12 +2111,13 @@ Après une révocation, une écriture honnête placée derrière plus de 12 écr
 descend d'une écriture bloquée, est bloquée : le nœud ne la cite plus et ne la met plus en file
 d'envoi ; ce qui y était déjà peut partir. Le moteur rend `Action::WriteBlocked { entity, op,
 author }`, et la façade `matrix` le remet dans `Notice::Action`. L'avis revient une fois après
-chaque redémarrage.
+chaque redémarrage, même si l'écriture a déjà été refaite : vous pouvez le recevoir plusieurs fois.
+Ignorez celui d'un `op` que vous avez déjà traité.
 
-Quoi faire : si `author` est votre nœud, refaites l'écriture sur `entity`. Le nœud ne la refait pas
-lui-même. Dans un ensemble ou un dictionnaire, une suppression plus récente peut avoir effacé son
-ajout : relisez la valeur avant de refaire. Le programme `mx-node` n'écrit pas encore cet avis dans
-son journal.
+Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
+ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
+l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
 
 ### Ce qu'elle ne fait pas
 
@@ -2122,5 +2132,6 @@ son journal.
 - **Elle n'efface rien ailleurs** : ce que le nœud révoqué a reçu reste chez lui, et un objet déjà
   publié vers TAK y reste jusqu'à son `stale` (§6).
 - Elle peut laisser une écriture honnête, posée sur une écriture retirée, hors d'atteinte d'un nœud
-  qui était coupé (`docs/LIMITES.md` L-32, `#521`). Elle peut aussi ne plus compter après un
+  qui était coupé (`docs/LIMITES.md` L-32, `#521`), et en mode feuille des écritures faites après
+  la révocation (L-44). Elle peut aussi ne plus compter après un
   changement d'ancre ou une remise à zéro du journal (L-33).
