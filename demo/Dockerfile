@@ -15,6 +15,11 @@ COPY --from=construire /src/target/release/mx-node /usr/local/bin/mx-node
 COPY demo/preparer.sh /demo/preparer.sh
 USER mx
 
+# Conteneur bref qui pose les coupures (`demo/liens.sh`) : seul à recevoir `NET_ADMIN`.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS liens
+LABEL mx.demo=1
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 && rm -rf /var/lib/apt/lists/*
+
 FROM python:3.13.18-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS outils
 LABEL mx.demo=1
 COPY demo/requirements.txt /demo/
