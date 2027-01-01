@@ -184,6 +184,7 @@ fn every_refusal_has_its_word() {
         (Refusal::Unsupported, "unsupported"),
         (Refusal::Clock, "clock"),
         (Refusal::Storage, "storage"),
+        (Refusal::Stopping, "stopping"),
         (Refusal::Internal, "internal"),
     ] {
         let reply = Reply::Refused {

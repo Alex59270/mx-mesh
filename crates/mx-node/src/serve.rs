@@ -52,7 +52,8 @@ struct Shared {
 ///
 /// [`RunError::Storage`] si le stockage échoue : toute demande prise et sans réponse est refusée
 /// `storage`, écrite avant le retour si `output` la prend. Les lignes encore dans `input`, ou lues
-/// pendant le retour, peuvent ne pas avoir de réponse. [`RunError::Thread`] si le système refuse un fil.
+/// pendant le retour, peuvent ne pas avoir de réponse. [`RunError::Thread`] si le système refuse
+/// un fil.
 #[expect(
     clippy::too_many_arguments,
     reason = "ceux de run_with_headroom, plus les deux bouts du mode texte"
@@ -296,7 +297,7 @@ mod tests {
             .expect("réponse")
             .to_line()
             .expect("ligne");
-        assert!(refused.contains(r#""reason":"internal""#), "{refused}");
+        assert!(refused.contains(r#""reason":"stopping""#), "{refused}");
         assert!(!handle.has_queued());
     }
 }
