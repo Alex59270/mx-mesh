@@ -608,7 +608,7 @@ impl CustodyPolicy for StaticPolicy {
         for entry in rescheduled {
             self.deadlines.due.insert(entry);
         }
-        due.sort();
+        mx_core::ordered::sort(&mut due);
         due
     }
 
