@@ -13,8 +13,8 @@ sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile :
 | pic de pile, `8x20`, `12x20`, `20x12` (o, plafond 24 576, D-194) | 22 444 | 22 508 | +64 |
 | pic de pile, essai de profondeur, 160 passes (o) | 19 420 | 19 460 | +40 |
 
-Aucune de ces passes ne reçoit ni ne redonne une
-écriture retirée : pour la réception, voir `#521`, R1 et R3, mesurées avant cet assemblage.
+Aucune de ces passes ne reçoit ni ne redonne une écriture retirée : pour la réception, voir `#521`,
+R1 et R3, mesurées avant cet assemblage.
 
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 

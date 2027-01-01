@@ -2,7 +2,7 @@
 
 Une page et demie pour décider vite. mx est un **prototype de recherche** sous licence Apache 2.0 :
 pas de version 1.0, pas d'offre de support, aucun déploiement de terrain publié. État au
-2026-12-29 ; les sources sont en fin de page.
+2027-01-01 ; les sources sont en fin de page.
 
 ## Ce que mx fait, et pour qui
 

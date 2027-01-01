@@ -431,8 +431,8 @@ rustflags = [
   l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
   l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
   quelle que soit la classe. En mode feuille, un seul voisin qui doit de longues chaînes retirées
-  sur plusieurs entités à la fois suffit à laisser hors du journal des écritures honnêtes
-  (`docs/LIMITES.md` L-44).
+  sur plusieurs entités à la fois peut suffire : des écritures honnêtes peuvent ne jamais entrer au
+  journal (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
