@@ -32,8 +32,8 @@ def texte_heure(moment):
     return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def ecarts(attendu, vu):
-    """Une ligne par objet manquant ou différent ; liste vide si tout concorde."""
+def ecarts(attendu, vu, interdits=()):
+    """Une ligne par objet manquant, différent ou interdit et vu ; liste vide sinon."""
     lignes = []
     for uid, voulu in attendu.items():
         lu = vu.get(uid)
@@ -45,6 +45,7 @@ def ecarts(attendu, vu):
             instant(voulu.heure),
         ):
             lignes.append(f"{uid} : différent, attendu {tuple(voulu)}, lu {tuple(lu)}")
+    lignes += [f"{uid} : arrivé malgré la coupure" for uid in interdits if uid in vu]
     return lignes
 
 
@@ -155,12 +156,15 @@ def ecoute_prete(port, duree):
 
 
 def arguments_attendus(textes):
-    """`uid=lat,lon,heure` pour chaque objet attendu."""
-    attendu = {}
+    """`uid=lat,lon,heure` pour un objet attendu, `!uid` pour un objet qui ne doit pas être là."""
+    attendu, interdits = {}, []
     for texte in textes:
+        if texte.startswith("!"):
+            interdits.append(texte[1:])
+            continue
         uid, valeurs = texte.split("=", 1)
         attendu[uid] = Position(*valeurs.split(","))
-    return attendu
+    return attendu, interdits
 
 
 def main(commande, *args):
@@ -181,15 +185,17 @@ def main(commande, *args):
             recevoir(liaison, 1)
         print(f"{uid}={','.join(position)}")
     elif commande == "controler":
-        # controler NOEUD uid=lat,lon,heure… : depuis le faux serveur, ou depuis `taky`.
-        noeud, attendu = args[0], arguments_attendus(args[1:])
+        # controler NOEUD uid=lat,lon,heure… !uid… : depuis le faux serveur, ou depuis `taky`.
+        noeud, (attendu, interdits) = args[0], arguments_attendus(args[1:])
         if os.path.exists(ETAT):
             with open(ETAT) as fichier:
                 vu = {uid: Position(*p) for uid, p in json.load(fichier).items()}
         else:
             with client(dossier, nom) as liaison:
-                vu = recevoir(liaison, 3, lambda vu: not ecarts(attendu, vu))
-        lignes = ecarts(attendu, vu)
+                # Une absence ne se conclut qu'au bout de la lecture entière.
+                fini = lambda vu: not interdits and not ecarts(attendu, vu)
+                vu = recevoir(liaison, 3, fini)
+        lignes = ecarts(attendu, vu, interdits)
         for ligne in lignes:
             print(f"nœud {noeud} : {ligne}")
         sys.exit(1 if lignes else 0)

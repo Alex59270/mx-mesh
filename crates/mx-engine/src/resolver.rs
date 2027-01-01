@@ -6,6 +6,7 @@ use mx_core::{
 use mx_ports::{Store, StoreError};
 use mx_registry::Registry;
 
+use crate::engine::Aside;
 use crate::names::NameTable;
 
 /// Résolveur de l'ouverture d'une trame : les noms du dictionnaire, les auteurs du registre,
@@ -16,14 +17,21 @@ pub(crate) struct EngineResolver<'a, S> {
     names: &'a NameTable,
     registry: &'a Registry,
     store: &'a S,
+    aside: &'a Aside,
 }
 
 impl<'a, S: Store> EngineResolver<'a, S> {
-    pub(crate) fn new(names: &'a NameTable, registry: &'a Registry, store: &'a S) -> Self {
+    pub(crate) fn new(
+        names: &'a NameTable,
+        registry: &'a Registry,
+        store: &'a S,
+        aside: &'a Aside,
+    ) -> Self {
         Self {
             names,
             registry,
             store,
+            aside,
         }
     }
 }
@@ -43,6 +51,8 @@ impl<S: Store> TryResolver for EngineResolver<'_, S> {
     }
 
     fn parent_candidates(&self, prefix: ParentPrefix) -> Result<Vec<OpId>, StoreError> {
-        self.store.ops_by_prefix(prefix)
+        let mut candidates = self.store.ops_by_prefix(prefix)?;
+        self.aside.matching(prefix, &mut candidates);
+        Ok(candidates)
     }
 }

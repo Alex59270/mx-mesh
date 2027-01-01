@@ -2,7 +2,7 @@
 
 Une page et demie pour décider vite. mx est un **prototype de recherche** sous licence Apache 2.0 :
 pas de version 1.0, pas d'offre de support, aucun déploiement de terrain publié. État au
-2026-12-29 ; les sources sont en fin de page.
+2027-01-01 ; les sources sont en fin de page.
 
 ## Ce que mx fait, et pour qui
 
@@ -55,17 +55,18 @@ paquet pour lui. Les stockages répliqués de Zenoh, eux, recouvrent une partie 
 | Chiffre | Nature | Source dans les résultats |
 |---|---|---|
 | Une position de 64 o, signée et compressée, fait 161 o | mesuré sur PC | « Tranche 2 : surcoût après les leviers » |
-| Moteur pour petit microcontrôleur : environ 428 Ko de Flash | mesuré sur le binaire, **émulateur, pas de carte** | « Retrait de l'`obs` révoquée » |
+| Moteur pour petit microcontrôleur : environ 434 Ko de Flash | mesuré sur le binaire, **émulateur, pas de carte** | « Classe 0 : état actuel » |
 | Message urgent sur un lien saturé à 9,6 kbit/s : 650 ms au p99 (deux nœuds, sans perte) | simulé | « Pré-T6b : sortie moteur » |
 | Rattraper 2 000 écritures à 9,6 kbit/s avec pertes en rafales : environ 2 heures | simulé | « Réconciliation bornée par unité de temps » |
-| Révocation pendant qu'un nœud est coupé, cas le plus dur : 11 essais sur 30 finissent d'accord | simulé | « S3 et S4 » |
+| Révocation pendant qu'un nœud est coupé, scénario S3 : 30 essais sur 30 finissent d'accord ; d'autres cas restent (L-32) | simulé | « Redonner une écriture retirée : séries et mesures » |
 
 ## Ce qui distingue mx, d'après notre lecture
 
 - **Le retrait du droit d'écrire d'un participant, et de ses écritures** à partir d'une date
   choisie, y compris celles déjà reçues. La formule exacte est « révocation garantie hors partition
   simultanée » : si un nœud était coupé pendant la révocation, il peut ne pas recevoir une écriture
-  honnête posée sur une écriture retirée, et garder une ancienne valeur.
+  honnête posée sur une écriture retirée, et garder une ancienne valeur. En mode feuille, des
+  écritures faites après la révocation peuvent aussi lui manquer (L-44).
 - **La date de retrait ne protège pas contre l'antidatage** : qui détient la clé volée peut dater
   une écriture avant cette date, et elle reste valide. Choisissez une date prudente, par exemple
   antérieure au départ de la mission ou du vol.

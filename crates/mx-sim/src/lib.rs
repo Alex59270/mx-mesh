@@ -1267,6 +1267,24 @@ impl Simulation {
         Ok(())
     }
 
+    /// Allume ou éteint aux deux extrémités de `id` le renvoi des alertes `Flash`
+    /// ([`mx_engine::Engine::set_link_flash_repeat`]). Éteint par défaut.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`].
+    pub fn set_link_flash_repeat(&mut self, id: SimLinkId, repeat: bool) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        for (node, link) in [(pair.a, pair.link_a), (pair.b, pair.link_b)] {
+            if let Some(held) = self.nodes.get_mut(node) {
+                on_engine!(&mut held.engine.inner, engine => {
+                    engine.set_link_flash_repeat(link, repeat);
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Coupe ou rétablit `id` sans que les moteurs le sachent : tant qu'il est coupé, toute trame
     /// qui arrive à l'un des deux bouts est perdue, et aucun `LinkDown` n'est remis.
     ///

@@ -32,6 +32,7 @@ pub enum ElfError {
     BadMagic,
     NotElf32LittleEndian,
     OutOfBounds,
+    NoFunctionSymbol,
 }
 
 impl std::error::Error for ElfError {}
@@ -43,6 +44,7 @@ impl fmt::Display for ElfError {
             Self::BadMagic => write!(f, "signature ELF absente"),
             Self::NotElf32LittleEndian => write!(f, "ELF32 petit-boutiste attendu"),
             Self::OutOfBounds => write!(f, "table d'en-têtes ELF hors limites"),
+            Self::NoFunctionSymbol => write!(f, "aucune fonction dans la table des symboles"),
         }
     }
 }
@@ -259,6 +261,29 @@ pub fn contient_un_symbole(bytes: &[u8], fragment: &str) -> Result<bool, ElfErro
     Ok(trouve)
 }
 
+/// Nom d'une fonction des tris de `core` présente dans la table des symboles, démanglé ou non.
+/// `None` ne dit rien d'un tri que le compilateur a entièrement intégré à son appelant.
+///
+/// # Errors
+///
+/// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide, et
+/// [`ElfError::NoFunctionSymbol`] sans table des symboles ou sans fonction dans cette table.
+pub fn tri_de_core(bytes: &[u8]) -> Result<Option<&str>, ElfError> {
+    const FORMES: [&str; 3] = ["4core5slice4sort", "core..slice..sort", "core::slice::sort"];
+    let mut trouve = None;
+    let mut vu = false;
+    pour_chaque_fonction(bytes, |nom, _, _| {
+        vu = true;
+        if trouve.is_none() && FORMES.iter().any(|forme| nom.contains(forme)) {
+            trouve = Some(nom);
+        }
+    })?;
+    if !vu {
+        return Err(ElfError::NoFunctionSymbol);
+    }
+    Ok(trouve)
+}
+
 /// Appelle `visite(nom, adresse, taille)` pour chaque fonction de taille non nulle.
 fn pour_chaque_fonction<'a>(
     bytes: &'a [u8],
@@ -321,7 +346,7 @@ impl Reglages {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_elf32_reglages, parse_elf32_sizes, ElfError, Reglages};
+    use super::{parse_elf32_reglages, parse_elf32_sizes, tri_de_core, ElfError, Reglages};
 
     fn make_synthetic_elf() -> Vec<u8> {
         let mut buf = vec![0u8; 512];
@@ -438,6 +463,37 @@ mod tests {
 
     const COMPRESS: &str = "_RNvNtCs4hz6qGOohOi_4sha26sha51211compress512";
     const HOOK: &str = "mx_renode_snapshot_insns";
+
+    /// Noms tels que les écrivent les deux formes de l'éditeur de liens et un démangleur.
+    #[test]
+    fn finds_a_core_sort_under_each_spelling() {
+        for nom in [
+            "_RINvNtNtNtCs1_4core5slice4sort6stable14driftsort_mainhE",
+            "_ZN4core5slice4sort6stable14driftsort_main17h0123456789abcdefE",
+            "_ZN71_$LT$T$u20$as$u20$core..slice..sort..unstable..Freeze$GT$4sort17h01E",
+            "core::slice::sort::unstable::ipnsort",
+        ] {
+            let elf = elf_de_symboles(&[("main", 0x101, 4), (nom, 0x201, 4)]);
+            assert_eq!(tri_de_core(&elf).expect("elf valide"), Some(nom));
+        }
+    }
+
+    #[test]
+    fn accepts_the_compact_sort_and_other_core_code() {
+        let elf = elf_de_symboles(&[
+            ("_ZN7mx_core4sort7sort_by17h0123456789abcdefE", 0x101, 4),
+            ("_RNvNtCs1_4core5slice6memchr6memchr", 0x201, 4),
+        ]);
+        assert_eq!(tri_de_core(&elf).expect("elf valide"), None);
+    }
+
+    /// Sans table, ou avec une table sans fonction, l'absence d'un tri ne prouve rien.
+    #[test]
+    fn refuses_an_image_without_function_symbols() {
+        for elf in [make_synthetic_elf(), elf_de_symboles(&[])] {
+            assert_eq!(tri_de_core(&elf), Err(ElfError::NoFunctionSymbol));
+        }
+    }
 
     #[test]
     fn reads_sha512_compress_size_and_folded_functions() {

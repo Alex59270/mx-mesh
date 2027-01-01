@@ -782,10 +782,10 @@ fn without_erased_adds(
     let mut kept = LinkedList::new();
     while let Some(op) = held.pop_front() {
         let added = effect(&op)?;
+        let later = |target| removed.get(target).is_some_and(|hlc| *hlc > op.op().hlc());
         let erased = blocked.contains(&op.id())
-            && removed
-                .iter()
-                .any(|(target, hlc)| *hlc > op.op().hlc() && added.adds(target));
+            && matches!(&added, Effect::Adds(first, second)
+                if later(first) || second.as_ref().is_some_and(later));
         if !erased {
             kept.push_back(op);
         }
