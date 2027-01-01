@@ -349,6 +349,9 @@ autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
 Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
 reçoivent le même fichier.
 
+`create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
+droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé.
+
 ## Configuration
 
 ```toml
