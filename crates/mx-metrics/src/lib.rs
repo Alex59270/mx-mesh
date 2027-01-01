@@ -264,6 +264,7 @@ pub struct Levels {
     pub evicted: u64,
     pub answers_dropped: u64,
     pub deactivated: u64,
+    pub flash_repeats_capped: u64,
 }
 
 /// Compteurs d'un nœud. L'état par lien existe de l'ouverture à la fermeture du lien, donc borné

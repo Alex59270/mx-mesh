@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254 et D-265
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254, D-265 et D-272
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -4902,7 +4902,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200, D-267 et D-270
+  précise D-144 ; amendée par D-200, D-267, D-270 et D-272
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -6695,7 +6695,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-265 : `mx-ports` reçoit un port `SessionTransport` pour les liens à session
 
 - **Statut** : acceptée (2026-12-30, `#676`) ; ajout au port gelé (D-031, D-045, D-051) ;
-  complétée par D-268
+  complétée par D-268 et D-276
 - **Contexte** : en mode `noise`, un lien ne peut rien porter avant la fin de la poignée de main.
   `Transport` ne sait pas dire quand une session s'ouvre, change ou se ferme ; la façade `matrix` ne
   peut donc pas employer `NoiseLink`.
@@ -6962,6 +6962,39 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : sur un lien réel, des alertes en salves retardent les autres données bien
   plus que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
 
+## D-272 : renvoi borné d'une alerte `Flash`, sans accusé
+
+- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-195
+- **Contexte** : une alerte `Flash` part une fois par lien, et son relais (D-195) n'est ni acquitté
+  ni réémis. Perdue hors coupure, elle attend la réconciliation, que D-271 n'accélère pas. Simulé,
+  10 % de pertes isolées, deux nœuds : p99 de 25,5 s.
+- **Décision** :
+  - sur un lien où le renvoi est actif, une opération `Flash` hors `_mx`, écrite par le nœud ou
+    relayée par lui, est renvoyée au plus deux fois, 3 s et 8 s après son premier envoi sur ce lien,
+    sans attendre d'accusé ;
+  - c'est un réglage par lien, à part du relais `Flash` : coupé par défaut dans le moteur, activé
+    par la façade vers tout voisin, même si la nature du lien n'est pas déclarée ; l'hôte peut le
+    couper pour un voisin ;
+  - au plus 32 alertes attendent un renvoi par lien ; au-delà, l'alerte n'est pas renvoyée, attend
+    la réconciliation, et un compteur le montre à l'hôte ;
+  - un renvoi reste dans le budget du lien et passe après toute donnée `Flash` ou `Immediate` en
+    attente dans le moteur ; un seul renvoi à la fois est en file par lien ; sans crédit de lien,
+    l'ordre est celui du transport ;
+  - une alerte remplacée par une version plus récente du même objet, révoquée ou devenue interdite
+    n'est plus renvoyée ; une opération que la garde renvoie déjà à ce voisin non plus ;
+  - un nœud feuille ne renvoie que ses propres alertes (D-165) ; `LinkDown` vide l'attente du lien.
+  - le port `Scheduler` gagne `next_frame_claimed`, obligatoire : vrai si la trame suivante revient
+    d'abord à ce qui est déjà en file.
+- **Alternatives écartées** : radio seulement (un hôte qui ne déclare pas ses liens n'y gagne
+  rien) ; accuser chaque alerte (octets et état par voisin) ; raccourcir la réconciliation (coûte
+  aussi au repos).
+- **Conséquences** : une alerte peut arriver deux ou trois fois, `OpId` l'absorbe et l'hôte n'en
+  voit qu'une ; après une coupure, une alerte écrite plus de 8 s avant le retour ne compte que sur
+  la relance (D-271) ou la réconciliation ; le format sur le fil ne change pas.
+- **On y revient si** : une mesure réelle ne montre pas de gain net ; sans perte, une rafale de 50
+  alertes allonge de plus de 2 s le pire retard des autres données à 9 600 bit/s (simulé : +1,8 s) ;
+  ou un délai de moins de 3 s est exigé sur IP.
+
 ## D-273 : contenu du MVP, complété pour les drones et les robots
 
 - **Statut** : acceptée (2026-12-31, choix de l'utilisateur) ; amende D-242
@@ -6998,3 +7031,27 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Conséquences** : la forme de l'annonce, sa taille et sa protection sont à concevoir et à montrer
   avant le code (#611) ; deux versions du produit restent compatibles tant que ce jeu commun existe.
 - **On y revient si** : un autre logiciel que mx doit parler directement ces trames.
+
+## D-276 : `SessionTransport` ferme et rouvre le lien d'un voisin
+
+- **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#473`) ; complète D-265 ; ajout au
+  port gelé (D-031, D-045, D-051)
+- **Contexte** : l'hôte n'a aucun moyen de couper la session de lien d'un voisin révoqué : sans lui,
+  le lien resterait ouvert ou se rouvrirait de lui-même.
+- **Décision** :
+  - le port `SessionTransport` ferme aussi le lien d'un voisin et le rouvre ;
+  - fermé, un lien oublie ses clés de session, n'émet rien et jette ce qu'il reçoit, demandes
+    d'ouverture comprises, jusqu'à ce que l'hôte le rouvre ;
+  - une fermeture demandée par l'hôte ne rend pas de changement : l'hôte remet lui-même `LinkDown` ;
+  - aucune méthode par défaut ; fermer et rouvrir ne rendent pas d'erreur ; `Transport` ne change
+    pas.
+- **Alternatives écartées** : remettre seulement `LinkDown` au moteur (la session et ses clés
+  resteraient, et le lien répondrait encore) ; détruire le lien et en créer un autre (la façade
+  possède le transport et ne sait pas le refaire).
+- **Conséquences** : une enveloppe d'un lien à session doit écrire aussi ces deux méthodes ; l'autre
+  machine n'est pas prévenue d'une fermeture ; sans effet en clé partagée ou en `external`, où il
+  n'y a pas de session. Le port ne décide pas quand fermer : une révocation ne ferme un lien que si
+  l'hôte appelle cette méthode (`#473`). L'effacement des clés a les limites déjà dites dans
+  `docs/SECURITE.md`.
+- **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si l'autre
+  machine doit être prévenue d'une fermeture.
