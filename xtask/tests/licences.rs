@@ -335,6 +335,25 @@ fn current_mx_node_passes_on_both_linux_targets() {
         let text = fs::read_to_string(&out).expect("fichier écrit");
         assert!(text.contains("\nserde_json "), "{target}");
         assert!(!text.contains("\nrcgen "), "{target}");
+        assert!(text.contains("2012 The Go Authors"), "{target}");
+        // Avis qui ne sont qu'en tête de sources de `ring`, liées au programme.
+        for (path, notice) in [
+            (
+                "crypto/fipsmodule/ec/ecp_nistz384.inl",
+                "2014, Intel Corporation",
+            ),
+            (
+                "crypto/poly1305/poly1305.c",
+                "Copyright (c) 2014, Google Inc.",
+            ),
+            (
+                "crypto/fipsmodule/aes/aes_nohw.c",
+                "Copyright (c) 2019, Google Inc.",
+            ),
+        ] {
+            assert!(text.contains(path), "{path} absent sur {target}");
+            assert!(text.contains(notice), "{notice} absent sur {target}");
+        }
         let declared: String = text
             .lines()
             .filter_map(|line| line.strip_prefix("Licence déclarée : "))
@@ -367,4 +386,80 @@ fn license_text_that_is_not_utf8_stops_the_command() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("ancien"), "{stderr}");
     assert!(!root.join("tiers.txt").exists());
+}
+
+#[test]
+fn notices_below_the_root_are_copied_once_with_their_paths() {
+    let files = [
+        ("LICENSE", "texte de la licence\n"),
+        ("third_party/x/COPYRIGHT.md", "droits de x\n"),
+        ("third_party/x/notice", "notice de x\n"),
+        ("c/un.c", "/* Copyright A */\n\nint un;\n"),
+        ("c/deux.c", "/* Copyright A */\n\nint deux;\n"),
+        ("c/sans.c", "/* rien */\nint copyright_sans_avis;\n"),
+        (
+            "c/tard.h",
+            "\n// titre\n\n/*\n * COPYRIGHT B\n */\n#include <x.h>\n",
+        ),
+        ("c/table.inl", "// copyright C\nint table;\n"),
+        ("asm/a.S", "# Copyright D\n.text\n"),
+        ("asm/b.asm", "; Copyright E\nsection .text\n"),
+        (
+            "asm/c.pl",
+            "#! /usr/bin/env perl\n# Copyright F\nuse strict;\n",
+        ),
+        ("src/autre.rs", "//! Copyright G\n\npub fn f() {}\n"),
+        ("doc/avis.txt", "Copyright hors source\n"),
+        ("ACKNOWLEDGEMENTS.md", "remerciements avec avis\n"),
+        ("asm/d.S", "# note\n@ Copyright H\n.arm\n"),
+    ];
+    let root = fixture(
+        "sous-dossiers",
+        &format!("[dependencies]\n{}", dep("profond")),
+        &[],
+        &[Ext {
+            files: &files,
+            ..Ext::mit("profond")
+        }],
+    );
+    let text = written(&root);
+    for expected in [
+        "droits de x",
+        "notice de x",
+        "third_party/x/COPYRIGHT.md",
+        "\n/* Copyright A */\n",
+        "c/deux.c, c/un.c",
+        "\n// titre\n\n/*\n * COPYRIGHT B\n */\n",
+        "// copyright C",
+        "# Copyright D",
+        "; Copyright E",
+        "# Copyright F",
+        "//! Copyright G",
+        "@ Copyright H",
+        "remerciements avec avis",
+    ] {
+        assert!(text.contains(expected), "`{expected}` absent de :\n{text}");
+    }
+    assert_eq!(text.matches("Copyright A").count(), 1, "{text}");
+    for absent in [
+        "int un",
+        "copyright_sans_avis",
+        "c/sans.c",
+        "#include",
+        "int table",
+        ".text",
+        ".arm",
+        "use strict",
+        "pub fn",
+        "hors source",
+    ] {
+        assert!(!text.contains(absent), "`{absent}` présent dans :\n{text}");
+    }
+    assert!(!text.contains(root.to_str().expect("chemin UTF-8")));
+    assert_eq!(text, written(&root));
+}
+
+#[test]
+fn license_identifiers_ignore_case() {
+    assert_accepted("casse", "mit OR apache-2.0");
 }
