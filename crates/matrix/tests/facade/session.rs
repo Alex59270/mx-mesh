@@ -1,13 +1,16 @@
 //! Deux nœuds sur un lien `noise`, par [`NodeBuilder::session_transport`].
 
 use core::num::NonZeroUsize;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::net::{SocketAddr, UdpSocket};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use matrix::mx_core::{Millis, NodeId, Priority};
-use matrix::ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
+use matrix::ports::{
+    Destination, Frame, LinkChange, ReleasedBytes, SessionTransport, Transport, TransportError,
+};
 use matrix::{FrameBudget, Node, NodeBuilder, Notice};
 use mx_crypto_link::{
     Entropy, EntropyError, HandshakeTiming, LinkBudget, LinkKey, NoiseIdentity, NoiseLink,
@@ -519,6 +522,92 @@ fn the_credit_of_a_frame_the_link_refused_comes_back_at_the_next_step() {
         }
     }
     assert_eq!(refused, 3, "un crédit perdu retiendrait les suivantes");
+}
+
+/// Un fil en clair dont l'essai ouvre et ferme le lien à session.
+struct Switch {
+    wire: Wire,
+    events: Rc<RefCell<VecDeque<LinkChange>>>,
+    up: bool,
+}
+
+impl Transport for Switch {
+    fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
+        self.wire.send(to, frame)
+    }
+
+    fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+        self.wire.poll_recv()
+    }
+}
+
+impl SessionTransport for Switch {
+    type Error = EntropyError;
+
+    fn is_up(&self, _peer: &NodeId) -> bool {
+        self.up
+    }
+
+    fn poll(&mut self, _now: Millis) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        let change = self.events.borrow_mut().pop_front()?;
+        self.up = change != LinkChange::Closed;
+        Some((neighbor(B), change))
+    }
+
+    fn more_to_read(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_link_closed_then_reopened_gets_no_resend_of_an_earlier_alert() {
+    const ALERT: &[u8] = b"alerte-avant-coupure";
+    // Sans coupure, les deux renvois partent : l'essai les verrait.
+    for (cut, sent) in [(false, 3), (true, 1)] {
+        let (host, wire) = (Host::default(), Wire::alone(A));
+        let outbox = wire.outbox.clone();
+        let alerts = || {
+            let carries = |frame: &Frame| frame.bytes.windows(ALERT.len()).any(|w| w == ALERT);
+            outbox.borrow().iter().filter(|(_, f)| carries(f)).count()
+        };
+        let events = Rc::new(RefCell::new(VecDeque::from([LinkChange::Opened])));
+        let mut node = builder(A, B, &host)
+            .session_transport(Switch {
+                wire,
+                events: Rc::clone(&events),
+                up: false,
+            })
+            .build()
+            .expect("nœud");
+        let mut step = |ms| {
+            assert_eq!(node.step(at(ms)).expect("pas"), []);
+            node.next_deadline().expect("échéance")
+        };
+        step(0);
+        host.push(write("/t1/c42/obs/track/a", Priority::Flash, ALERT));
+        // Le voisin muet n'amorce pas le lien : l'alerte ne part qu'au bout de quelques secondes.
+        for ms in (10..=9_010).step_by(1_000) {
+            step(ms);
+        }
+        assert_eq!(alerts(), 1);
+        assert_eq!(step(9_020), at(12_010).unix, "le renvoi dû réveille l'hôte");
+        if cut {
+            events.borrow_mut().push_back(LinkChange::Closed);
+            step(9_030);
+            // Lien fermé : ni renvoi ni échéance de renvoi, le seul réveil de l'ouverture.
+            assert_eq!(step(12_010), at(12_510).unix);
+            assert_eq!(alerts(), 1);
+            events.borrow_mut().push_back(LinkChange::Opened);
+        }
+        for ms in (12_010..=30_010).step_by(1_000) {
+            step(ms);
+        }
+        assert_eq!(alerts(), sent, "coupure : {cut}");
+    }
 }
 
 fn socket() -> (UdpSocket, SocketAddr) {

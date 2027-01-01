@@ -1254,17 +1254,18 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   entamée, 7 au plus par voisin, sont hors de ces plafonds. Plus grande rafale instantanée sans
   perte, les voisins ayant tous déjà émis : 1 257 trames avec 1 voisin déclaré, 1 026 avec 10,
   1 011 avec 25 (1 000 en file, la part d'avance et la trame que le moteur diffère).
-- **Lecture.** Au plus 1 024 trames sont lues par `step`. Avec un lien à session, les événements et
-  les lectures qui ne rendent pas de trame, un message de poignée de main par exemple, sont de plus
-  bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire, suivez `next_deadline`,
-  qui demande un pas immédiat tant qu'il reste à lire. Si plus arrivent entre deux appels,
-  elles s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien.
+- **Lecture.** Au plus 1 024 trames sont lues par `step`. Si plus arrivent entre deux appels, elles
+  s'accumulent dans la file du transport, commune aux voisins, et mx n'y peut rien. Avec un lien à
+  session, les événements et les lectures qui ne rendent pas de trame, un message de poignée de main
+  par exemple, sont de plus bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire,
+  suivez `next_deadline`, qui demande un pas immédiat tant qu'il reste à lire.
 - **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
-  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
-  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
-  jetterait. Un pas qui valide le journal dure au moins le temps de cette écriture : l'écart réel
-  `P` entre deux pas ne descend pas sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de
-  `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus basse l'emporte :
+  10 ms.** Avec un lien à session, seule l'échéance suffit (« Lecture » ci-dessus). Sinon un voisin
+  prend du retard, puis perd des trames, même sous sa part. Au plus 128 trames vont au moteur à tour
+  de rôle par `step`, et 128 de plus quand une file pleine en jetterait. Un pas qui valide le
+  journal dure au moins le temps de cette écriture : l'écart réel `P` entre deux pas ne descend pas
+  sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de `P` secondes, deux bornes
+  s'appliquent à chaque voisin, et la plus basse l'emporte :
   - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
     émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
   - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins

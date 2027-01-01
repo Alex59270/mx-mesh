@@ -307,8 +307,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// d'un voisin n'est ouvert dans le moteur que quand sa session l'est, et se ferme avec elle :
     /// la file de ses trames est alors vidée, comme à son remplacement. Le premier appel mène les
     /// sessions avant de lire ; les suivants lisent puis les mènent. Les trames lues ont la même
-    /// borne qu'avec un transport ordinaire ; les événements et les lectures qui ne rendent rien,
-    /// 4 au plus par pas.
+    /// borne qu'avec un transport ordinaire ; les événements et les lectures qui ne rendent rien, 4
+    /// au plus par pas.
     ///
     /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
     /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
@@ -613,12 +613,12 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 
     /// L'hôte dit que `peer` est de nouveau joignable : le prochain [`step`](Self::step), que
     /// [`next_deadline`](Self::next_deadline) demande alors tout de suite, relance l'échange avec
-    /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne le fait seul que pour un
-    /// voisin déclaré en [`LinkKind::Ip`](crate::LinkKind), à la réception d'une opération
+    /// lui ([`Event::LinkRestored`](mx_engine::Event)). Le nœud ne le fait seul que pour un voisin
+    /// déclaré en [`LinkKind::Ip`](crate::LinkKind), à la réception d'une opération
     /// ([`NodeBuilder::neighbor_over`](crate::NodeBuilder::neighbor_over)). Avant le premier
-    /// `step`, l'appel n'ajoute rien : le nœud n'a encore aucun lien à relancer. Moins d'une seconde monotone après
-    /// la dernière relance de ce voisin, la nouvelle est faite à la fin de cette seconde, par le
-    /// `step` que `next_deadline` demande alors.
+    /// `step`, l'appel n'ajoute rien : le nœud n'a encore aucun lien à relancer. Moins d'une
+    /// seconde monotone après la dernière relance de ce voisin, la nouvelle est faite à la fin de
+    /// cette seconde, par le `step` que `next_deadline` demande alors.
     ///
     /// `Ok` ne dit pas que le voisin a été joint ni que l'échange aboutira.
     /// [`shutdown`](Self::shutdown) appelé avant le `step` suivant ne relance rien.
@@ -690,13 +690,13 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         Ok(())
     }
 
-    /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ;
-    /// `0` pour tout de suite. Avec des voisins, au plus une période de réconciliation après le
-    /// dernier appel, et au plus 500 ms tant que la session de lien de l'un d'eux n'est
-    /// pas ouverte. Tant qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard
-    /// 30 s après l'appel qui a fait le plus ancien ; cette durée se compte au temps monotone et
-    /// s'annonce depuis l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien
-    /// n'attend sur un nœud sans voisin.
+    /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ; `0`
+    /// pour tout de suite. Avec des voisins, au plus une période de réconciliation après le dernier
+    /// appel, et au plus 500 ms tant que la session de lien de l'un d'eux n'est pas ouverte. Tant
+    /// qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard 30 s après l'appel
+    /// qui a fait le plus ancien ; cette durée se compte au temps monotone et s'annonce depuis
+    /// l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien n'attend sur un nœud
+    /// sans voisin.
     ///
     /// Tant qu'une trame différée attend un jeton (voir [`step`](Self::step)), l'instant annoncé
     /// n'est pas plus tardif que celui de ce jeton.
@@ -1030,6 +1030,7 @@ mod tests {
         let setting = NeighborSetting {
             id: peer,
             flash_relay: false,
+            flash_repeat: true,
             auto_restore: false,
             budget: None,
             credit: None,

@@ -319,14 +319,14 @@ impl<A, T, S> NodeBuilder<A, T, S> {
 }
 
 impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
-    /// Vérifie la configuration et assemble le nœud, sans rien émettre : le premier
-    /// [`Node::step`] ouvre les liens, ceux d'un lien à session attendant leur session. Le nœud ne demande aucune garde des écritures. `Ok` ne
-    /// dit ni que la clé du nœud est enrôlée ou a un droit d'écriture, ni que les voisins sont
-    /// joignables, ni que tout le journal a été appliqué. Le premier [`Node::step`] rend les
-    /// [`Notice::PromotedKeyOpIgnored`] et les [`Notice::RevocationIneffective`], avec son erreur
-    /// s'il échoue sur le stockage ; [`Node::shutdown`] les rend s'il est appelé avant tout
-    /// `step`. Les autres opérations `_mx` signées hors de l'ancre ne sont pas appliquées, et
-    /// seules les révocations sont signalées.
+    /// Vérifie la configuration et assemble le nœud, sans rien émettre : le premier [`Node::step`]
+    /// ouvre les liens, ceux d'un lien à session attendant leur session. Le nœud ne demande aucune
+    /// garde des écritures. `Ok` ne dit ni que la clé du nœud est enrôlée ou a un droit d'écriture,
+    /// ni que les voisins sont joignables, ni que tout le journal a été appliqué. Le premier
+    /// [`Node::step`] rend les [`Notice::PromotedKeyOpIgnored`] et les
+    /// [`Notice::RevocationIneffective`], avec son erreur s'il échoue sur le stockage ;
+    /// [`Node::shutdown`] les rend s'il est appelé avant tout `step`. Les autres opérations `_mx`
+    /// signées hors de l'ancre ne sont pas appliquées, et seules les révocations sont signalées.
     ///
     /// # Errors
     ///
