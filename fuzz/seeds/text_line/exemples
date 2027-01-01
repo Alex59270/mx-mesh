@@ -1,0 +1,2 @@
+{"v":1,"op":"write","id":"p1","entity":"/t1/c1/obs/pos/a","text":"48.85,2.35"}
+{"v":1,"op":"write","id":"b1","entity":"/t1/c1/obs/scan/a","priority":"flash","hex":"00ff10"}

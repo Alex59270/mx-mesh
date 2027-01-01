@@ -13,6 +13,7 @@ mx-crypto-link.workspace = true
 mx-store-redb.workspace = true
 mx-transport-udp.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 # `display` : le bloc `[matrix]` est réécrit en texte pour `matrix`.
 toml = { workspace = true, features = ["display"] }
 thiserror.workspace = true

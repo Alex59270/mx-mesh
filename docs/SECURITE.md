@@ -326,7 +326,8 @@ que mx fait, ce qui est reporté.
 - **Menace.** Un nœud autorisé, fautif ou capturé, écrit des `state`, des `_mx` ou des `obs` sous
   des noms toujours neufs (`#583`) jusqu'à remplir la mémoire ou le disque de ses pairs, qui
   s'arrêtent alors (D-220 pour le disque). La révocation de sa clé arrête ses écritures
-  suivantes, mais n'enlève pas du journal ses `state`.
+  suivantes, mais n'enlève pas du journal ses `state`. Les essais créés par `mx-node create`
+  donnent à chaque nœud le droit d'écrire sous `<cellule>/state` (`#714`).
 - **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
   seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
   d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
