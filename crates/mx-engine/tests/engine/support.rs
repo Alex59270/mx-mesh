@@ -418,6 +418,8 @@ pub(crate) struct FlakyStore {
     pub(crate) broken_get: Rc<Cell<Option<OpId>>>,
     /// Seul le retrait d'une `obs` échoue tant que ce drapeau vaut vrai.
     pub(crate) fail_remove: Rc<Cell<bool>>,
+    /// Insertions encore acceptées ; les suivantes échouent.
+    pub(crate) inserts_left: Rc<Cell<usize>>,
     /// Lectures d'opérations encore servies ; les suivantes échouent.
     pub(crate) gets_left: Rc<Cell<usize>>,
 }
@@ -431,6 +433,7 @@ impl FlakyStore {
             fail_get: Rc::new(Cell::new(false)),
             broken_get: Rc::new(Cell::new(None)),
             fail_remove: Rc::new(Cell::new(false)),
+            inserts_left: Rc::new(Cell::new(usize::MAX)),
             gets_left: Rc::new(Cell::new(usize::MAX)),
         }
     }
@@ -457,9 +460,11 @@ impl Store for FlakyStore {
     }
 
     fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
-        if self.fail.get() {
+        let left = self.inserts_left.get();
+        if self.fail.get() || left == 0 {
             return Err(StoreError::Corrupted);
         }
+        self.inserts_left.set(left - 1);
         self.inner.insert(op)
     }
 

@@ -361,6 +361,7 @@ struct Wire {
     pair: usize,
     link: Option<SimLink>,
     counts: WireCounts,
+    muted: bool,
 }
 
 const DEFAULT_MAX_ROUNDS: u32 = 256;
@@ -1249,6 +1250,57 @@ impl Simulation {
         Ok(())
     }
 
+    /// Allume ou éteint aux deux extrémités de `id` la relance sur réception. Éteinte par défaut.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`].
+    pub fn set_link_auto_restore(&mut self, id: SimLinkId, restore: bool) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        for (node, link) in [(pair.a, pair.link_a), (pair.b, pair.link_b)] {
+            if let Some(held) = self.nodes.get_mut(node) {
+                on_engine!(&mut held.engine.inner, engine => {
+                    engine.set_link_auto_restore(link, restore);
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Allume ou éteint aux deux extrémités de `id` le renvoi des alertes `Flash`
+    /// ([`mx_engine::Engine::set_link_flash_repeat`]). Éteint par défaut.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`].
+    pub fn set_link_flash_repeat(&mut self, id: SimLinkId, repeat: bool) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        for (node, link) in [(pair.a, pair.link_a), (pair.b, pair.link_b)] {
+            if let Some(held) = self.nodes.get_mut(node) {
+                on_engine!(&mut held.engine.inner, engine => {
+                    engine.set_link_flash_repeat(link, repeat);
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Coupe ou rétablit `id` sans que les moteurs le sachent : tant qu'il est coupé, toute trame
+    /// qui arrive à l'un des deux bouts est perdue, et aucun `LinkDown` n'est remis.
+    ///
+    /// # Errors
+    ///
+    /// [`SimError::UnknownLink`].
+    pub fn set_link_muted(&mut self, id: SimLinkId, muted: bool) -> Result<(), SimError> {
+        let pair = self.pair(id)?;
+        for index in [pair.wire_a, pair.wire_b] {
+            if let Some(wire) = self.wires.get_mut(index) {
+                wire.muted = muted;
+            }
+        }
+        Ok(())
+    }
+
     /// Coupe la liaison active entre `a` et `b`, écarte les trames en vol ou en attente et
     /// remet `LinkDown` aux deux moteurs. Quand plusieurs liens relient la paire, c'est le
     /// premier actif.
@@ -1412,6 +1464,7 @@ impl Simulation {
             pair: self.pairs.len(),
             link: Some(link),
             counts: WireCounts::default(),
+            muted: false,
         });
         if let Some(node) = self.nodes.get_mut(from) {
             node.outbound.insert(from_link, wire);
@@ -2063,6 +2116,7 @@ impl Simulation {
             let peer = from_node
                 .and_then(|from_node| self.nodes.get(from_node))
                 .map_or(NodeId([0; 32]), |node| NodeId(node.key.0));
+            let (muted, from_link) = (wire.muted, wire.from_link);
             let Some(link_sim) = wire.link.as_mut() else {
                 continue;
             };
@@ -2074,6 +2128,20 @@ impl Simulation {
             let at = self.host_time(node, self.now)?;
             for frame in delivered {
                 let len = frame.bytes.len();
+                if muted {
+                    // Comme toute perte : hors de `queued`, et tracée chez l'émetteur.
+                    if let Some(wire) = self.wires.get_mut(index) {
+                        wire.counts.queued.remove(len);
+                        wire.counts.lost.add(len);
+                        self.trace.push(TraceEntry::Lost {
+                            at: self.now,
+                            node: wire.from_node,
+                            link: from_link,
+                            len,
+                        });
+                    }
+                    continue;
+                }
                 if asleep {
                     self.count(index, |counts| &mut counts.lost_asleep, len);
                     self.trace.push(TraceEntry::LostAsleep {

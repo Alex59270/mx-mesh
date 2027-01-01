@@ -75,7 +75,8 @@
 //! `jump` (`deviation_ms`, signé), `local_late` (`offset_ms`), `local_early` (`offset_ms`), ou
 //! `unknown` (faute que cette version ne nomme pas).
 //!
-//! `outcome` : `inserted`, `applied_not_stored`, `already_present` (`op`) ; `awaiting_parents`
+//! `outcome` : `inserted`, `applied_not_stored`, `already_present`, `kept_aside` (`op`) ;
+//! `awaiting_parents`
 //! (`op`, `missing` : liste d'identifiants) ; `awaiting_references` (`missing_names`,
 //! `missing_authors`, `missing_parents` : des nombres) ; `deferred` ; `refused` (`reason`, texte
 //! libre) ; ou `unknown`.
@@ -237,6 +238,9 @@ enum Outcome {
     AlreadyPresent {
         op: String,
     },
+    KeptAside {
+        op: String,
+    },
     AwaitingParents {
         op: String,
         missing: Vec<String>,
@@ -278,6 +282,7 @@ fn outcome(ingestion: &Ingestion) -> Outcome {
         Ingestion::Inserted(op) => Outcome::Inserted { op: hex(&op.0) },
         Ingestion::AppliedNotStored(op) => Outcome::AppliedNotStored { op: hex(&op.0) },
         Ingestion::AlreadyPresent(op) => Outcome::AlreadyPresent { op: hex(&op.0) },
+        Ingestion::KeptAside(op) => Outcome::KeptAside { op: hex(&op.0) },
         Ingestion::AwaitingParents { id, missing } => Outcome::AwaitingParents {
             op: hex(&id.0),
             missing: missing.iter().map(|op| hex(&op.0)).collect(),
@@ -801,6 +806,10 @@ mod tests {
             (
                 Ingestion::AlreadyPresent(op),
                 json!({"outcome": "already_present", "op": hex_of(0x0f)}),
+            ),
+            (
+                Ingestion::KeptAside(op),
+                json!({"outcome": "kept_aside", "op": hex_of(0x0f)}),
             ),
             (
                 Ingestion::AwaitingParents {

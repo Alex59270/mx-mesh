@@ -336,6 +336,16 @@ impl<E: Entropy> Handshake<E> {
         }
     }
 
+    /// Détruit les clés, la poignée de main en attente et ce qui règle ses cadences. L'instant
+    /// du dernier abandon reste : la session de lien suivante l'efface avant qu'il serve.
+    pub(crate) fn reset(&mut self) {
+        self.reply_secret = None;
+        self.gave_up = false;
+        self.pending = None;
+        self.established = None;
+        self.doubt = None;
+    }
+
     /// La session de lien établie, s'il y en a une.
     #[must_use]
     pub fn session(&self) -> Option<SessionId> {

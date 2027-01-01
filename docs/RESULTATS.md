@@ -1,5 +1,21 @@
 # Résultats des mesures
 
+## Classe 0 : état actuel (2027-01-01)
+
+Les sections datées plus bas gardent chaque mesure à sa date ; celle-ci donne la dernière, avec
+`#521` et `#715`. `main` : `83bf8093` ; « assemblé » : `71e745f3`. Même machine, même dossier des
+sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile :
+`mesures-mcu.sh`, Renode de l'hôte, pas de carte, cas `8x20`, `12x20`, `20x12` de graine 1.
+
+| classe 0 | `main` | assemblé | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000, D-250) | 446 756 | 433 788 | -12 968 |
+| pic de pile, `8x20`, `12x20`, `20x12` (o, plafond 24 576, D-194) | 22 444 | 22 508 | +64 |
+| pic de pile, essai de profondeur, 160 passes (o) | 19 420 | 19 460 | +40 |
+
+Aucune de ces passes ne reçoit ni ne redonne une écriture retirée : pour la réception, voir `#521`,
+R1 et R3, mesurées avant cet assemblage.
+
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 
 ### Verdict
@@ -4910,6 +4926,9 @@ S3 (`S3-compromission-revocation`) : `c` écrit avant et après l'horizon de sa 
 à 200 s pour un horizon à 60 s. `b` est coupé de 70 à 300 s. Convergence jugée entre les quatre
 nœuds honnêtes, sans les opérations retirées. `p99` est ici le maximum.
 
+Les chiffres et le défaut décrits ici datent d'avant `#521` : voir « Redonner une écriture retirée
+(#521, R2) ».
+
 | médiane / p99 | S3 | sans l'écriture honnête posée sur une écriture retirée |
 |---|---:|---:|
 | graines convergées | **13/30** | 30/30 |
@@ -6159,6 +6178,173 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
 
+## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
+
+`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien
+n'est mesuré sur un lien réel.
+
+### Alerte écrite 0,5 s avant la fin d'une coupure
+
+Deux moteurs, aller de 50 ms, sans perte, coupure sans `LinkDown`, voisin qui écrit chaque seconde,
+hôte qui tourne toutes les 100 ms, 60 phases. Délai de la fin de la coupure à l'arrivée
+(`cargo test -p mx-sim --test cut_alert`).
+
+| coupure | `main` pire (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 29,2 | 0,8 |
+| 20 s | 29,2 | 0,8 |
+
+### Les autres données pendant que des alertes circulent
+
+Deux moteurs, relance allumée, essais jetables. Pire délai en s entre la fin de la coupure et la
+dernière arrivée ; « sans borne » : la même règle sans la protection de la session neuve. Salves :
+3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
+coupure, coupures de 10 s répétées, 12 phases.
+
+Chaque case : médiane / pire des 24 arrivées (12 phases, deux sens).
+
+| aller, salves, coupures toutes les | `main` | sans borne | méthode |
+|---|---:|---:|---:|
+| 1,5 s, 5 s, 43,7 s | 27 / 32 | 12 jamais sur 24 | 34 / 116 |
+| 2 s, 5 s, 43,7 s | 54 / 121 | jamais | 62 / 864 |
+| 2 s, 6,7 s, 43,7 s | 34 / 73 | jamais | 62 / 186 |
+| 3 s, 6,7 s, 43,7 s | 68 / 234 | jamais | 147 / 234 |
+| 3 s, 6,7 s, 61,3 s | 49 / 85 | jamais | 92 / 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 115 / 207 | 527 / 891 | 117 / 207 |
+
+La médiane monte aussi, pas seulement le pire : à 3 s d'aller, salves de 6,7 s, elle passe de 68 à
+147 s et de 49 à 92 s.
+
+À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
+50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
+des 24 arrivées en 50 min.
+
+Une seule coupure de 20 s, aller de 8 s, une alerte toutes les 2 s après le retour, 12 phases ; pire
+délai du dernier `state` :
+
+| `state` écrits | `main` | sans borne | méthode |
+|---:|---:|---:|---:|
+| 20 | 106 | 106 | 106 |
+| 100 | 394 | 472 | 320 |
+| 200 | 906 | 1 018 | 882 |
+
+Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s). L'essai « sous
+300 s » joue **une phase**, le tableau en joue douze : il ne voit pas les pires ci-dessus. Le gain
+de 394 à 320 s vaut pour 100 `state`.
+
+Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
+lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
+sur `main`) ; à 50 ms, les deux attendent l'échange périodique, 30 s au plus.
+
+### Octets émis
+
+Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
+
+| cas | `main` (o) | méthode (o) |
+|---|---:|---:|
+| 24 h sans rien écrire | 396 762 | 396 762 |
+| 24 h, une `obs` toutes les 10 s, sans alerte | 1 920 228 | 1 920 228 |
+| 1 h, `obs` toutes les 1 s, alerte toutes les 10 s | 630 640 | 630 640 |
+| idem, coupure de 20 s toutes les 2 min | 666 318 | 665 104 (-0,2 %) |
+| 1 h, `obs` et alerte toutes les 10 s, mêmes coupures | 174 367 | 172 783 (-0,9 %) |
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte).
+
+| classe 0 | `main` | méthode | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 447 784 | 447 908 | +124 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
+## Renvoi d'une alerte `Flash` : Flash, pile et tas de la classe 0 (#564, D-272, 2026-12-31, repris le 2027-01-01)
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, **simulé**, pas de carte). « Avant » :
+`main` à `0a184814`, sans le renvoi ; « après » : le même avec le moteur du renvoi, que le
+firmware de mesure n'allume pas : le coût du renvoi allumé n'est pas mesuré.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 434 144 | 436 272 | +2 128 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 508 | 22 628 | +120 |
+| pic de pile, essai de profondeur (o) | 19 460 | 19 500 | +40 |
+| pic de tas, `m_pic`, essai `20x12` (o) | 220 408 | 220 408 | 0 |
+
+Il reste 13 728 o sous le plafond de Flash.
+
+## Renvoi borné d'une alerte `Flash` (#564, D-272, 2026-12-31)
+
+Tout est **simulé** (`mx-sim` et moteurs), essais jetables : rien n'est mesuré sur un lien réel.
+« Avant » : même code, renvoi coupé ; « après » : renvoi allumé. Deux moteurs, 50 ms d'aller.
+
+### Alertes sous pertes
+
+Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde
+d'un côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées).
+Coupures : 20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
+
+| pertes | coupures | avant p50 / p99 / max | après p50 / p99 / max | octets |
+|---:|:--|---:|---:|---:|
+| 10 % | non | 0,10 / 25,41 / 70,2 | 0,10 / 3,15 / 24,3 | +9,1 % |
+| 10 % | oui | 0,11 / 32,70 / 80,2 | 0,11 / 20,44 / 87,0 | +10,0 % |
+| 30 % | non | 0,12 / 82,11 / 165,3 | 0,12 / 23,96 / 155,4 | -0,3 % |
+| 30 % | oui | 0,13 / 88,28 / 203,1 | 0,13 / 77,31 / 172,7 | +4,3 % |
+
+Le p99 des `obs` reste à 0,2 s. Le pire cas d'une seule graine peut monter (80,2 → 87,0 s).
+
+### Rafale de 50 alertes à 9 600 bit/s
+
+Trames de 200 o, sans crédit de lien ni relance, 240 rafales (une par graine), avec des `obs` des
+deux côtés et des `state` toutes les 5 s. Délai en s.
+
+| pertes | alertes p50 / p99 avant | après | `obs` max avant → après | `state` max avant → après | octets |
+|---:|---:|---:|---:|---:|---:|
+| 0 % | 2,97 / 5,69 | 2,97 / 5,69 | 6,64 → 7,56 | 4,96 → 5,96 | +11,3 % |
+| 10 % | 3,27 / 30,27 | 3,27 / 23,87 | 5,84 → 7,56 | 104,1 → 91,5 | +8,0 % |
+| 30 % | 4,12 / 154,45 | 4,14 / 112,46 | 5,84 → 7,56 | 199,2 → 203,4 | +3,5 % |
+
+Alertes non arrivées à la fin de l'essai à 30 % : 83 avant, 24 après.
+
+**Condition de D-272, deux lectures, sans perte.**
+
+- Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`),
+  sous les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
+- À graine égale, écart du pire retard des `obs` : **111 rafales sur 240 au-delà de 2 s**, médiane
+  **+1,4 s**, maximum **+4,3 s**. Pour les `state` : aucune au-delà de 2 s, maximum +1,0 s.
+
+Cause : sans crédit de lien, le moteur remet chaque renvoi dès qu'il est dû ; les 32 renvois d'une
+rafale sont dus presque ensemble et occupent le lien d'un bloc, environ 4 s.
+
+**Avec un crédit de 2 trames** (avant et après, sans perte, mêmes graines) : **1 rafale sur 240**
+au-delà de 2 s à graine égale (`obs`, maximum +2,3 s), médiane 0 ; pire retard global inchangé.
+
+### Relance chez le voisin (D-271)
+
+Lien IP, 20 alertes `state`, une graine, 1 300 s simulées. Trames émises par le voisin qui les
+reçoit, toutes catégories.
+
+| cas | renvoi coupé | renvoi allumé |
+|---|---:|---:|
+| réglages par défaut (période de 30 s), alertes à 60 s | 220 trames, 17 108 o | 223, 17 195 o |
+| réglages par défaut, alertes à 40 s | 223 trames, 21 513 o | 262, 26 724 o |
+| défavorable : sans réconciliation périodique, à 60 s | 11 trames, 265 o | 68, 8 334 o |
+
+Un renvoi reçu après un silence relance l'échange. Par défaut, la réconciliation périodique domine
+et le surcoût reste faible à 60 s ; la dernière ligne l'écarte pour isoler la relance.
+
+### Repos de 24 h
+
+| 24 h, lien IP | avant (o) | après (o) |
+|---|---:|---:|
+| sans rien écrire | 396 762 | 396 762 |
+| une `obs` toutes les 30 s | 1 024 602 | 1 024 602 |
+| idem, 10 % de pertes | 1 128 570 | 1 128 570 |
+
+Mêmes égalités à 9 600 bit/s : sans alerte `Flash`, le renvoi n'émet rien.
+
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
 Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :
@@ -6245,6 +6431,283 @@ Refait après la fusion de `#703` dans `main` : 447 196 o à la base `f68497a9` 
 (`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas
 (220 408 o) inchangés. Le tableau de `#670` dit aujourd'hui 447 684 o ; son écart à ces 447 196 o
 n'est pas expliqué.
+
+## Recevoir une écriture retirée : classe 0 (#521, R1)
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine. Le pic avec
+12 écritures retirées reçues vient d'un firmware de mesure qui n'est pas dans le dépôt.
+Colonne R1 mesurée sur `d8347112`.
+
+| classe 0 | base `2b9a1b2c` | R1 | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 447 612 | 452 584 | +4 972 |
+| pic de pile, `20x12`, sans écriture retirée (o, plafond 24 576) | 22 444 | 22 484 | +40 |
+| pic de pile, `20x12`, 12 écritures retirées reçues (o) | 22 524 | 22 572 | +48 |
+
+La Flash dépasse de 2 584 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
+
+## Redonner une écriture retirée (#521, R2)
+
+S3 (`S3-compromission-revocation.toml`, 30 graines, 10 % de pertes) : les 30 graines convergent,
+contre 11 avant ; avec cinq écritures de plus après la révocation, les 30 aussi, sans écriture
+manquante sur un nœud honnête. Les séries sans perte sont plus bas, dans R3.
+
+Classe 0 : `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine.
+Base `c086963a`, R2 à `cd024174`. Ces passes ne font répondre à aucune demande : la pile du
+chemin qui redonne n'est pas mesurée.
+
+| classe 0 | base | R2 | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 452 852 | 454 688 | +1 836 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 484 | 22 500 | +16 |
+| pic de pile, essai de profondeur (o) | 19 428 | 19 436 | +8 |
+
+La Flash dépasse de 4 688 o le seuil d'alerte de 450 000 o (D-250), non bloquant.
+
+## Redonner une écriture retirée : séries et mesures (#521, R3)
+
+Tout est **simulé** (`mx-sim`, ou moteurs reliés à la main), sauf la taille et la pile de classe 0,
+**mesurées** sur émulateur. Code mesuré : `be9ea9a1` (moteur inchangé depuis) ; « avant » :
+`origin/main` `d081b90d`, qui a déjà le blocage au-delà de 12 retirées (`#694`) mais ne reçoit ni ne
+redonne une retirée. Tampon d'attente des trames non vérifiées : 16 (défaut du moteur et de
+`mx-sim`), sauf mention. Bancs jetables, hors dépôt : des essais ignorés de `mx-sim`, lancés par
+`cargo test -p mx-sim --release --test <banc> -- --ignored --nocapture`.
+
+### S3 sans perte et à 10 % de pertes
+
+`S3-compromission-revocation.toml`, graines 1 à 30, liens à 0 % puis 10 % de pertes ; « plus » :
+cinq écritures de `a` sur `shared` de 400 à 640 s. Délai : de la dernière reprise (300 s) au premier
+accord des journaux et des états des nœuds non révoqués, sur les seules graines qui convergent.
+« Plus » inclut donc l'attente des écritures encore à venir.
+
+| pertes | écritures | | graines qui convergent | écritures honnêtes manquantes | délai médian / max (s) |
+|---:|---|---|---:|---:|---:|
+| 0 % | S3 | avant | 0/30 | 30/1 320 | aucun accord |
+| 0 % | S3 | après | 30/30 | 0/1 320 | 34,5 / 35 |
+| 0 % | plus | avant | 0/30 | 180/1 920 | aucun accord |
+| 0 % | plus | après | 30/30 | 0/1 920 | 364 / 364 |
+| 10 % | S3 | avant | 11/30 | 19/1 320 | 7 / 65 |
+| 10 % | S3 | après | 30/30 | 0/1 320 | 34 / 87 |
+| 10 % | plus | avant | 11/30 | 114/1 920 | 363 / 398 |
+| 10 % | plus | après | 30/30 | 0/1 920 | 363 / 398 |
+
+Aucune graine n'échoue après. Avant, les graines en échec sont celles où le nœud coupé n'a jamais
+reçu l'écriture honnête. Les délais « avant » ne portent que sur les graines où `a` n'avait pas
+reçu la retirée au moment d'écrire.
+
+### Piles d'une clé capturée, limite à 12
+
+Topologie de S3. `a` écrit une valeur sur chaque entité ; `b` est coupé de 40 à 800 s ; `c` empile
+*n* écritures d'après l'horizon sur chaque entité, une toutes les 5 s dès 80 s ; `a` écrit trois
+fois par-dessus à 600 s ; révocation à 700 s ; `a` écrit cinq fois à 900 s. 30 graines par case.
+Témoin : *n* = 0. Octets : tout ce que les nœuds émettent pendant les 20 dernières minutes.
+
+Sur 1, 3 et 8 entités, à 0 et 10 % de pertes, durée 16 800 s :
+
+- **12 retirées au plus** : les 30 graines convergent, aucune écriture ne manque, avec des nœuds
+  hors mode feuille comme ici (en mode feuille, voir L-44).
+- **13, 20 et 60** : aucune graine ne converge, et c'est voulu : les trois écritures posées sur la
+  pile sont bloquées, et un nœud qui ne les avait pas ne les reçoit pas, qu'il ait été coupé ou non.
+  Chaque nœud honnête qui en détient une a été averti (0 blocage non signalé, 0 avis de trop, 0
+  écart entre journaux qui ne soit une retirée ou une bloquée). La dernière valeur honnête est la
+  même partout et aucune retirée n'est visible.
+
+**Qui les perd.** Sur 8 entités, 30 graines, 24 écritures posées sur les piles par graine. Sans
+perte, elles ne manquent qu'à `b`, le nœud coupé (720 manques). À 10 % de pertes, piles de 60 (1 191
+manques), des nœuds restés connectés les perdent aussi : `admin` en manque dans 28 graines (les 24
+dans 15 graines ; 464 manques), `relais` dans 10 (16 manques), et `b` en reçoit dans les graines 13
+et 22, où la pile est arrivée incomplète : sous la première écriture de `a`, deux entités restent
+sous la limite en graine 13 (8 et 11 retirées), une en graine 22 (6). Piles de 20 à 10 % : `b` les
+perd toutes, et `admin` en manque 3 dans une graine.
+
+**Lenteur.** Sous la limite, l'accord peut être très long sur un lien à 2,4 kbit/s (délai depuis la
+reprise de `b`, médiane / maximum, secondes) :
+
+| pile, entités | 0 % de pertes | 10 % de pertes |
+|---|---:|---:|
+| 12 sur 1 | 253 / 253 | 253 / 283 |
+| 12 sur 3 | 703 / 935 | 991 / 1 486 |
+| 10 sur 8 | 1 772 / 2 340 | 3 581 / 4 748 |
+| 12 sur 8 | 2 395 / 4 039 | 5 371 / 7 564 |
+
+À 4 200 s de durée seulement, des cases à 8 entités paraissent donc ne pas converger. Le témoin à
+*n* = 0 s'accorde en 251 à 320 s.
+
+La lenteur vient en bonne part du tampon d'attente. Avec 64 au lieu de 16 (copie jetable, mêmes
+graines, 8 entités), toutes les graines convergent et les délais tombent à :
+
+| pile | 0 % de pertes | 10 % de pertes |
+|---:|---:|---:|
+| 10 | 940 / 1 252 | 441 / 989 |
+| 12 | 1 919 / 2 783 | 991 / 1 555 |
+
+Quadrupler les places de l'antichambre, tampon à 16, ne change aucun de ces chiffres.
+
+**Le trafic ne retombe pas toujours au niveau du témoin** (octets des 20 dernières minutes,
+médiane / maximum ; témoin : environ 27 000 à 28 000) :
+
+| piles de 13 à 60 | 0 % de pertes | 10 % de pertes |
+|---|---:|---:|
+| 1 entité | 24 600 à 28 500 | 23 800 à 26 500 / 29 800 |
+| 3 entités | 28 800 à 37 000 | 26 300 à 31 000 / 39 800 |
+| 8 entités | 35 300 à 67 800 | 30 700 à 93 100 / 311 400 |
+
+Sur 8 entités et des piles de 60, le trafic vient par bouffées qui ne s'éteignent pas : la fenêtre
+donne 23 500 à 67 800 octets sans perte selon la durée (4 200 à 67 200 s), et à 10 % de pertes une
+médiane de 45 000 à 93 000 et un maximum de 310 000 à 330 000 encore à 67 200 s. Sans perte, ce sont
+des trames de réconciliation (étiquette 6) entre journaux qui resteront différents ; à 10 % de
+pertes s'y ajoutent des trames composites (étiquette 2), environ 1 % des octets. Un tampon d'attente
+à 64 n'y change rien (16 800 s, 8 entités, piles de 60 : 67 800 octets sans perte, médiane 83 700 et
+maximum 248 500 à 10 % de pertes).
+
+Essais versionnés :
+`captured_key::a_captured_key_pile_of_twenty_is_reported_and_costs_no_lasting_traffic` et son
+pendant à 60 (une entité, trois graines, trafic au plus un quart au-dessus du témoin), et
+`cut_parents::a_restarted_node_reports_the_write_above_twenty_and_sixty_cut_writes` pour l'avis
+redonné au démarrage.
+
+#### Avant et après, sur 8 entités
+
+Même banc, mêmes 30 graines, 16 800 s, tampon à 16 ; octets des 20 dernières minutes, médiane /
+maximum. `59d7b219` précède `#694` : rien de `#521`.
+
+| pile | pertes | avant `#694` (`59d7b219`) | avant (`d081b90d`) | après (`be9ea9a1`) |
+|---:|---:|---:|---:|---:|
+| 20 | 0 % | 541 973 / 545 697 | 40 925 / 40 925 | 40 925 / 40 925 |
+| 60 | 0 % | 524 983 / 530 015 | 67 752 / 67 752 | 67 752 / 67 752 |
+| 20 | 10 % | 397 432 / 470 387 | 33 605 / 44 455 | 33 605 / 44 455 |
+| 60 | 10 % | 565 815 / 925 241 | 92 665 / 357 488 | 93 064 / 311 380 |
+
+Aucune graine ne converge, dans les trois états. Le trafic persistant n'est donc pas apporté par la
+réception ni par le redonner, et le blocage de `#694` l'a réduit.
+
+Sur 67 200 s (graines 1 à 3, piles de 20 et 60, 0 et 10 % de pertes), `d081b90d` et `be9ea9a1`
+donnent les mêmes octets dans chacune des 56 fenêtres de 20 minutes des douze passes : les bouffées
+durent jusqu'au bout dans les deux. La cause est la même, la réconciliation (étiquette 6) entre
+journaux qui restent différents, les écritures de `a` posées sur la pile manquant à `b`, et parfois
+à des nœuds restés connectés. Sur `59d7b219`, ce n'est pas la même chose : le trafic est continu (de
+200 000 à 800 000 octets par fenêtre dans la seconde moitié) et fait surtout d'écritures (étiquette
+0) et de demandes de parents (étiquette 1) redites.
+
+**Ce que la réception et le redonner apportent à 12.** 8 entités, piles de 12, 10 % de pertes,
+16 800 s, graines 1 à 3, octets des 20 dernières minutes. Sur `d081b90d`, aucune graine ne converge.
+`b` n'a aucune des 24 écritures posées sur les piles, sa dernière valeur est fausse sur les 8
+entités, et le trafic reste entre 454 000 et 506 000 o. Sur `59d7b219`, de même, entre 399 000 et
+504 000 o. Sur `be9ea9a1`, les trois graines convergent, entre 26 900 et 27 800 o.
+
+### Piles de 13 et 20 écrites pendant que `a` écrit (relecture de R2)
+
+S3 à 10 % de pertes, graines 1 à 60 ; `c` écrit *n* fois sur `shared` dès 100 s, toutes les 1,5 s,
+et `a` écrit dessus à 146 s. Les pertes retardent parfois la pile.
+
+| pile | pertes | graines avec plus de 12 retirées sous l'écriture de `a` | graines sans convergence |
+|---:|---:|---:|---:|
+| 13 | 0 % | 60 | 60 |
+| 13 | 10 % | 32 | 32 |
+| 20 | 0 % | 60 | 60 |
+| 20 | 10 % | 27 | 27 |
+
+Ce sont les mêmes graines : la limite seule explique les échecs, et chaque blocage est signalé.
+
+### Autres valeurs de la limite
+
+Mêmes piles et mêmes entités, limite changée dans une copie jetable (les places de l'antichambre la
+suivent : 8 fois la limite hors mode feuille), 16 800 s. La limite reste 12.
+
+| limite | piles sans perte d'écriture | piles où les trois écritures posées dessus sont perdues pour des nœuds |
+|---:|---|---|
+| 8 | 0, 5 | 10, 12, 13, 20, 60 |
+| 12 | 0, 5, 10, 12 | 13, 20, 60 |
+| 15 | 0, 5, 10, 12, 13 | 20, 60 |
+
+Ce que 12 fait perdre : quand plus de 12 retirées s'empilent avant que la révocation soit connue,
+toute écriture honnête posée dessus dans l'intervalle, pour les nœuds qui ne l'avaient pas reçue,
+coupés ou non. Hors mode feuille, comme dans ces bancs, les écritures faites après la révocation ne
+sont pas perdues ; en mode feuille, un seul voisin peut suffire à les tenir hors du journal (L-44).
+La limite change peu le trafic.
+
+### Un nœud d'avant `#521` et un nœud à jour
+
+Deux moteurs sur un lien de 50 ms sans perte, réglages par défaut, quatre heures, l'un compilé
+depuis `d081b90d` (vrai ancien code, pas une imitation). Le donneur tient `V`, *n* retirées et `X` ;
+le receveur n'a que `V` ; les deux connaissent la révocation. Par heure (120 périodes de 30 s),
+octets émis par le donneur et refus du receveur :
+
+| *n* | donneur neuf, receveur ancien | ancien, ancien | refus par heure |
+|---:|---:|---:|---:|
+| 1 | 59 600 à 61 400 | 36 000 à 36 800 | 166 à 173 |
+| 5 | 75 400 à 80 600 | 44 500 à 44 900 | 44 à 45 |
+| 12 | 56 300 puis 20 400 | 10 300 puis 5 100 | 27 puis 9 |
+
+Le coût est borné et ne croît pas : au plus 1,5 refus et moins de 400 octets de plus par période. Le
+receveur ancien n'obtient jamais `X`, comme avant. Un donneur ancien ne change rien à un receveur
+neuf (mêmes octets qu'entre anciens, aucun refus). Entre deux nœuds à jour, le journal est complet
+en moins de 2 s. Essai versionné (imitation : la même demande répétée) :
+`give_back::a_neighbor_that_refuses_a_cut_write_gets_it_once_per_request_and_never_unasked`.
+
+### Forme compressée
+
+`give_back::a_cut_off_node_gets_cut_writes_and_their_child_in_compressed_frames` : l'écriture posée
+dessus arrive compressée, les retirées sont redonnées compressées, la première est gardée à part
+puis rangée avec l'autre. Une demande n'a qu'une forme : elle cite déjà des préfixes.
+
+### Classe 0 : Flash et pile, chemin qui redonne compris
+
+**Mesuré** sur émulateur Renode (pas de carte), même machine, même chemin de compilation.
+`mesure-taille-classe0.sh`, `mesures-mcu.sh`, et une passe jetable, hors dépôt : le nœud reçoit
+12 écritures retirées et l'écriture posée dessus, puis, non feuille, répond à un voisin de même
+registre qui les demande par préfixe. Tampon d'attente : réglages de la classe 0.
+
+| classe 0 | corpus | `d081b90d` | `be9ea9a1` | écart |
+|---|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | sans corpus | 446 456 | 453 180 | +6 724 |
+| pic de pile, essai sans passe (o, plafond 24 576) | `20x12` | 22 444 | 22 500 | +56 |
+| pic de pile de la passe qui reçoit les retirées (o) | `8x20` | 20 028 | 20 092 | +64 |
+| pic de pile de la réception seule (o) | `12x20` et `20x12` | 20 028 | 21 584 | +1 556 |
+| pic de pile de l'essai entier avec cette passe (o) | `8x20` | 22 076 | 22 140 | +64 |
+| pic de pile en redonnant 12 retirées (o) | `8x20` | sans objet | 15 736 | |
+
+La Flash dépasse le seuil d'alerte (D-250), non bloquant. Sa valeur dépend du dossier des sources :
+le même code `be9ea9a1`, construit dans trois dossiers, donne 453 180, 453 848 et 454 544 o. L'écart
+avec R2 (454 688 o, même code du moteur, 4 688 o au-dessus du seuil contre 3 180 ici) est de cet
+ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts de ce tableau sont ceux
+de la réception et du redonner, `#694` étant déjà dans la base. L'essai entier avec cette passe
+n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous 24 576 o.
+
+## Tris de `core` hors de l'image de classe 0 (#715)
+
+**Mesuré**, même machine et même dossier des sources avant (`ed74e35f`) et après. Flash :
+`mesure-taille-classe0.sh`. Pile : `mesures-mcu.sh`, Renode de l'hôte, cas `8x20`, `12x20` et
+`20x12` de graine 1.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, seuil d'alerte 450 000) | 453 392 | 433 584 | -19 808 |
+| pic de pile, maximum des trois cas (o, plafond 24 576) | 22 500 | 22 508 | +8 |
+
+Une cible sans système (`target_os = "none"`) prend le chemin compact de `mx_core::ordered` ; les
+autres gardent `collect` et les tris de `core`. Temps des deux chemins sur l'hôte, **opérations
+isolées** et non un nœud entier, identifiants de 32 o, médiane de 15 séries, en µs (chemin de
+`core` → chemin compact) :
+
+| opération | liste | 100 | 10 000 | 100 000 |
+|---|---|---:|---:|---:|
+| ensemble (`collect` / `extend`) | triée | 0,9 → 5,7 | 109 → 1 318 | 2 144 → 15 054 |
+| table (`collect` / `extend`) | triée | 1,1 → 6,6 | 311 → 1 597 | 3 033 → 19 318 |
+| liste (`sort` / tri par tas) | triée | 0,3 → 5,8 | 22,6 → 1 410 | 212 → 16 128 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | triée | 0,5 → 7,1 | 66,7 → 1 616 | 798 → 18 985 |
+| ensemble (`collect` / `extend`) | inversée | 0,9 → 3,7 | 120 → 515 | 1 218 → 5 272 |
+| table (`collect` / `extend`) | inversée | 1,2 → 3,8 | 166 → 502 | 1 981 → 5 824 |
+| liste (`sort` / tri par tas) | inversée | 0,3 → 5,0 | 27,6 → 1 252 | 285 → 15 434 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | inversée | 0,6 → 6,0 | 82,5 → 1 502 | 1 122 → 19 795 |
+| ensemble (`collect` / `extend`) | au hasard | 3,9 → 4,9 | 719 → 1 301 | 8 659 → 17 737 |
+| table (`collect` / `extend`) | au hasard | 4,3 → 5,1 | 869 → 1 436 | 10 996 → 18 862 |
+| liste (`sort` / tri par tas) | au hasard | 3,2 → 5,5 | 645 → 1 612 | 7 733 → 21 481 |
+| paires par clé (`sort_unstable_by_key` / tri par tas) | au hasard | 3,7 → 6,5 | 735 → 1 924 | 8 838 → 25 296 |
+
+Le chemin compact est toujours plus lent, jusqu'à plusieurs dizaines de fois sur une grande liste
+déjà triée. Une cible sans système qui aurait beaucoup de données le paierait. Ces temps ne disent
+rien de ceux d'un Cortex-M4.
 
 ## Démonstration : la même coupure avec et sans mx (#608)
 

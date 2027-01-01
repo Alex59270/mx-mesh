@@ -7,7 +7,8 @@ use mx_crypto::EnvelopeDigest;
 use mx_ports::Frame;
 
 use crate::clock_guard::shifted;
-use crate::engine::{FailoverAfter, LinkId, RetryLimit};
+use crate::engine::{body_cites, FailoverAfter, LinkId, RetryLimit};
+use crate::frame::decode_frame;
 use crate::parents::{other_open_link, ParentRequest, ParentRequestEmission};
 
 #[derive(Debug)]
@@ -75,6 +76,40 @@ impl Pending {
         for (_, entry) in self.unverified.iter_mut() {
             entry.retry.due = shifted(entry.retry.due, shift);
         }
+    }
+
+    /// Pour chaque identifiant, le rang de la plus ancienne attente qui le cite comme parent :
+    /// les opérations vérifiées dans leur ordre d'arrivée, puis les trames non vérifiées.
+    /// `usize::MAX` : aucune.
+    pub(crate) fn cited_ranks(&self, ids: &[OpId]) -> Vec<usize> {
+        let mut ranks = Vec::new();
+        ranks.resize(ids.len(), usize::MAX);
+        let mut rank = 0usize;
+        for (_, entry) in self.awaiting.iter() {
+            let parents = entry.op.op().parents();
+            for (id, found) in ids.iter().zip(&mut ranks) {
+                if parents.contains(id) {
+                    *found = rank.min(*found);
+                }
+            }
+            rank = rank.saturating_add(1);
+        }
+        for (_, entry) in self.unverified.iter() {
+            if let Ok(body) = decode_frame(&entry.frame) {
+                for (id, found) in ids.iter().zip(&mut ranks) {
+                    if body_cites(&body, id) {
+                        *found = rank.min(*found);
+                    }
+                }
+            }
+            rank = rank.saturating_add(1);
+        }
+        ranks
+    }
+
+    /// Vrai si une attente, vérifiée ou non, cite `id` comme parent.
+    pub(crate) fn cites(&self, id: &OpId) -> bool {
+        self.cited_ranks(&[*id]) != [usize::MAX]
     }
 
     /// Met une trame reçue en attente d'un jeton de vérification de son lien.

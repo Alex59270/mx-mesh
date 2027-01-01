@@ -18,11 +18,12 @@ toml = { workspace = true, features = ["display"] }
 thiserror.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["time"] }
+rustix = { workspace = true, features = ["fs", "time"] }
 signal-hook.workspace = true
 
 [dev-dependencies]
 mx-store-mem.workspace = true
+proptest.workspace = true
 rcgen.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

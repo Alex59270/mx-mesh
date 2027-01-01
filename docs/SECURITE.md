@@ -34,7 +34,8 @@ que mx fait, ce qui est reporté.
   garde ; puis à la fermeture, à l'abandon d'une poignée de main non confirmée, à un second
   remplacement et à la destruction du lien. Un hôte qui n'appelle plus le lien sans le détruire
   garde ces clés. De même, un lien au compteur d'envoi épuisé (2^64 trames, théorique) ne mène
-  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction.
+  plus la poignée de main : `poll` n'y efface rien, et ses clés restent jusqu'à sa destruction ou
+  sa fermeture par l'hôte (`SessionTransport::close`, D-276).
   **Cet effacement ne garantit pas qu'une ancienne session ne soit plus lisible par qui lit la
   mémoire.** Constaté par essai sur x86-64 en `--release` : la clé de chaînage d'une poignée de
   main a été retrouvée en mémoire, et une clé de transport recalculée à partir d'elle. Ce que
@@ -329,6 +330,12 @@ que mx fait, ce qui est reporté.
 - **Parade retenue.** Aucune borne. Le droit d'écriture par préfixe limite qui peut écrire, le
   seau de vérifications le rythme (D-131) sans borner le total. L'hôte lit le nombre
   d'opérations et la taille du fichier (`docs/INTEGRATION.md` §10).
+- **Avis (`mx-node`, sous Linux).** Il écrit sur sa sortie d'erreur quand la place libre passe sous
+  le plus grand de 64 Mio et de la taille du journal, quand la mémoire disponible passe sous le plus
+  grand de 128 Mio et d'un dixième du total, et quand 1,5 Ko par opération dépasse la moitié de la
+  mémoire totale (seuils **supposés**). Il n'arrête pas l'attaque : il ne refuse et n'efface rien.
+  Il ne voit ni une limite de conteneur ou de service, ni des inodes épuisés, ni une carte SD en fin
+  de vie, ni une montée plus rapide que 10 s, et ne sert que si la sortie est lue.
 - **Reporté.** Quotas et purge, après le MVP (D-054, D-221).
 - **Statut.** Risque accepté pour le MVP pour les `state` et `_mx` (D-221). La part des `obs` de
   noms toujours neufs est ouverte, suivie par `#583` (`docs/LIMITES.md` L-35).

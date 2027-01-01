@@ -31,14 +31,21 @@ pub(crate) fn run<S: Store, R: Store>(
 }
 
 pub(crate) fn connected() -> (TestNode, Host, TestNode, Host) {
+    pair(true)
+}
+
+/// Comme [`connected`], avec le renvoi des alertes `Flash` actif ou coupé des deux côtés.
+pub(crate) fn pair(repeat: bool) -> (TestNode, Host, TestNode, Host) {
     let (wire_a, wire_b) = Wire::pair(1, 2);
     let (host_a, host_b) = (Host::default(), Host::default());
     let a = builder(1, &host_a, &wire_a)
         .neighbor(neighbor(2))
+        .flash_repeat(neighbor(2), repeat)
         .build()
         .expect("a");
     let b = builder(2, &host_b, &wire_b)
         .neighbor(neighbor(1))
+        .flash_repeat(neighbor(1), repeat)
         .build()
         .expect("b");
     (a, host_a, b, host_b)

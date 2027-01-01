@@ -14,6 +14,9 @@
 > façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
 > fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
+Pour voir deux nœuds s'échanger des données avant de lire la suite :
+[« Essayer en 5 minutes »](../README.md#essayer-en-5-minutes), sans chiffrement ni droits d'écriture.
+
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
 mx synchronise les données de votre système entre des nœuds reliés par un réseau maillé
@@ -248,6 +251,7 @@ rustflags = [
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
+| places de l'antichambre (fixées par `leaf`) | 96 | 12 |
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
@@ -327,6 +331,27 @@ rustflags = [
   lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond à une
   empreinte au plus une fois par lien et par période, plus une fois quand un envoi du registre
   vient d'être accordé parce que les registres diffèrent (D-267).
+- **Renvoi des alertes `Flash`** (D-272) : `Engine::set_link_flash_repeat(link, true)` fait repartir
+  sur `link` une opération `Flash` hors `_mx`, écrite par le nœud ou relayée par lui, deux fois au
+  plus, 3 s et 8 s après son premier envoi, au temps monotone et sans attendre d'accusé. Coupé par
+  défaut dans le moteur ; **la façade `matrix` l'allume vers tout voisin**, quelle que soit la
+  nature de son lien, et `flash_repeat(id, false)` le coupe pour un voisin. `LinkDown` vide
+  l'attente. Les échéances sont annoncées par `next_deadline`.
+  - Un renvoi reste dans le budget du lien et ne part que si aucune donnée `Flash` ou `Immediate`
+    n'attend dans le moteur, un seul à la fois. Avec un crédit de lien, il attend ce crédit ;
+    sans crédit, l'ordre est celui de votre transport.
+  - Il s'arrête si l'alerte est remplacée par une version plus récente du même objet, révoquée,
+    interdite, trop grosse pour le lien, ou si la garde la renvoie déjà à ce voisin.
+  - **32 alertes au plus** attendent un renvoi par lien. La suivante part une fois et attend la
+    réconciliation : `levels().flash_repeats_capped` la compte (`Node::metrics`).
+  - Le voisin peut la recevoir deux ou trois fois : l'`OpId` absorbe les doublons, l'hôte n'en
+    voit qu'une. Aucun format de trame ne change. Rien ne dit qu'elle est arrivée.
+  - Une alerte écrite plus de 8 s avant le retour d'un lien coupé n'en profite pas : elle attend
+    la relance (§7) ou la réconciliation. Coûts simulés : `docs/RESULTATS.md` (`#564`).
+  - **Lien lent sans crédit** : les renvois d'une rafale sont dus presque ensemble et partent d'un
+    bloc (simulé, 9 600 bit/s, 50 alertes : environ 4 s d'antenne, devant les `Routine`). Deux
+    parades : déclarez `link_credit` si le transport annonce ses octets libérés (§5), ce qui laisse
+    les renvois attendre leur tour, ou coupez-les pour ce voisin avec `flash_repeat(id, false)`.
 - **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
@@ -358,10 +383,11 @@ rustflags = [
     boucles, mais des copies en double sont émises et coûtent du débit. Avec la façade, déclarez
     Meshtastic ou MeshCore `Radio` ; pour un lien IP dans un de ces cas, ajoutez
     `flash_relay(id, false)`. Coût mesuré : `docs/RESULTATS.md` (`#454`, `#565`).
-  - **Ce qu'il ne garantit pas** : une copie relayée n'est ni acquittée ni réémise ; une opération
-    que le budget du lien ne porte pas est passée sans erreur. Seule la réconciliation les
-    rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il les
-    obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
+  - **Ce qu'il ne garantit pas** : une copie relayée n'attend aucun accusé. Le renvoi des alertes
+    (ci-dessus), s'il est actif sur ce lien, la fait repartir deux fois au plus ; au-delà, et pour
+    une opération que le budget du lien ne porte pas, passée sans erreur, seule la
+    réconciliation rattrape. Une opération `state` dont le voisin n'a pas les parents y attend qu'il
+    les obtienne. La file d'un lien n'est pas refiltrée : ce qui y attend (amorçage, crédit épuisé)
     avant une révocation part ensuite, et le voisin le refuse ou le retire quand il applique la
     révocation.
   - Coûts et délais mesurés : `docs/RESULTATS.md` (`#454`).
@@ -375,7 +401,8 @@ rustflags = [
   `link_restored` (§7).
   `Engine::set_link_auto_restore` l'ajoute à la réception sur un lien donné (lien IP ; coupée par
   défaut) : après un silence du voisin adapté à son rythme, et en renvoyant la requête restée sans
-  réponse au lieu d'en ouvrir une autre. La façade le règle par la nature du lien (§7).
+  réponse au lieu d'en ouvrir une autre, sauf si une alerte `Flash` a été écrite ou
+  reçue depuis. La façade le règle par la nature du lien (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -418,14 +445,19 @@ rustflags = [
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
   base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
-  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris l'envoi
-  de `_mx` à l'amorçage ou sur écart d'empreinte) pour les opérations des autres. Il continue
-  d'émettre ses propres écritures locales et son empreinte de registre, et de recevoir et
-  fusionner les opérations des autres. Le mode
+  (réponse à une demande de parents ou de noms, relais à la réception) pour les opérations des
+  autres. Il continue d'émettre ses propres écritures locales et son empreinte de registre, et de
+  recevoir et fusionner les opérations des autres. Le registre fait exception : à l'amorçage ou sur
+  écart d'empreinte, il envoie les opérations `_mx` stockées, celles des autres comprises, comme un
+  nœud complet (D-270). Le mode
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
-  l'assemblage et ne reçoit pas de réémission de garde.
+  l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
+  l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
+  quelle que soit la classe. En mode feuille, un seul voisin qui doit de longues chaînes retirées
+  sur plusieurs entités à la fois peut suffire : des écritures honnêtes peuvent ne jamais entrer au
+  journal (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
@@ -449,9 +481,10 @@ rustflags = [
 - **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
   d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
   budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
-  le budget de 8). Aucune écriture révoquée n'est relayée ni répondue pendant ce temps. Un hôte qui
-  ne peut pas tolérer cette fenêtre fixe un budget plus grand, au prix d'un `Tick` plus long
-  (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
+  le budget de 8). Aucune écriture révoquée n'est relayée pendant ce temps ; un nœud qui n'est pas
+  une feuille peut encore en redonner une à un voisin de même registre qui la demande comme parent
+  d'une écriture valide (D-234). Un hôte qui ne peut pas tolérer cette fenêtre fixe un budget plus
+  grand, au prix d'un `Tick` plus long (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
 
 Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
@@ -592,6 +625,7 @@ let mut node = NodeBuilder::new(config)
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
 | `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non ; `Ip` allume aussi la relance sur réception (§7) |
 | `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
+| `flash_repeat(NodeId, bool)` | non | coupe ou rétablit le renvoi des alertes `Flash` vers un voisin déclaré (actif par défaut, §4) ; le dernier appel l'emporte |
 | `frame_budget(NodeId, FrameBudget)` | non | budget de trame de ce voisin, à la place de `transport.frame_bytes` (§5, « Débit, budget et crédit ») |
 | `link_credit(NodeId, NonZeroUsize)` | non | borne les octets en vol vers ce voisin ; **seulement sur un lien qui les annonce** (même section) |
 | `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
@@ -601,8 +635,8 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; `flash_relay`, `frame_budget` ou `link_credit` vise un voisin jamais
-déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
+est déclaré deux fois ; `flash_relay`, `flash_repeat`, `frame_budget` ou `link_credit` vise un
+voisin jamais déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
 journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
 par une clé de l'ancre
 est refusée par le registre (par exemple : autre théâtre), sauf l'ancien enrôlement et les anciens
@@ -676,15 +710,17 @@ let node = NodeBuilder::new(config)
   rien. `ExternalLink`, `AeadPskLink`, `XChaChaPskLink` et `NoiseLink` le font ; le lien interne
   doit l'implémenter lui aussi, `PacedTransport::released` ne suffit pas. Sous la façade, ne
   rappelez pas `release` vous-même : les deux vident le même compteur.
-- **Rouvrir un lien perd le compte des octets en vol.** `AeadPskLink`, `XChaChaPskLink` et
-  `NoiseLink` demandent à l'hôte de les rouvrir quand leurs compteurs sont épuisés. Sous la façade,
-  qui possède le transport, seul un type à vous qui l'enveloppe peut le faire, et le lien neuf
-  n'annonce rien de ce qui avait été remis à l'ancien. Ce crédit ne revient pas seul, et les pertes
-  s'ajoutent d'une réouverture à l'autre : quand il reste moins d'un budget de trame, les files de
-  ce voisin ne partent plus, alertes comprises, sans erreur. `link_restored` ne rend pas le crédit.
-  **Après chaque réouverture, votre type annonce une fois, par `poll_released`,
+- **Remplacer un lien par un neuf perd le compte des octets en vol.** `AeadPskLink` et
+  `XChaChaPskLink` demandent à l'hôte de les rouvrir quand leurs compteurs sont épuisés. Sous la
+  façade, qui possède le transport, seul un type à vous qui l'enveloppe peut le faire, et le lien
+  neuf n'annonce rien de ce qui avait été remis à l'ancien. Ce crédit ne revient pas seul, et les
+  pertes s'ajoutent d'une réouverture à l'autre : quand il reste moins d'un budget de trame, les
+  files de ce voisin ne partent plus, alertes comprises, sans erreur. `link_restored` ne rend pas le
+  crédit. **Après chaque réouverture, votre type annonce une fois, par `poll_released`,
   `ReleasedBytes(usize::MAX)` pour ce voisin** : le moteur plafonne le crédit à son maximum. Ce qui
   attend encore dans le lien interne peut alors s'ajouter à un crédit plein.
+  `NoiseLink` épuisé se rouvre sans lien neuf, par `SessionTransport::close` puis `reopen` : quand
+  `poll_released` sert, comme sous la façade, le compte est gardé et il n'y a rien à annoncer.
 - `next_deadline` n'annonce pas le retour du crédit : appelez `step` à période courte (10 à 100 ms).
 - À `shutdown`, ce que le crédit retient n'est pas émis, alertes comprises.
 
@@ -1343,13 +1379,15 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   que sa réponse arrive. Mesuré en simulation, aller de 5 s, les deux côtés appelant chaque
   seconde : rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui
   répète ralentit sans bloquer.
-- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269). Une
+- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269, D-271). Une
   opération que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au
   moins deux fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait
   l'appel, sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non
   remplacée. Quand la borne d'une relance par seconde a fait attendre celle-ci, une requête partie
   après la réception qui l'a demandée, dans une session à laquelle le voisin a déjà répondu, n'est
-  pas renvoyée : son échéance seule la renvoie. Un lien radio ou non déclaré n'a pas cette relance.
+  pas renvoyée : son échéance seule la renvoie. Dans les deux cas, si une alerte `Flash` a été
+  écrite ou reçue depuis que la requête a été faite, une session neuve la remplace (D-271), et n'est
+  pas remplacée à son tour. Un lien radio ou non déclaré n'a pas cette relance.
   Une trame qui ne peut pas encore être vérifiée, faute d'une référence (nom, parent) ou de son
   auteur, ne compte pas comme entendue.
   **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
@@ -1357,9 +1395,10 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   - pour une seconde coupure proche de la première, la référence est encore l'écart de la
     première : la médiane du délai de reprise est plus longue que sans relance dans 10 cas sur 48
     (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
-  - la requête renvoyée est celle d'avant : une alerte `Flash` écrite après elle, pendant la
-    coupure, peut attendre l'échange périodique (simulé, coupure de 5 s : médiane 0,7 s, maximum
-    29,2 s ; de 20 s : 14,4 et 29,2 s ; jamais plus lent que sans relance) ;
+  - une alerte `Flash` peut encore attendre l'échange périodique : voisin muet ou lien radio (pas
+    de relance), alerte écrite alors que la requête est encore en file (si elle part ensuite,
+    la relance suivante la remplace), seconde alerte perdue pendant que la session ouverte pour la
+    première attend sa réponse, alerte perdue hors coupure ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
   - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
     plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;
@@ -1456,6 +1495,7 @@ indique une cause possible, pas que la donnée cherchée est concernée.
 | `levels().awaiting_parents`, `awaiting_references`, `deferred_frames` | **en attente à cet instant** : opérations sans leurs parents, trames dont une référence ou l'auteur est inconnu, trames différées faute de part de vérifications | depuis quand ; une attente n'est pas une perte |
 | `levels().abandoned` | attentes abandonnées après toutes les relances | ce qui manquait |
 | `levels().evicted` | entrées chassées d'un tampon d'attente plein | lesquelles |
+| `levels().flash_repeats_capped` | alertes, comptées par lien, sans renvoi faute de place (plus de 32 en attente) : elles sont parties une fois et comptent sur la réconciliation | lesquelles, ni qu'elles sont perdues |
 | `levels().answers_dropped` | réponses à des demandes de parents d'un voisin écartées : c'est **lui** qui peut manquer une donnée | quel voisin |
 | `levels().cached_states`, `awaiting_recalc`, `deactivated` | états en mémoire, états à recalculer, noms d'entité devenus inactifs : pas des pertes | |
 | `energy()` | octets et trames émis, signatures faites, et `verify_strict` : les vérifications de signature, **celles des opérations reçues comprises** (une par forme compressée, même si plusieurs candidats sont essayés) | rien sur les octets et trames reçus |
@@ -1473,9 +1513,9 @@ remises au transport.
 Avant le premier `step`, aucun lien n'est ouvert : `links()` est vide et `link(LinkKey(0))` rend
 `None`.
 
-`abandoned`, `evicted`, `answers_dropped`, `deactivated`, les rejets et les relances se cumulent ;
-les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
-deux fois compte deux fois.
+`abandoned`, `evicted`, `answers_dropped`, `flash_repeats_capped`, `deactivated`, les rejets et les
+relances se cumulent ; les autres `levels()` montent et descendent. Un rejet compte une réception :
+la même opération reçue deux fois compte deux fois.
 
 **Ce qui ne bouge aucun compteur**, et qu'il faut chercher ailleurs :
 
@@ -1566,7 +1606,9 @@ deux fois compte deux fois.
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
   tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
   renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
-  noms, D-138). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
+  noms, D-138). Exception : une écriture `state` retirée est redonnée, sur demande seulement, à
+  un voisin de même registre, si une écriture servie en descend, et jamais par une feuille
+  (D-234). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
   jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement (D-028, D-138). Depuis la
   tranche 5b, le contrôle d'accès par préfixe (`AccessPolicy`) est branché en mode *fail-closed*
   (voir « Contrôle d'accès par préfixe » ci-dessous, D-174) : une clé enrôlée ne peut plus
@@ -1737,6 +1779,12 @@ reçue sous la nouvelle, et 5 min au plus (`previous_kept`). Rien n'est émis so
 session remplacée sont effacées au plus tard au premier `poll` qui suit sa durée de garde ; un hôte
 qui n'appelle plus le lien sans le détruire les garde.
 
+**Le port donne à l'hôte le moyen de fermer le lien d'un voisin** (`SessionTransport::close`, puis
+`reopen`, D-276) : l'hôte remet alors lui-même `LinkDown` à son moteur, aucun événement ne le
+disant. Lien fermé, gardez la même boucle bornée à chaque tour, avec au moins un appel de
+`poll_recv` : ce qui attend dans le lien interne et n'est pas encore jeté est lu après `reopen`. La
+fermeture ne survit pas à un redémarrage : fermez de nouveau le lien avant son premier `poll`.
+
 **Limites** :
 
 - un voisin redémarré après 23 h 50 de session est annoncé `Renewed`, sans `LinkDown`. C'est
@@ -1863,8 +1911,8 @@ restent `enabled: false` par défaut).
 - **Disque plein** : en marche, le nœud s'arrête (§7, « Panne du stockage »). Au démarrage,
   l'ouverture peut échouer par `RedbOpenError::Io` ou `Redb`, `is_damaged()` faux : rendez de la
   place, puis recommencez. Ne remettez pas le journal à zéro pour cela.
-- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et mx
-  n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
+- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et la
+  brique n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
   périodiquement :
   - le nombre d'opérations, `node.store().len()` (`RedbStore` comme `MemStore`) ;
   - la taille du fichier, `node.store().file_size()` (`RedbStore` seulement) : `redb` la fait
@@ -1881,6 +1929,14 @@ restent `enabled: false` par défaut).
   que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
   taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
   de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
+
+  Le programme `mx-node` fait cette surveillance pour lui-même, sous Linux, au démarrage puis toutes
+  les 10 s, et écrit un avis sur sa sortie d'erreur sans rien refuser ni effacer : place libre sous
+  le plus grand de 64 Mio et de la taille du journal ; mémoire disponible sous le plus grand de 128
+  Mio et d'un dixième du total ; 1,5 Ko par opération au-delà de la moitié de la mémoire totale
+  (risque au redémarrage). Seuils **supposés**, à vérifier sur carte. L'avis ne voit ni une limite
+  de conteneur ou de service (cgroup), ni des inodes épuisés, ni une carte SD en fin de vie, ni une
+  montée plus rapide que 10 s (`crates/mx-node/README.md`, « Avant d'être plein »).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -2090,12 +2146,13 @@ Après une révocation, une écriture honnête placée derrière plus de 12 écr
 descend d'une écriture bloquée, est bloquée : le nœud ne la cite plus et ne la met plus en file
 d'envoi ; ce qui y était déjà peut partir. Le moteur rend `Action::WriteBlocked { entity, op,
 author }`, et la façade `matrix` le remet dans `Notice::Action`. L'avis revient une fois après
-chaque redémarrage.
+chaque redémarrage, même si l'écriture a déjà été refaite : vous pouvez le recevoir plusieurs fois.
+Ignorez celui d'un `op` que vous avez déjà traité.
 
-Quoi faire : si `author` est votre nœud, refaites l'écriture sur `entity`. Le nœud ne la refait pas
-lui-même. Dans un ensemble ou un dictionnaire, une suppression plus récente peut avoir effacé son
-ajout : relisez la valeur avant de refaire. Le programme `mx-node` n'écrit pas encore cet avis dans
-son journal.
+Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
+ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
+l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
 
 ### Ce qu'elle ne fait pas
 
@@ -2110,5 +2167,6 @@ son journal.
 - **Elle n'efface rien ailleurs** : ce que le nœud révoqué a reçu reste chez lui, et un objet déjà
   publié vers TAK y reste jusqu'à son `stale` (§6).
 - Elle peut laisser une écriture honnête, posée sur une écriture retirée, hors d'atteinte d'un nœud
-  qui était coupé (`docs/LIMITES.md` L-32, `#521`). Elle peut aussi ne plus compter après un
+  qui était coupé (`docs/LIMITES.md` L-32, `#521`), et en mode feuille des écritures faites après
+  la révocation (L-44). Elle peut aussi ne plus compter après un
   changement d'ancre ou une remise à zéro du journal (L-33).
