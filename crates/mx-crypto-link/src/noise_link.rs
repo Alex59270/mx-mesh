@@ -224,8 +224,8 @@ impl<T: Transport, E: Entropy> NoiseLink<T, E> {
     /// renouvellement ne se relaie pas ainsi et les octets restent dus. Pour la même raison le
     /// lien interne compte aussi ce qu'il perd, comme le demande [`PacedTransport::released`].
     ///
-    /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne peut pas
-    /// relayer un remplacement, la façade `matrix`, reste ainsi débloqué.
+    /// Rien n'est oublié une fois [`Transport::poll_released`] appelé : un hôte qui ne relaie pas
+    /// un remplacement reste ainsi débloqué.
     pub fn poll_event(&mut self) -> Option<LinkEvent> {
         let event = self.events.pop_front()?;
         // Le moteur ne repart pas d'un crédit plein à un renouvellement.

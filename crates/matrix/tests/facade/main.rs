@@ -17,5 +17,6 @@ mod pas;
 mod rafale;
 mod restart;
 mod retrait;
+mod session;
 mod shutdown;
 mod tour;
