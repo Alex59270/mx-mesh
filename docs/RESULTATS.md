@@ -6263,8 +6263,8 @@ Tout est **simulé** (`mx-sim` et moteurs), essais jetables : rien n'est mesuré
 ### Alertes sous pertes
 
 Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde
-d'un côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées). Coupures :
-20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
+d'un côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées).
+Coupures : 20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
 
 | pertes | coupures | avant p50 / p99 / max | après p50 / p99 / max | octets |
 |---:|:--|---:|---:|---:|
