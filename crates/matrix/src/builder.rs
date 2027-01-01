@@ -87,6 +87,7 @@ pub enum BuildError {
 pub(crate) struct NeighborSetting {
     pub(crate) id: NodeId,
     pub(crate) flash_relay: bool,
+    pub(crate) flash_repeat: bool,
     pub(crate) auto_restore: bool,
     /// Budget de trame du lien, à la place de celui du nœud.
     pub(crate) budget: Option<FrameBudget>,
@@ -121,6 +122,8 @@ pub struct NodeBuilder<A = Missing, T = Missing, S = MemStore> {
     neighbors: Vec<(NodeId, Option<LinkKind>)>,
     /// Relais réglés par [`NodeBuilder::flash_relay`], prioritaires sur `neighbors`.
     forced_relays: BTreeMap<NodeId, bool>,
+    /// Renvois réglés par [`NodeBuilder::flash_repeat`].
+    forced_repeats: BTreeMap<NodeId, bool>,
     /// Budgets réglés par [`NodeBuilder::frame_budget`].
     frame_budgets: BTreeMap<NodeId, FrameBudget>,
     /// Crédits réglés par [`NodeBuilder::link_credit`].
@@ -146,6 +149,7 @@ impl NodeBuilder {
             registry: None,
             neighbors: Vec::new(),
             forced_relays: BTreeMap::new(),
+            forced_repeats: BTreeMap::new(),
             frame_budgets: BTreeMap::new(),
             link_credits: BTreeMap::new(),
         }
@@ -164,6 +168,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            forced_repeats: self.forced_repeats,
             frame_budgets: self.frame_budgets,
             link_credits: self.link_credits,
         }
@@ -181,6 +186,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            forced_repeats: self.forced_repeats,
             frame_budgets: self.frame_budgets,
             link_credits: self.link_credits,
         }
@@ -200,6 +206,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             registry: self.registry,
             neighbors: self.neighbors,
             forced_relays: self.forced_relays,
+            forced_repeats: self.forced_repeats,
             frame_budgets: self.frame_budgets,
             link_credits: self.link_credits,
         }
@@ -213,9 +220,10 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     }
 
     /// Déclare un voisin joint par le transport, sans dire la nature de son lien : le relais des
-    /// alertes `Flash` et la relance de l'échange y restent éteints. Un appel par voisin, ici ou
-    /// par [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte
-    /// toute trame reçue.
+    /// alertes `Flash` et la relance de l'échange y restent éteints ; leur renvoi, lui, est actif
+    /// ([`flash_repeat`](Self::flash_repeat)). Un appel par voisin, ici ou par
+    /// [`neighbor_over`](Self::neighbor_over) : sans voisin, le nœud n'émet rien et écarte toute
+    /// trame reçue.
     #[must_use]
     pub fn neighbor(mut self, neighbor: NodeId) -> Self {
         self.neighbors.push((neighbor, None));
@@ -224,8 +232,9 @@ impl<A, T, S> NodeBuilder<A, T, S> {
 
     /// Déclare un voisin et la nature du lien qui le joint. Sur [`LinkKind::Ip`], une opération
     /// `Flash` hors `_mx`, reçue d'un autre voisin et nouvelle dans le journal, est aussi mise en
-    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'est ni acquittée ni
-    /// réémise : seule la réconciliation rattrape sa perte.
+    /// file vers celui-ci ; sur [`LinkKind::Radio`], non. La copie n'attend aucun accusé ; le
+    /// renvoi des alertes ([`flash_repeat`](Self::flash_repeat), actif par défaut) la fait
+    /// repartir deux fois au plus, et au-delà seule la réconciliation rattrape sa perte.
     ///
     /// Sur [`LinkKind::Ip`] toujours, une opération que le nœud ne refuse pas, reçue de ce voisin
     /// après un silence d'au moins 3 s et d'au moins deux fois le plus grand de ses deux derniers
@@ -249,6 +258,18 @@ impl<A, T, S> NodeBuilder<A, T, S> {
     #[must_use]
     pub fn flash_relay(mut self, neighbor: NodeId, relay: bool) -> Self {
         self.forced_relays.insert(neighbor, relay);
+        self
+    }
+
+    /// Coupe ou rétablit le renvoi des alertes `Flash` vers `neighbor`. Il est actif vers tout
+    /// voisin, quelle que soit la nature de son lien : une opération `Flash` hors `_mx`, écrite
+    /// ici ou relayée par ce nœud, y repart au plus deux fois, 3 s et 8 s après son premier
+    /// envoi, sans accusé ([`mx_engine::Engine::set_link_flash_repeat`]). Le voisin peut être
+    /// déclaré avant ou après cet appel ; le dernier appel pour un voisin l'emporte.
+    /// [`build`](Self::build) refuse un voisin jamais déclaré.
+    #[must_use]
+    pub fn flash_repeat(mut self, neighbor: NodeId, repeat: bool) -> Self {
+        self.forced_repeats.insert(neighbor, repeat);
         self
     }
 
@@ -305,6 +326,7 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
                 NeighborSetting {
                     id,
                     flash_relay: ip,
+                    flash_repeat: true,
                     auto_restore: ip,
                     budget: None,
                     credit: None,
@@ -322,6 +344,13 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
                 .find(|n| n.id == id)
                 .ok_or(BuildError::UnknownNeighbor(id))?;
             neighbor.flash_relay = forced;
+        }
+        for (id, repeat) in self.forced_repeats {
+            let neighbor = neighbors
+                .iter_mut()
+                .find(|n| n.id == id)
+                .ok_or(BuildError::UnknownNeighbor(id))?;
+            neighbor.flash_repeat = repeat;
         }
         let mut settings = self.frame_budgets.keys().chain(self.link_credits.keys());
         if let Some(id) = settings.find(|id| !neighbors.iter().any(|n| n.id == **id)) {

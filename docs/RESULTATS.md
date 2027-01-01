@@ -6201,13 +6201,19 @@ dernière arrivée ; « sans borne » : la même règle sans la protection de la
 3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
 coupure, coupures de 10 s répétées, 12 phases.
 
+Chaque case : médiane / pire des 24 arrivées (12 phases, deux sens).
+
 | aller, salves, coupures toutes les | `main` | sans borne | méthode |
 |---|---:|---:|---:|
-| 2 s, 5 s, 43,7 s | 121 | jamais | 864 |
-| 2 s, 6,7 s, 43,7 s | 73 | jamais | 186 |
-| 3 s, 6,7 s, 43,7 s | 234 | jamais | 234 |
-| 3 s, 6,7 s, 61,3 s | 85 | jamais | 109 |
-| 1 s, 5 s, 45 s, 100 `obs` par côté | 207 | 891 | 207 |
+| 1,5 s, 5 s, 43,7 s | 27 / 32 | 12 jamais sur 24 | 34 / 116 |
+| 2 s, 5 s, 43,7 s | 54 / 121 | jamais | 62 / 864 |
+| 2 s, 6,7 s, 43,7 s | 34 / 73 | jamais | 62 / 186 |
+| 3 s, 6,7 s, 43,7 s | 68 / 234 | jamais | 147 / 234 |
+| 3 s, 6,7 s, 61,3 s | 49 / 85 | jamais | 92 / 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 115 / 207 | 527 / 891 | 117 / 207 |
+
+La médiane monte aussi, pas seulement le pire : à 3 s d'aller, salves de 6,7 s, elle passe de 68 à
+147 s et de 49 à 92 s.
 
 À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
 50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
@@ -6223,7 +6229,9 @@ délai du dernier `state` :
 | 200 | 906 | 1 018 | 882 |
 
 Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
-d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s).
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s). L'essai « sous
+300 s » joue **une phase**, le tableau en joue douze : il ne voit pas les pires ci-dessus. Le gain
+de 394 à 320 s vaut pour 100 `state`.
 
 Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
 lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
@@ -6266,6 +6274,76 @@ firmware de mesure n'allume pas : le coût du renvoi allumé n'est pas mesuré.
 | pic de tas, `m_pic`, essai `20x12` (o) | 220 408 | 220 408 | 0 |
 
 Il reste 13 728 o sous le plafond de Flash.
+
+## Renvoi borné d'une alerte `Flash` (#564, D-272, 2026-12-31)
+
+Tout est **simulé** (`mx-sim` et moteurs), essais jetables : rien n'est mesuré sur un lien réel.
+« Avant » : même code, renvoi coupé ; « après » : renvoi allumé. Deux moteurs, 50 ms d'aller.
+
+### Alertes sous pertes
+
+Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde
+d'un côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées).
+Coupures : 20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
+
+| pertes | coupures | avant p50 / p99 / max | après p50 / p99 / max | octets |
+|---:|:--|---:|---:|---:|
+| 10 % | non | 0,10 / 25,41 / 70,2 | 0,10 / 3,15 / 24,3 | +9,1 % |
+| 10 % | oui | 0,11 / 32,70 / 80,2 | 0,11 / 20,44 / 87,0 | +10,0 % |
+| 30 % | non | 0,12 / 82,11 / 165,3 | 0,12 / 23,96 / 155,4 | -0,3 % |
+| 30 % | oui | 0,13 / 88,28 / 203,1 | 0,13 / 77,31 / 172,7 | +4,3 % |
+
+Le p99 des `obs` reste à 0,2 s. Le pire cas d'une seule graine peut monter (80,2 → 87,0 s).
+
+### Rafale de 50 alertes à 9 600 bit/s
+
+Trames de 200 o, sans crédit de lien ni relance, 240 rafales (une par graine), avec des `obs` des
+deux côtés et des `state` toutes les 5 s. Délai en s.
+
+| pertes | alertes p50 / p99 avant | après | `obs` max avant → après | `state` max avant → après | octets |
+|---:|---:|---:|---:|---:|---:|
+| 0 % | 2,97 / 5,69 | 2,97 / 5,69 | 6,64 → 7,56 | 4,96 → 5,96 | +11,3 % |
+| 10 % | 3,27 / 30,27 | 3,27 / 23,87 | 5,84 → 7,56 | 104,1 → 91,5 | +8,0 % |
+| 30 % | 4,12 / 154,45 | 4,14 / 112,46 | 5,84 → 7,56 | 199,2 → 203,4 | +3,5 % |
+
+Alertes non arrivées à la fin de l'essai à 30 % : 83 avant, 24 après.
+
+**Condition de D-272, deux lectures, sans perte.**
+
+- Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`),
+  sous les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
+- À graine égale, écart du pire retard des `obs` : **111 rafales sur 240 au-delà de 2 s**, médiane
+  **+1,4 s**, maximum **+4,3 s**. Pour les `state` : aucune au-delà de 2 s, maximum +1,0 s.
+
+Cause : sans crédit de lien, le moteur remet chaque renvoi dès qu'il est dû ; les 32 renvois d'une
+rafale sont dus presque ensemble et occupent le lien d'un bloc, environ 4 s.
+
+**Avec un crédit de 2 trames** (avant et après, sans perte, mêmes graines) : **1 rafale sur 240**
+au-delà de 2 s à graine égale (`obs`, maximum +2,3 s), médiane 0 ; pire retard global inchangé.
+
+### Relance chez le voisin (D-271)
+
+Lien IP, 20 alertes `state`, une graine, 1 300 s simulées. Trames émises par le voisin qui les
+reçoit, toutes catégories.
+
+| cas | renvoi coupé | renvoi allumé |
+|---|---:|---:|
+| réglages par défaut (période de 30 s), alertes à 60 s | 220 trames, 17 108 o | 223, 17 195 o |
+| réglages par défaut, alertes à 40 s | 223 trames, 21 513 o | 262, 26 724 o |
+| défavorable : sans réconciliation périodique, à 60 s | 11 trames, 265 o | 68, 8 334 o |
+
+Un renvoi reçu après un silence relance l'échange. Par défaut, la réconciliation périodique domine
+et le surcoût reste faible à 60 s ; la dernière ligne l'écarte pour isoler la relance.
+
+### Repos de 24 h
+
+| 24 h, lien IP | avant (o) | après (o) |
+|---|---:|---:|
+| sans rien écrire | 396 762 | 396 762 |
+| une `obs` toutes les 30 s | 1 024 602 | 1 024 602 |
+| idem, 10 % de pertes | 1 128 570 | 1 128 570 |
+
+Mêmes égalités à 9 600 bit/s : sans alerte `Flash`, le renvoi n'émet rien.
 
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
