@@ -32,7 +32,7 @@ pub enum ElfError {
     BadMagic,
     NotElf32LittleEndian,
     OutOfBounds,
-    SansFonction,
+    NoFunctionSymbol,
 }
 
 impl std::error::Error for ElfError {}
@@ -44,7 +44,7 @@ impl fmt::Display for ElfError {
             Self::BadMagic => write!(f, "signature ELF absente"),
             Self::NotElf32LittleEndian => write!(f, "ELF32 petit-boutiste attendu"),
             Self::OutOfBounds => write!(f, "table d'en-têtes ELF hors limites"),
-            Self::SansFonction => write!(f, "aucune fonction dans la table des symboles"),
+            Self::NoFunctionSymbol => write!(f, "aucune fonction dans la table des symboles"),
         }
     }
 }
@@ -267,7 +267,7 @@ pub fn contient_un_symbole(bytes: &[u8], fragment: &str) -> Result<bool, ElfErro
 /// # Errors
 ///
 /// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide, et
-/// [`ElfError::SansFonction`] sans table des symboles ou sans fonction dans cette table.
+/// [`ElfError::NoFunctionSymbol`] sans table des symboles ou sans fonction dans cette table.
 pub fn tri_de_core(bytes: &[u8]) -> Result<Option<&str>, ElfError> {
     const FORMES: [&str; 3] = ["4core5slice4sort", "core..slice..sort", "core::slice::sort"];
     let mut trouve = None;
@@ -279,7 +279,7 @@ pub fn tri_de_core(bytes: &[u8]) -> Result<Option<&str>, ElfError> {
         }
     })?;
     if !vu {
-        return Err(ElfError::SansFonction);
+        return Err(ElfError::NoFunctionSymbol);
     }
     Ok(trouve)
 }
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn refuses_an_image_without_function_symbols() {
         for elf in [make_synthetic_elf(), elf_de_symboles(&[])] {
-            assert_eq!(tri_de_core(&elf), Err(ElfError::SansFonction));
+            assert_eq!(tri_de_core(&elf), Err(ElfError::NoFunctionSymbol));
         }
     }
 

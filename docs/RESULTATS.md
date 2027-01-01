@@ -4,7 +4,7 @@
 
 Les sections datées plus bas gardent chaque mesure à sa date ; celle-ci donne la dernière, avec
 `#521` et `#715`. `main` : `83bf8093` ; « assemblé » : `71e745f3`. Même machine, même dossier des
-sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile et tas :
+sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile :
 `mesures-mcu.sh`, Renode de l'hôte, pas de carte, cas `8x20`, `12x20`, `20x12` de graine 1.
 
 | classe 0 | `main` | assemblé | écart |
@@ -12,9 +12,8 @@ sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile et tas :
 | Flash du moteur (o, plafond 450 000, D-250) | 446 756 | 433 788 | -12 968 |
 | pic de pile, `8x20`, `12x20`, `20x12` (o, plafond 24 576, D-194) | 22 444 | 22 508 | +64 |
 | pic de pile, essai de profondeur, 160 passes (o) | 19 420 | 19 460 | +40 |
-| pic de tas, `m_pic`, `20x12` (o, tas de 229 376) | 220 408 | 220 408 | 0 |
 
-Toutes les passes vont au bout, sans débordement. Aucune de ces passes ne reçoit ni ne redonne une
+Aucune de ces passes ne reçoit ni ne redonne une
 écriture retirée : pour la réception, voir `#521`, R1 et R3, mesurées avant cet assemblage.
 
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
@@ -6358,7 +6357,7 @@ La Flash dépasse de 2 584 o le seuil d'alerte de 450 000 o (D-250), non bloquan
 
 S3 (`S3-compromission-revocation.toml`, 30 graines, 10 % de pertes) : les 30 graines convergent,
 contre 11 avant ; avec cinq écritures de plus après la révocation, les 30 aussi, sans écriture
-manquante sur un nœud honnête. Les séries sans perte ne sont pas faites.
+manquante sur un nœud honnête. Les séries sans perte sont plus bas, dans R3.
 
 Classe 0 : `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine.
 Base `c086963a`, R2 à `cd024174`. Ces passes ne font répondre à aucune demande : la pile du
@@ -6412,7 +6411,8 @@ Témoin : *n* = 0. Octets : tout ce que les nœuds émettent pendant les 20 dern
 
 Sur 1, 3 et 8 entités, à 0 et 10 % de pertes, durée 16 800 s :
 
-- **12 retirées au plus** : les 30 graines convergent, aucune écriture ne manque.
+- **12 retirées au plus** : les 30 graines convergent, aucune écriture ne manque, avec des nœuds
+  hors mode feuille comme ici (en mode feuille, voir L-44).
 - **13, 20 et 60** : aucune graine ne converge, et c'est voulu : les trois écritures posées sur la
   pile sont bloquées, et un nœud qui ne les avait pas ne les reçoit pas, qu'il ait été coupé ou non.
   Chaque nœud honnête qui en détient une a été averti (0 blocage non signalé, 0 avis de trop, 0
@@ -6529,8 +6529,9 @@ suivent : 8 fois la limite hors mode feuille), 16 800 s. La limite reste 12.
 
 Ce que 12 fait perdre : quand plus de 12 retirées s'empilent avant que la révocation soit connue,
 toute écriture honnête posée dessus dans l'intervalle, pour les nœuds qui ne l'avaient pas reçue,
-coupés ou non. Les écritures faites après la révocation ne sont jamais perdues. La limite change peu
-le trafic.
+coupés ou non. Hors mode feuille, comme dans ces bancs, les écritures faites après la révocation ne
+sont pas perdues ; en mode feuille, un seul voisin peut suffire à les tenir hors du journal (L-44).
+La limite change peu le trafic.
 
 ### Un nœud d'avant `#521` et un nœud à jour
 

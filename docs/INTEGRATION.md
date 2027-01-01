@@ -430,7 +430,9 @@ rustflags = [
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
   l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
   l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
-  quelle que soit la classe (`docs/LIMITES.md` L-44).
+  quelle que soit la classe. En mode feuille, un seul voisin qui doit de longues chaînes retirées
+  sur plusieurs entités à la fois suffit à laisser hors du journal des écritures honnêtes
+  (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
@@ -454,9 +456,10 @@ rustflags = [
 - **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
   d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
   budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
-  le budget de 8). Aucune écriture révoquée n'est relayée ni répondue pendant ce temps. Un hôte qui
-  ne peut pas tolérer cette fenêtre fixe un budget plus grand, au prix d'un `Tick` plus long
-  (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
+  le budget de 8). Aucune écriture révoquée n'est relayée pendant ce temps ; un nœud qui n'est pas
+  une feuille peut encore en redonner une à un voisin de même registre qui la demande comme parent
+  d'une écriture valide (D-234). Un hôte qui ne peut pas tolérer cette fenêtre fixe un budget plus
+  grand, au prix d'un `Tick` plus long (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
 
 Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
@@ -2121,5 +2124,6 @@ Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
 - **Elle n'efface rien ailleurs** : ce que le nœud révoqué a reçu reste chez lui, et un objet déjà
   publié vers TAK y reste jusqu'à son `stale` (§6).
 - Elle peut laisser une écriture honnête, posée sur une écriture retirée, hors d'atteinte d'un nœud
-  qui était coupé (`docs/LIMITES.md` L-32, `#521`). Elle peut aussi ne plus compter après un
+  qui était coupé (`docs/LIMITES.md` L-32, `#521`), et en mode feuille des écritures faites après
+  la révocation (L-44). Elle peut aussi ne plus compter après un
   changement d'ancre ou une remise à zéro du journal (L-33).

@@ -75,7 +75,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-41 | Une coupure qui perd une `obs` déjà envoyée, avec une horloge d'hôte en retard : les nouvelles valeurs du nœud sont ignorées par ses voisins jusqu'à ce qu'un voisin lui rende la perdue | faible | nouvelle (#544, D-225) ; ouverte | 7a |
 | L-42 | L'hôte ne peut pas remettre à un `matrix::Node` en marche une opération de registre signée ailleurs | moyenne | nouvelle (2026-12-29, #599) ; ouverte, suivie par `#672` | 9 |
 | L-43 | Après une révocation connue, des écritures locales et des réceptions relisent l'historique de leur entité | faible | nouvelle (`#521`, 2026-12-30) ; **acceptée** | 6 |
-| L-44 | Des chaînes d'écritures retirées reçues en même temps de plusieurs voisins peuvent n'entrer ni les unes ni les autres si elles dépassent l'antichambre | moyenne | nouvelle (`#521`, 2026-12-31) ; **acceptée** | 6 |
+| L-44 | Des chaînes d'écritures retirées reçues en même temps peuvent n'entrer ni les unes ni les autres si elles dépassent l'antichambre : de plusieurs voisins, ou d'un seul quand plusieurs entités en ont chacune une longue | moyenne | nouvelle (`#521`, 2026-12-31) ; plusieurs voisins : **acceptée** ; cas d'un seul voisin : **ouvert** | 6 |
 
 **Cadrage de la tranche 2 (2026-12-01).** L-1 : D-080, D-081, D-084 à D-088, D-091 à D-094.
 L-2 : D-089. L-3 : D-090 (issues des tranches 3 et 5). L-4 : D-090 (étude HLC à graines en
@@ -840,9 +840,10 @@ première écriture sur `BTreeMap` et `BTreeSet` coûtait 8 868 o.
 
 **Un seul tri compact (#446, 2026-12-26).** Les appels à `sort` des crates du cœur embarquées
 passent par `mx_core::sort` (tri par tas), sur toutes les cibles : **−19 464 o** de Flash sur
-émulateur (426 692 → 407 228 o hors corpus), pile et tas inchangés (`docs/RESULTATS.md`, #446). Il
-reste des tris de `core` dans l'image : le `due.sort()` de
-`mx-custody` (2 156 o) et ceux que les `collect()` vers `BTreeMap` ou `BTreeSet` instancient.
+émulateur (426 692 → 407 228 o hors corpus), pile et tas inchangés (`docs/RESULTATS.md`, #446). Les
+tris de `core` restés alors dans l'image (le `due.sort()` de `mx-custody`, les `collect()` vers
+`BTreeMap` ou `BTreeSet`) en sont sortis avec `#715` : `mesure-taille-classe0.sh` échoue si l'image
+de classe 0 en contient un.
 
 **Tables triées par lien (#503, D-208).** 16 tables rendent **38 336 o** de Flash (émulateur,
 `docs/RESULTATS.md`, #503). En contrepartie, chacune tient en un bloc contigu qui grandit avec le
@@ -929,22 +930,22 @@ nœud feuille ne redonne pas l'écriture retirée d'un autre : seul voisin, il l
 écriture posée dessus en attente. (4) Une écriture posée sur une écriture qu'exclut une règle
 d'accès ou une expiration garde l'ancien défaut. (5) Un nœud d'une version antérieure refuse la
 retirée qu'il a demandée et n'obtient toujours pas l'écriture ; le coût est borné (au plus 1,5 refus
-et moins de 400 octets de plus par période de 30 s). **Simulé** (`docs/RESULTATS.md`, `#521`, R3) :
-sans perte comme à 10 %, S3 converge sur ses 30 graines ; au-delà de 12 retirées, les écritures
-posées sur la pile avant la révocation n'atteignent jamais un nœud qui ne les avait pas, coupé ou
-resté connecté. Sous la limite, l'accord peut demander jusqu'à deux heures sur un lien à 2,4 kbit/s
-(8 entités, 12 retirées, 10 % de pertes, tampon d'attente à 16 ; 26 minutes à 64). Au-delà, les
-journaux restent différents : sur une entité le trafic reste proche du témoin ; avec plusieurs
-entités et de longues piles, il revient par bouffées bien au-dessus. La réception et le redonner n'y
-changent rien ; avant le blocage (`#694`), le trafic y était plus fort et continu. Cas voisin : une
-observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis
-que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud
-ne la publie là où plus aucun ne l'a. **Accepté par le mainteneur pour le MVP (2026-12-31)** : le
-critère de `#521` « le trafic s'éteint » (piles de 20 et 60) n'est pas tenu sur plusieurs entités ;
-il l'est sur une seule (simulé). **Statut (2026-12-31) : réduite par `#521`, ouverte ; trafic qui ne
-s'éteint pas sur plusieurs entités accepté pour le MVP.** `#521`
-bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie hors partition
-simultanée » (D-246).
+et moins de 400 octets de plus par période de 30 s). (6) En mode feuille, un seul voisin peut
+suffire à laisser dehors des écritures honnêtes, même faites après la révocation (L-44). **Simulé**
+(`docs/RESULTATS.md`, `#521`, R3) : sans perte comme à 10 %, S3 converge sur ses 30 graines ;
+au-delà de 12 retirées, les écritures posées sur la pile avant la révocation n'atteignent jamais un
+nœud qui ne les avait pas, coupé ou resté connecté. Sous la limite, l'accord peut demander jusqu'à
+deux heures sur un lien à 2,4 kbit/s (8 entités, 12 retirées, 10 % de pertes, tampon d'attente à 16
+; 26 minutes à 64). Au-delà, les journaux restent différents : sur une entité le trafic reste proche
+du témoin ; avec plusieurs entités et de longues piles, il revient par bouffées bien au-dessus. La
+réception et le redonner n'y changent rien ; avant le blocage (`#694`), le trafic y était plus fort
+et continu. Cas voisin : une observation du nœud révoqué datée d'avant l'horizon laissait 24 graines
+sur 30 en désaccord ; depuis que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30
+graines convergent, et aucun nœud ne la publie là où plus aucun ne l'a. **Accepté par le mainteneur
+pour le MVP (2026-12-31)** : le critère de `#521` « le trafic s'éteint » (piles de 20 et 60) n'est
+pas tenu sur plusieurs entités ; il l'est sur une seule (simulé). **Statut (2026-12-31) : réduite
+par `#521`, ouverte.** `#521` bloque la tranche 9a ; tant qu'il est ouvert, la révocation se
+présente « garantie hors partition simultanée » (D-246).
 
 ---
 
@@ -1229,6 +1230,11 @@ arrive qu'aucune n'entre. Hors mode feuille, huit voisins y tiennent chacun une 
 retirées chacun, simultanés, en forme canonique, à 200, 300 et 1 000 ms par trame : aucune en une
 heure. La simulation redonne les écritures en attente en phase, toutes les 2 min.
 
+**Un seul voisin suffit**, en mode feuille, dès que plusieurs entités ont chacune une longue chaîne
+retirée et qu'il les doit toutes à la fois : des écritures honnêtes n'entrent jamais, même celles
+faites après la révocation, et les demandes ne s'arrêtent pas. Hors mode feuille, le même essai
+converge (essai de relecture, simulé).
+
 Tant qu'aucun voisin n'occupe plus de 12 places, une retirée momentanément non atteinte par une
 attente peut encore être ôtée.
 
@@ -1236,7 +1242,8 @@ attente peut encore être ôtée.
 voisins ou la forme compressée suffisent souvent, sans garantie. Une chaîne incomplète occupe ses
 places jusqu'à ce que son attente soit abandonnée.
 
-**Traitement.** Acceptée par le mainteneur le 2026-12-31.
+**Traitement.** Plusieurs voisins : acceptée par le mainteneur le 2026-12-31. Cas d'un seul
+voisin : ouvert.
 
 ---
 
