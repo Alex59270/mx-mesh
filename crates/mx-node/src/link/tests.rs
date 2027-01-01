@@ -424,3 +424,67 @@ fn every_neighbor_gets_frames_as_large_as_the_budget() {
     }
     assert!(neighbors.received_nothing());
 }
+
+/// Annonce des octets écoulés par les liens du nœud.
+mod announcements {
+    use std::num::NonZeroU64;
+
+    use mx_crypto_link::{Epoch, EpochError, EpochStore, Reason};
+    use mx_transport_udp::BitsPerSecond;
+
+    use super::super::*;
+
+    const A: NodeId = NodeId([1; 32]);
+    const B: NodeId = NodeId([2; 32]);
+
+    struct First;
+
+    impl EpochStore for First {
+        fn next_epoch(&mut self) -> Result<Epoch, EpochError> {
+            Ok(Epoch(1))
+        }
+    }
+
+    /// Lien UDP à débit déclaré vers `neighbor`, qui n'a pas besoin d'écouter.
+    fn udp(neighbor: NodeId) -> Udp {
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("socket");
+        let remote: SocketAddr = "127.0.0.1:9".parse().expect("adresse");
+        let udp = UdpTransport::from_socket(socket, remote, neighbor).expect("lien");
+        let rate = NonZeroU64::new(8_000_000).expect("débit");
+        Udp(udp.with_rate(BitsPerSecond(rate)))
+    }
+
+    #[test]
+    fn every_kind_of_link_announces_what_its_rate_drained() {
+        let budget = LinkBudget(1_232);
+        let peers = LinkPeers {
+            local: A,
+            neighbor: B,
+        };
+        let key = KeyId::try_from(1).expect("clé");
+        let encrypted =
+            AeadPskLink::open(udp(B), peers, key, &Psk::new([3; 32]), budget, &mut First)
+                .expect("chiffré");
+        let reason = Reason::parse("essai").expect("raison");
+        let external = ExternalLink::new(udp(A), reason, budget).expect("external");
+        let mut link = Link {
+            links: Group::new(vec![
+                (B, Kind::Encrypted(Box::new(encrypted))),
+                (A, Kind::External(Box::new(external))),
+            ]),
+            _epochs: None,
+        };
+        for peer in [A, B] {
+            let frame = Frame {
+                bytes: vec![0; 100],
+            };
+            link.send(&Destination::Peer(peer), frame).expect("émise");
+        }
+        assert_eq!(link.poll_released(Millis(0)), None);
+        let announced: Vec<_> = std::iter::from_fn(|| link.poll_released(Millis(1_000))).collect();
+        assert_eq!(
+            announced,
+            [(B, ReleasedBytes(100)), (A, ReleasedBytes(100))]
+        );
+    }
+}

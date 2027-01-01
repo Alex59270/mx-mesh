@@ -58,7 +58,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-24 | Le renvoi d'une session ne couvre ni la première requête ni les opérations envoyées après la fin d'une session | faible | nouvelle (#400) ; **acceptée** (D-190) | 6a |
 | L-25 | Goulot possible : rattrapage lent sous fortes pertes, et longue chaîne de `state` sur une seule entité | moyenne | nouvelle (#414) ; **acceptée en T6a** (D-192), à surveiller dans chaque mesure et simulation | 6a, 6b, 7a |
 | L-26 | L'empreinte de plage est une somme d'`OpId` : un auteur autorisé aux moyens de calcul très importants pourrait fabriquer des ensembles de même empreinte | faible | nouvelle (2026-12-25) ; note de coût, puis décision avant `format-v1.0` (D-201) | 6b, 9a |
-| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol (D-193, 0 drop sur les liens lents) et seaux de travail par unité de temps (#487, #488, D-202, D-241) livrés ; file d'envoi d'un lien sans crédit toujours sans capacité | 6b |
+| L-27 | Les plafonds de réconciliation bornent un `Tick`, pas un débit : un pair hostile peut faire émettre et calculer bien plus qu'il n'envoie, sur son lien | moyenne | nouvelle (revue externe, 2026-12-25) ; crédit d'octets en vol (D-193, 0 drop sur les liens lents) et seaux de travail par unité de temps (#487, #488, D-202, D-241) livrés ; file d'envoi d'un lien sans crédit toujours sans capacité ; façade : crédit par voisin, coupé par défaut (D-254) | 6b |
 | L-28 | Flash et pile du monolithe classe 0 au-dessus de la cible (`sha512::compress512`, `Engine` par valeur, forme 4 liée) | haute | nouvelle (`#427`, 2026-12-26) ; `prune()` `O(M)` (`O(R × M)` si `R` éléments/clés avec ≥ 1 retrait ou ≥ 2 `adds`) + `opt-level = "z"` livrés, `sha2` compact + ICF (`#435`), cible fixée par D-194, avant `#283` / `#342` | 6b, après MVP |
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
@@ -782,6 +782,12 @@ borne les vérifications de signature (`#487`), et des seaux par lien bornent pa
 messages de réconciliation, les demandes de parents, les octets des opérations que la
 réconciliation envoie (avec dette) et les identifiants demandés (`#488`, D-202, D-241). Le moteur
 n'annonce plus d'échéance immédiate pour ce que le crédit l'empêche d'émettre.
+
+**Sous la façade `matrix`** (D-254) : le crédit s'active voisin par voisin
+(`NodeBuilder::link_credit`) et reste coupé par défaut ; un voisin sans crédit garde donc la file
+sans capacité ci-dessous. Activé sur un lien qui n'annonce pas ses octets
+(`Transport::poll_released`), il bloque ce lien sans erreur. `next_deadline` n'annonce pas le retour
+du crédit : un hôte qui ne rappelle `step` qu'à cette échéance laisse les trames en file.
 
 **Ce qui est borné dans la file d'envoi d'un lien sans crédit.** Une opération n'y est qu'une fois.
 Une réponse ou une demande de mêmes octets aussi. Les réponses de parents `Routine` n'y entrent

@@ -90,3 +90,31 @@ fn a_neighbor_restarted_after_23_h_50_gets_at_once_what_was_written_while_it_was
     assert!(left_alone >= 30_000, "{left_alone} ms");
     Ok(())
 }
+
+/// La façade ne signale rien au moteur à un renouvellement et rend le crédit par
+/// `poll_released` : les octets en vol doivent lui revenir quand même.
+#[test]
+fn announced_bytes_leave_no_link_blocked_by_a_renewal() -> AppResult<()> {
+    let mut net = Net::new(&EngineConfig::class_0(), Some(SLOW), true)?;
+    for node in &mut net.nodes {
+        node.announces = true;
+        node.restores = false;
+    }
+    net.run(35_000)?;
+    net.now = DAY - 3_000;
+    net.run(1_000)?;
+    let mut values = Vec::new();
+    for n in 0..30 {
+        values.push(net.write(0, &format!("r{n}"), Priority::Routine, 400)?);
+    }
+    net.run(600_000)?;
+    for n in 0..5 {
+        values.push(net.write(0, &format!("apres{n}"), Priority::Flash, 400)?);
+        net.run(2_000)?;
+    }
+    net.run(600_000)?;
+    assert_eq!(net.count(0, renewed), 1);
+    assert_eq!(net.count(0, replaced), 0);
+    assert_eq!(net.arrived(&values), values.len());
+    Ok(())
+}

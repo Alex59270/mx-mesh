@@ -269,6 +269,12 @@ impl ZenohTransport {
 }
 
 impl Transport for ZenohTransport {
+    /// [`ZenohTransport::release`] au nom du voisin : un seul des deux se sert, pas les deux.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        let bytes = self.release(now);
+        (bytes.0 > 0).then_some((self.neighbor, bytes))
+    }
+
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         if let Some(bucket) = &mut self.bucket {
             bucket.fill(frame.bytes.len());

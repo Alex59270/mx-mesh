@@ -1105,3 +1105,64 @@ fn is_up_is_false_for_another_peer_than_the_neighbor() {
     let mut net = Net::opened();
     assert!(!port(&mut net, 0).is_up(&id(0)));
 }
+
+/// Fait écouler le lien interne de `side` par petits bouts et rend la somme annoncée. Rien n'est
+/// annoncé ensuite, quoi que le lien interne écoule encore.
+fn announced(side: &mut Side, now: u64) -> usize {
+    let mut total = 0;
+    for _ in 0..200 {
+        side.pipe.0.borrow_mut().drained = 40;
+        total += side
+            .link
+            .poll_released(Millis(now))
+            .map_or(0, |(_, bytes)| bytes.0);
+    }
+    side.pipe.0.borrow_mut().drained = 1_000_000;
+    assert_eq!(side.link.poll_released(Millis(now)), None);
+    total
+}
+
+/// Comme la façade : `poll_released` est appelé avant le premier événement retiré.
+fn announcing(mut net: Net) -> Net {
+    for side in &mut net.sides {
+        assert_eq!(side.link.poll_released(Millis(0)), None);
+    }
+    net
+}
+
+#[test]
+fn announced_bytes_outlive_the_opening_of_the_session() {
+    let mut net = announcing(Net::new());
+    assert!(net.send(0, VALUE).is_err());
+    net.run(20);
+    assert!(matches!(net.sides[0].events[..], [LinkEvent::Opened(_)]));
+    net.send(0, VALUE).unwrap();
+    assert_eq!(announced(&mut net.sides[0], net.now), 2 * VALUE.len());
+}
+
+#[test]
+fn announced_bytes_outlive_a_replacement_of_the_session() {
+    let mut net = announcing(Net::new()).open();
+    net.send(0, VALUE).unwrap();
+    net.renew(0);
+    assert!(matches!(
+        net.sides[0].events[..],
+        [LinkEvent::Replaced { .. }]
+    ));
+    net.send(0, VALUE).unwrap();
+    assert_eq!(announced(&mut net.sides[0], net.now), 2 * VALUE.len());
+}
+
+#[test]
+fn announced_bytes_outlive_a_renewal_of_the_session() {
+    let mut net = announcing(Net::new()).open();
+    net.send(0, VALUE).unwrap();
+    net.sleep(86_400_000 + 60_000);
+    net.run(20);
+    assert!(matches!(
+        net.sides[0].events[..],
+        [LinkEvent::Renewed { .. }]
+    ));
+    net.send(0, VALUE).unwrap();
+    assert_eq!(announced(&mut net.sides[0], net.now), 2 * VALUE.len());
+}

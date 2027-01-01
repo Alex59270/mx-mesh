@@ -77,6 +77,10 @@ impl Transport for Udp {
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         self.0.poll_recv()
     }
+
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.0.poll_released(now)
+    }
 }
 
 impl PacedTransport for Udp {
@@ -126,6 +130,13 @@ impl Transport for Kind {
         match self {
             Self::Encrypted(link) => link.poll_recv(),
             Self::External(link) => link.poll_recv(),
+        }
+    }
+
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        match self {
+            Self::Encrypted(link) => link.poll_released(now),
+            Self::External(link) => link.poll_released(now),
         }
     }
 }
@@ -185,6 +196,10 @@ impl Transport for Link {
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         self.links.poll_recv()
+    }
+
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.links.poll_released(now)
     }
 }
 

@@ -6,10 +6,6 @@ pub struct LinkBudget(pub usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Overhead(pub usize);
 
-/// Octets de trames qu'un lien a fini d'écouler.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ReleasedBytes(pub usize);
-
 /// Budget sous lequel un lien ne s'ouvre pas.
 pub const MIN_BUDGET: LinkBudget = LinkBudget(200);
 

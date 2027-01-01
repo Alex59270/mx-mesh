@@ -6,9 +6,9 @@
 
 use aes_gcm::{AeadInOut, Aes256Gcm, KeyInit};
 use mx_core::{Millis, NodeId};
-use mx_ports::{Destination, Frame, Transport, TransportError};
+use mx_ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 
-use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead, ReleasedBytes};
+use crate::budget::{mx_budget, BudgetTooSmall, LinkBudget, Overhead};
 use crate::epoch::{Epoch, EpochError, EpochStore};
 use crate::keys::KeyError;
 use crate::noise::EntropyError;
@@ -221,6 +221,12 @@ impl<T: PacedTransport> AeadPskLink<T> {
 }
 
 impl<T: Transport> Transport for AeadPskLink<T> {
+    /// Octets de trames mx, comme [`release`](Self::release), à partir de ce que le lien interne
+    /// annonce. Un seul des deux se sert, pas les deux.
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.core.poll_released(now)
+    }
+
     /// `Closed` une fois les compteurs de l'époque épuisés, et plus rien n'est alors reçu :
     /// l'hôte rouvre un lien, qui prend une autre époque. Si le lien interne échoue, le compteur
     /// est consommé quand même.

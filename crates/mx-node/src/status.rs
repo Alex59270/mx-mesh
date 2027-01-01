@@ -7,7 +7,7 @@ use std::io::Write;
 use std::rc::Rc;
 
 use matrix::mx_core::{Millis, NodeId};
-use matrix::ports::{Destination, Frame, Transport, TransportError};
+use matrix::ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
 use mx_adapter_cot::{ClientStatus, ConnectionState, CotLimits, Refusals};
 
 use crate::run::say;
@@ -79,6 +79,10 @@ impl<T: Counted> Transport for Watched<T> {
         let received = self.inner.poll_recv();
         self.note(received.as_ref().map(|(from, _)| *from));
         received
+    }
+
+    fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+        self.inner.poll_released(now)
     }
 }
 
@@ -512,6 +516,7 @@ mod tests {
     struct TwoLinks {
         inbox: VecDeque<u8>,
         counters: Vec<(NodeId, LinkCounters)>,
+        released: Option<(NodeId, ReleasedBytes)>,
     }
 
     impl Transport for Two {
@@ -522,6 +527,10 @@ mod tests {
         fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
             let from = self.0.borrow_mut().inbox.pop_front()?;
             Some((NodeId([from; 32]), Frame { bytes: Vec::new() }))
+        }
+
+        fn poll_released(&mut self, _now: Millis) -> Option<(NodeId, ReleasedBytes)> {
+            self.0.borrow_mut().released.take()
         }
     }
 
@@ -538,6 +547,16 @@ mod tests {
             encrypted: Some(link),
             ..LinkCounters::default()
         }
+    }
+
+    #[test]
+    fn the_announcements_pass_through_the_watch() {
+        let two = Two::default();
+        let announced = (NodeId([7; 32]), ReleasedBytes(31));
+        two.0.borrow_mut().released = Some(announced);
+        let (mut watched, _) = Watched::new(two);
+        assert_eq!(watched.poll_released(Millis(0)), Some(announced));
+        assert_eq!(watched.poll_released(Millis(0)), None);
     }
 
     #[test]

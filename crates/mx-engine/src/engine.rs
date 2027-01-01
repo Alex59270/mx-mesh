@@ -2015,6 +2015,9 @@ impl<
                 if let Some(added) = &added {
                     self.note_inserted(added);
                 }
+                if meta.priority == Priority::Flash {
+                    self.syncs.outdate_requests();
+                }
             }
             inserted.extend(added);
             self.syncs.restart(self.config.sync_period);
@@ -3396,6 +3399,9 @@ impl<
             }
             Inserted::New => {
                 self.syncs.restart(self.config.sync_period);
+                if priority == Priority::Flash {
+                    self.syncs.outdate_requests();
+                }
                 if beyond_pull_cap {
                     let count = self.clock_anomalies.entry(author).or_insert(0);
                     *count = count.saturating_add(1);

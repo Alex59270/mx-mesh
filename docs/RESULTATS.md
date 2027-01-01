@@ -6162,6 +6162,167 @@ l'ouverture du lien, à 3, 6 puis 11 s), et 28 672 o émis contre 5 213 sur `mai
 La marge de Flash tombe à 2 316 o. Refait le 2026-12-31, `main` à `8a40167b`. Le firmware de mesure
 n'appelle pas `set_link_auto_restore` : le code de la relance est compté, pas le réglage d'un lien.
 
+## Alerte `Flash` et relance automatique (#564, D-271, 2026-12-31)
+
+`main` : `158845ca` ; « méthode » : la tête de la PR ; même machine. Tout est **simulé** : rien
+n'est mesuré sur un lien réel.
+
+### Alerte écrite 0,5 s avant la fin d'une coupure
+
+Deux moteurs, aller de 50 ms, sans perte, coupure sans `LinkDown`, voisin qui écrit chaque seconde,
+hôte qui tourne toutes les 100 ms, 60 phases. Délai de la fin de la coupure à l'arrivée
+(`cargo test -p mx-sim --test cut_alert`).
+
+| coupure | `main` pire (s) | méthode (s) |
+|---:|---:|---:|
+| 5 s | 29,2 | 0,8 |
+| 20 s | 29,2 | 0,8 |
+
+### Les autres données pendant que des alertes circulent
+
+Deux moteurs, relance allumée, essais jetables. Pire délai en s entre la fin de la coupure et la
+dernière arrivée ; « sans borne » : la même règle sans la protection de la session neuve. Salves :
+3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
+coupure, coupures de 10 s répétées, 12 phases.
+
+| aller, salves, coupures toutes les | `main` | sans borne | méthode |
+|---|---:|---:|---:|
+| 2 s, 5 s, 43,7 s | 121 | jamais | 864 |
+| 2 s, 6,7 s, 43,7 s | 73 | jamais | 186 |
+| 3 s, 6,7 s, 43,7 s | 234 | jamais | 234 |
+| 3 s, 6,7 s, 61,3 s | 85 | jamais | 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 207 | 891 | 207 |
+
+À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
+50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
+des 24 arrivées en 50 min.
+
+Une seule coupure de 20 s, aller de 8 s, une alerte toutes les 2 s après le retour, 12 phases ; pire
+délai du dernier `state` :
+
+| `state` écrits | `main` | sans borne | méthode |
+|---:|---:|---:|---:|
+| 20 | 106 | 106 | 106 |
+| 100 | 394 | 472 | 320 |
+| 200 | 906 | 1 018 | 882 |
+
+Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s).
+
+Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
+lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
+sur `main`) ; à 50 ms, les deux attendent l'échange périodique, 30 s au plus.
+
+### Octets émis
+
+Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
+
+| cas | `main` (o) | méthode (o) |
+|---|---:|---:|
+| 24 h sans rien écrire | 396 762 | 396 762 |
+| 24 h, une `obs` toutes les 10 s, sans alerte | 1 920 228 | 1 920 228 |
+| 1 h, `obs` toutes les 1 s, alerte toutes les 10 s | 630 640 | 630 640 |
+| idem, coupure de 20 s toutes les 2 min | 666 318 | 665 104 (-0,2 %) |
+| 1 h, `obs` et alerte toutes les 10 s, mêmes coupures | 174 367 | 172 783 (-0,9 %) |
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte).
+
+| classe 0 | `main` | méthode | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 447 784 | 447 908 | +124 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
+## Crédit et budget par voisin dans la façade (`#637`, D-254)
+
+Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :
+`6f26020f` plus le code de `#637`, committé ensuite en `fd2b9d26` ; rien n'a été remesuré après les
+fusions de `#670` et `#474`. Les deux bancs sont des essais jetables, non versionnés : ces chiffres
+ne se rejouent pas depuis le dépôt.
+« Avec crédit » : `link_credit` à 4 trames sur chaque voisin ; « sans » : le défaut.
+
+### Radio saturée
+
+Deux nœuds `matrix`, un `SimLink` par sens : 9,6 kbit/s, file de 4 096 o (au-delà, la trame est
+jetée), 20 ms, sans perte, trames de 200 o, un pas toutes les 10 ms. A écrit d'un coup 400 `state`
+`Routine` de 30 à 49 o, puis pendant 30 s une `obs` à 10 Hz et 15 alertes `Flash` à des instants
+tirés. 12 graines (instants et tailles), observées 10 min. Délai : écriture chez A → publication
+chez B.
+
+| crédit | alertes livrées | médiane | p99 | max |
+|---|---:|---:|---:|---:|
+| sans | 180/180 | 8 040 ms | 54 900 ms | 56 210 ms |
+| 4 trames | 180/180 | 610 ms | 760 ms | 810 ms |
+
+Le gain porte sur le délai, pas sur la livraison : aucune alerte n'est perdue ici, même sans crédit.
+La simulation `mx-sim` qui perdait 84 alertes sur 90 (D-193) coupait la réconciliation, active dans
+la façade ; les deux chiffres ne se comparent pas.
+
+### Engins qui rendent leur trace après une coupure
+
+L'exemple `engins` (PR #702) : deux engins et un poste, liens `XChaCha` sur un fil simulé à débit
+fixé, 50 ms, **file sans borne**, trames de 1 100 o, un pas toutes les 20 ms. Coupure de 10 min,
+position à 10 Hz et trace ; au retour, chaque engin lève une alerte par seconde pendant 140 s. 10
+graines (durées avant et pendant la coupure), 2 800 alertes par ligne. Âge : celui de la position
+courante la plus vieille des deux engins au poste, relevé toutes les 100 ms pendant ces 140 s.
+Toutes les alertes et toute la trace arrivent dans les seize cas.
+
+| kbit/s | position | crédit | alerte méd. | alerte p99 | âge méd. | âge p99 | trace rattrapée (méd.) |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 64 | `Routine` | sans | 34 360 ms | 60 740 ms | 34 300 ms | 60 820 ms | 61,3 s |
+| 64 | `Routine` | 4 | 100 ms | 720 ms | 140 ms | 7 940 ms | 22,4 s |
+| 64 | `Immediate` | sans | 34 460 ms | 60 920 ms | 34 480 ms | 60 900 ms | 61,4 s |
+| 64 | `Immediate` | 4 | 100 ms | 660 ms | 140 ms | 780 ms | 24,6 s |
+| 128 | `Routine` | sans | 100 ms | 21 960 ms | 140 ms | 22 020 ms | 25,7 s |
+| 128 | `Routine` | 4 | 100 ms | 400 ms | 120 ms | 3 940 ms | 12,7 s |
+| 128 | `Immediate` | sans | 100 ms | 22 020 ms | 140 ms | 22 060 ms | 25,8 s |
+| 128 | `Immediate` | 4 | 100 ms | 400 ms | 120 ms | 440 ms | 13,4 s |
+| 256 | `Routine` | sans | 80 ms | 9 740 ms | 100 ms | 9 620 ms | 12,9 s |
+| 256 | `Routine` | 4 | 80 ms | 220 ms | 100 ms | 1 680 ms | 6,2 s |
+| 256 | `Immediate` | sans | 80 ms | 9 760 ms | 100 ms | 9 600 ms | 12,9 s |
+| 256 | `Immediate` | 4 | 80 ms | 240 ms | 100 ms | 280 ms | 6,4 s |
+| 384 | `Routine` | sans | 80 ms | 4 720 ms | 100 ms | 4 920 ms | 7,3 s |
+| 384 | `Routine` | 4 | 80 ms | 180 ms | 100 ms | 820 ms | 3,8 s |
+| 384 | `Immediate` | sans | 80 ms | 4 740 ms | 100 ms | 4 920 ms | 7,3 s |
+| 384 | `Immediate` | 4 | 80 ms | 160 ms | 100 ms | 200 ms | 3,9 s |
+
+- Le crédit aide la position, en `Routine` comme en `Immediate`. Avec lui, `Immediate` abaisse
+  encore le p99 de l'âge (7 940 → 780 ms à 64 kbit/s) ; sans lui, la priorité ne change rien, tout
+  faisant la queue sur le fil.
+- La première position de moins de 5 s arrive en 0,3 s au plus dans les seize cas, crédit ou non.
+  Jusque-là l'âge vaut la durée de la coupure : le maximum n'est pas publié.
+- La trace est rattrapée 1,9 à 2,7 fois plus tôt avec crédit (médianes). La cause n'a pas été
+  cherchée.
+- Le fil simulé ne jette rien : une radio à file bornée n'est pas couverte par ce banc.
+
+### Classe 0 : Flash, pile et tas
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine, même arbre.
+
+| classe 0 | `6f26020f` | avec `#637` | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 446 928 | 446 928 | 0 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 444 | 22 444 | 0 |
+| pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
+| pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
+
+Le moteur ne change pas, et le firmware de mesure n'embarque pas la façade.
+
+Refait après fusion des branches de `#670` et de `#474` : 446 928 o, à la base `5efffbb8` comme à la
+tête, dans le même arbre ; la pile est inchangée. Un relevé antérieur de `#670` annonçait 447 264 o
+pour le même code : la Flash dépend du dossier des sources, dont le chemin entre dans le binaire. La
+même base construite dans deux autres dossiers donne 446 632 et 446 404 o. Les 447 264 o, mesurés
+dans un autre arbre, n'ont pas été reproduits ici à l'octet près. Ne comparer que des mesures faites
+au même endroit.
+
+Refait après la fusion de `#703` dans `main` : 447 196 o à la base `f68497a9` comme à la tête
+(`48e25ad5`), dans le même arbre, soit 2 804 o de marge. Pile (22 444 et 19 420 o) et tas
+(220 408 o) inchangés. Le tableau de `#670` dit aujourd'hui 447 684 o ; son écart à ces 447 196 o
+n'est pas expliqué.
+
 ## Recevoir une écriture retirée : classe 0 (#521, R1)
 
 `mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, pas de carte), même machine. Le pic avec

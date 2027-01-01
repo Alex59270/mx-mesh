@@ -29,8 +29,8 @@ Non. La radio est à fournir par l'hôte ; les profils Meshtastic ne sont que si
 Non : les charges de 51 à 115 o sont hors périmètre (L-22). mx demande des trames d'au moins 200 o.
 
 **7. L'API est-elle stable, et la version 1.0, c'est quand ?**
-Le format sur le fil v1 est gelé (tag `format-v1`), mais le tag `format-v1.0` n'est pas posé et
-l'API peut changer. Aucune date n'est annoncée.
+Le format v1 de l'opération et de l'enveloppe est gelé (tag `format-v1`), les trames ne le sont
+pas (D-275). Le tag `format-v1.0` n'est pas posé et l'API peut changer. Aucune date n'est annoncée.
 
 ## Performance et matériel
 

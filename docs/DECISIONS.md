@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225 et D-265
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254 et D-265
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -2841,7 +2841,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-130 : gel de travail (`v1-rc`) jusqu'au palier MVP (`T9a`) et trois paliers de budget de trame
 
 - **Statut** : acceptée (2026-12-14, 1ʳᵉ revue d'architecture) ; amende D-046, D-047 et D-097 ;
-  complétée par D-147, D-153, D-169, D-171, D-174, D-175 et D-176 ; amendée par D-179 et D-180
+  complétée par D-147, D-153, D-169, D-171, D-174, D-175, D-176 et D-275 ; amendée par D-179 et
+  D-180
 - **Contexte** : aucun déployeur externe n'utilise encore le format v1 ; les tailles réelles
   d'entités terrain (CoT/TAK Protobuf v2, deltas CRDT riches, entités HYDRIS 176–251 o) montrent
   qu'un plafond dur unique de 200 o crée des contorsions artificielles sur des liens capables de
@@ -4812,7 +4813,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-193 — Sortie moteur sûre (`local_write`) et contre-pression minimale par crédit d'octets en vol (`Event::LinkReady`) (amende D-051, D-053, D-190)
 
-- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196 et D-202
+- **Statut** : acceptée (utilisateur, 2026-12-26) ; complétée par D-196, D-202 et D-254
 - **Contexte** : deux défauts de sortie moteur étaient masqués jusqu'ici :
   1. `Event::LocalWrite` mettait en file sans flusher ni armer `next_deadline` : sur un hôte réel
      réveillé par `next_deadline`, une écriture `Flash` attendait le prochain `Tick` (30 s par
@@ -4934,7 +4935,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-196 : `mx-transport-udp` : une socket par lien, `LinkReady` au débit déclaré ; découpage de la tranche 8 et `turmoil` écarté
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-133, D-153 et D-193
+  l'utilisateur) ; complète D-133, D-153 et D-193 ; complétée par
+  D-254
 - **Contexte** : le port `Transport` rend un `NodeId` avec chaque trame, alors qu'UDP ne donne
   qu'une adresse. Le noyau accepte un datagramme aussitôt : UDP ne dit jamais quand une trame a
   fini de partir, donc `Event::LinkReady` n'a pas de source. La façade `matrix`, qui portera la
@@ -5024,7 +5026,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-198 : budget mx utile calculé à l'ouverture du lien, refus sous 200 o, 1 232 o par défaut sur IP
 
 - **Statut** : acceptée (2026-12-26, cadrage `/grill-with-docs` de la tranche 8, choix de
-  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226
+  l'utilisateur) ; complète D-046, D-134, D-147 et D-180 ; complétée par D-226 et D-254
 - **Contexte** : un accusé de garde plein (168 o) ou une trame de réconciliation pleine (160 o) est
   écarté sans erreur dès que le budget passe sous sa taille ; 200 o est le minimum de D-046. Sur
   IPv6 (MTU de 1 280 o), une trame de 1 200 o fragmente dès que s'ajoutent le chiffrement et
@@ -6309,7 +6311,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-242 : contenu du MVP resserré, démo Docker réduite et gel du format en dernier
 
 - **Statut** : acceptée (2026-12-28, choix de l'utilisateur) ; amende D-057, D-133, D-136 et D-153 ;
-  complète D-147 ; complétée par D-258
+  complète D-147 ; complétée par D-258 et D-275 ; amendée par D-273
 - **Contexte** : D-133 met dans la tranche 9a TAK Protobuf, la démo Docker et la phase 2 de la
   console. Au 2026-12-28, aucun de ces points n'est commencé, et le PRD de l'adaptateur CoT (#179)
   laisse Protobuf hors périmètre.
@@ -6612,7 +6614,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-260 : l'échange repart dès que le lien revient, sur demande de l'hôte ou à la première opération reçue après un silence
 
 - **Statut** : acceptée (2026-12-30, `#670`) ; avance une petite part de D-053, qui reste en tranche
-  11 ; amendée par D-269
+  11 ; amendée par D-269 et D-271
 - **Contexte** : après une coupure, un nœud attend l'échange périodique, jusqu'à 30 s. Mesuré sur
   une machine, sans perte, coupure de 5 s : 23,3 à 23,5 s (4 essais). Un second `LinkUp` relance
   l'échange, mais vide la file d'envoi, l'amorçage et les réponses en attente du lien.
@@ -6774,6 +6776,32 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : le délai d'un second écart proche gêne un usage réel, ou les `05` d'un
   écart durable pèsent plus de 5 % du trafic d'un scénario mesuré.
 
+## D-254 : un lien annonce à la façade les octets qu'il a émis
+- **Statut** : acceptée (2026-12-28, choix de l'utilisateur, `#637`) ; complète D-193, D-196 et
+  D-198 ; ajout au port `Transport` au titre de D-051
+- **Contexte** : le moteur borne les octets en vol quand un lien lui dit ce qu'il a émis
+  (`Event::LinkReady`). La façade garde le transport pour elle et le port ne sait pas le dire : le
+  crédit y est donc coupé, et le budget de trame est le même pour tous les voisins.
+- **Décision** :
+  - le port `Transport` gagne `poll_released(now)`, qui rend un voisin et le nombre d'octets de
+    trames mx émis pour lui depuis l'appel précédent, surcoûts déduits ; rien par défaut ;
+  - la façade l'interroge à chaque pas et en fait des `LinkReady` ;
+  - le crédit reste coupé par défaut. L'hôte l'active voisin par voisin, seulement sur un lien qui
+    annonce ses octets ; il règle de même le budget de trame de chaque voisin ;
+  - un transport qui en enveloppe un autre transmet l'annonce ; toute trame remise finit par être
+    comptée, refusée ou perdue comprise.
+- **Alternatives écartées** : un appel fait par l'hôte (chacun devrait partager le transport avec la
+  façade, et l'oublier bloque le lien) ; régler seulement le budget par voisin (une radio saturée
+  continue de perdre des alertes).
+- **Revient sur** : D-193 écartait de changer le trait `Transport`, l'événement `Event::LinkReady`
+  du moteur suffisant. Il ne suffit pas à la façade, qui garde le transport pour elle.
+- **Conséquences** : un transport existant reste valable sans changement. Activer le crédit sur un
+  lien qui n'annonce rien le bloque : le mode d'emploi le dit. Sur un réseau IP sans débit déclaré,
+  rien ne change. Aucun octet du format ne change. Sur `NoiseLink`, le premier `poll_released`
+  précède le premier retrait d'événement : les octets remis avant un remplacement restent alors
+  annoncés.
+- **On y revient si** : un lien réel n'annonce pas ses octets de façon fiable.
+
 ## D-268 : renouvellement des sessions `noise` par une règle locale, sans changer le format
 
 - **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#474`) ; amende D-197 et D-228
@@ -6813,7 +6841,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-269 : la relance automatique suit le rythme du voisin et renvoie la requête au lieu de la remplacer
 
 - **Statut** : acceptée (2026-12-30, choix de l'utilisateur, `#670`) ; amende D-260. Exception à la
-  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur
+  relance reportée ajoutée le 2026-12-31, choix de l'utilisateur ; amendée par D-271
 - **Contexte** : D-260 relance l'échange après 3 s sans opération du voisin, et chaque relance ouvre
   une session neuve. Essai préalable jetable, simulé : ce seuil fixe ajoute jusqu'à 154 % d'octets
   et laisse 267 essais sur 4 320 sans reprise.
@@ -6890,3 +6918,83 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     feuilles coûtent une période.
 - **On y revient si** : les envois de `_mx` d'une feuille pèsent plus de 5 % du trafic d'un scénario
   mesuré, ou une révocation tarde plus d'une période dans une chaîne de feuilles d'un usage réel.
+
+## D-271 : après une relance automatique, une requête devenue vieille d'une alerte est remplacée
+
+- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-260 et D-269
+- **Contexte** : la relance automatique renvoie telle quelle la requête restée sans réponse (D-269).
+  Si une alerte `Flash` a été écrite ou reçue depuis sa construction, son empreinte ne la contient
+  pas, et l'alerte attend l'échange périodique. Simulé, sans perte, coupure de 5 ou 20 s, voisin qui
+  écrit chaque seconde : jusqu'à 29,2 s après le retour.
+- **Décision** :
+  - à une relance automatique, si une opération `Flash` a été écrite par le nœud ou insérée à la
+    réception depuis la construction de la requête en attente, le moteur ouvre une session neuve au
+    lieu de renvoyer l'ancienne ;
+  - cela vaut aussi quand les quatre renvois de D-266 sont épuisés, et pour la requête que
+    l'exception de D-269 retiendrait (partie après la réception qui a demandé la relance, dans une
+    session à laquelle le voisin a déjà répondu) : l'alerte l'emporte sur l'exception ;
+  - une session que ce remplacement a ouverte n'est plus remplacée à son tour, même après une
+    réponse du voisin : ses requêtes sont renvoyées dans les quatre renvois de D-266, ou retenues
+    par l'exception de D-269. Une session ouverte autrement (échéance périodique, appel de l'hôte,
+    relance sans requête en attente) peut être remplacée de nouveau ;
+  - sinon rien ne change : la requête est renvoyée dans les quatre renvois de D-266, ou retenue par
+    l'exception de D-269 ;
+  - une requête encore en file n'est pas touchée ; une opération rejouée ou déjà connue ne compte
+    pas ;
+  - l'appel `LinkRestored` de l'hôte ne change pas (il ouvre déjà une session neuve).
+- **Alternatives écartées** (chiffres de l'étude, simulés) : une session neuve après la réponse de
+  la requête renvoyée (même effet sur IP, rien sur un aller long, plus d'octets émis) ; remplacer
+  toujours (écarté dans `#670`) ; le renvoi borné de l'alerte (ne couvre pas une alerte écrite plus
+  de 8 s avant le retour ; reste ouvert pour les pertes) ; ne protéger la session neuve que jusqu'à
+  la première réponse du voisin, borner à deux remplacements entre deux réponses, ou ne remplacer
+  qu'une requête en retard ou restée sans réponse : chacun laissait des cas sans reprise.
+- **Conséquences** :
+  - une réponse à la requête remplacée est ignorée ;
+  - des alertes en salves des deux côtés et des coupures répétées peuvent retarder les autres
+    données : à 2 s d'aller, le pire essayé passe de 121 à 864 s ; à 3 s, 4 arrivées sur 24
+    manquent encore après 50 min, contre 2 sans la règle. Après une seule coupure à 8 s d'aller, le
+    pire passe de 394 à 320 s ;
+  - restent à l'échange périodique : un voisin muet, un lien radio ou non déclaré (pas de relance),
+    une requête encore en file quand l'alerte est écrite (si elle part ensuite, la relance suivante
+    la remplace), une seconde alerte perdue pendant que la session ouverte par la règle attend sa
+    réponse, et une alerte perdue hors coupure ;
+  - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
+- **On y revient si** : sur un lien réel, des alertes en salves retardent les autres données bien
+  plus que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
+
+## D-273 : contenu du MVP, complété pour les drones et les robots
+
+- **Statut** : acceptée (2026-12-31, choix de l'utilisateur) ; amende D-242
+- **Contexte** : les premiers utilisateurs visés ont des drones ou des robots sous Linux. `mx-node`
+  ne parle que TAK, une machine exclue lit encore les données neuves, et une position met de moins
+  d'une seconde à une minute pour traverser trois liens (mesuré en conteneurs, une seule machine).
+- **Décision** : entrent dans le MVP
+  - une entrée et une sortie en texte JSON dans `mx-node` (#714) ;
+  - une clé par machine, créée sur elle, le lien coupé à l'exclusion, deux clés d'administration dès
+    le départ (#473, #672, #676) ;
+  - le relais immédiat de la dernière position sur IP (#573) ;
+  - la réception sûre du registre en classe 0 (#704), le moteur sans les tris de `core` (#715), la
+    recherche de défauts au hasard (#716), la position binaire de l'exemple (#670), un avis avant
+    qu'un nœud soit plein (#583) ;
+  - `mx-node` prêt à télécharger, sans compiler (#718) ;
+  - en dernier : `MemStore` allégé (#583), le rattrapage en petites trames (#489), les trames de
+    contrôle doublées sur un lien très mauvais (#492).
+  Le reste de D-242 ne change pas.
+- **Alternatives écartées** : livrer sans ces points (2 à 4 jours de moins, estimés) ; effacer de
+  vieilles données dès le MVP.
+- **Conséquences** : environ dix PR de plus ; l'effacement signé (#583) et la reprise des
+  révocations d'un journal abîmé (#595) passent après le MVP.
+- **On y revient si** : le délai devient trop long ; les points « en dernier » sortent d'abord.
+
+## D-275 : les trames restent hors du gel, et un nœud annonce celles qu'il comprend
+
+- **Statut** : acceptée (2026-12-31, choix de l'utilisateur, #611) ; complète D-130 et D-242
+- **Contexte** : `format-v1.0` fige les données signées. Les trames, l'emballage entre deux voisins,
+  peuvent encore gagner en taille.
+- **Décision** : le tag ne fige pas les trames. Un nœud annonce à son voisin les versions de trames
+  qu'il comprend ; chacun n'envoie que ce que l'autre comprend, et le plus ancien jeu commun en cas
+  de doute.
+- **Alternatives écartées** : figer les trames avec le format.
+- **Conséquences** : la forme de l'annonce, sa taille et sa protection sont à concevoir et à montrer
+  avant le code (#611) ; deux versions du produit restent compatibles tant que ce jeu commun existe.
+- **On y revient si** : un autre logiciel que mx doit parler directement ces trames.
