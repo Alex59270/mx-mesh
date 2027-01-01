@@ -6952,8 +6952,8 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
     n'est plus renvoyée ; une opération que la garde renvoie déjà à ce voisin non plus ;
   - un nœud feuille ne renvoie que ses propres alertes (D-165) ; `LinkDown` vide l'attente du lien.
 - **Alternatives écartées** : radio seulement (un hôte qui ne déclare pas ses liens n'y gagne
-  rien) ; accuser chaque alerte (octets et état par voisin) ; raccourcir la réconciliation (coûte aussi au
-  repos).
+  rien) ; accuser chaque alerte (octets et état par voisin) ; raccourcir la réconciliation (coûte aussi
+  au repos).
 - **Conséquences** : une alerte peut arriver deux ou trois fois, `OpId` l'absorbe et l'hôte n'en
   voit qu'une ; après une coupure, une alerte écrite plus de 8 s avant le retour ne compte que sur
   la relance (D-271) ou la réconciliation ; le format sur le fil ne change pas.
