@@ -363,7 +363,11 @@ fn a_session_closed_by_the_link_takes_the_engine_link_down() {
         sides[low].step(ms);
         lose(&sides, high);
     }
-    assert_eq!(send_failures(&sides[low].notices), 0, "au pas de la fermeture");
+    assert_eq!(
+        send_failures(&sides[low].notices),
+        0,
+        "au pas de la fermeture"
+    );
     sides[low].put("ferme");
     sides[low].step(130_000);
     assert_eq!(
