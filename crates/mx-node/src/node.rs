@@ -1,11 +1,11 @@
 //! Assemblage d'un nœud depuis sa configuration.
 
 use matrix::mx_core::{NodeId, UnixMillis};
-use matrix::ports::{Store, StoreError, Transport};
-use matrix::{BuildError, LinkKind, Node, NodeBuilder};
+use matrix::ports::{Adapter, Store, StoreError, Transport};
+use matrix::{BuildError, LinkKind, Node, NodeBuilder, NodeConfig};
 use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits, CotOutput};
 
-use crate::Config;
+use crate::{Config, Rights};
 
 /// Nœud assemblé et ce que l'hôte en garde.
 #[derive(Debug)]
@@ -59,17 +59,7 @@ impl Config {
             Some(tak) if self.publish => Some(tak.with_publication(output.clone())?),
             tak => tak,
         };
-        let node = NodeBuilder::new(self.node)
-            .adapter(adapter)
-            .transport(transport)
-            .store(store)
-            .registry(self.rights.into_registry());
-        let node = neighbors
-            .into_iter()
-            .fold(node, |node, neighbor| {
-                node.neighbor_over(neighbor, LinkKind::Ip)
-            })
-            .build()?;
+        let node = build(self.node, self.rights, adapter, transport, store, neighbors)?;
         Ok(Assembled {
             node,
             input,
@@ -77,4 +67,40 @@ impl Config {
             tak,
         })
     }
+
+    /// Comme [`assemble`](Self::assemble), avec `adapter` à la place de celui du serveur TAK. Une
+    /// section `[tak]` de la configuration, `publish = true` compris, est ignorée sans erreur.
+    ///
+    /// # Errors
+    ///
+    /// [`AssembleError::Build`].
+    pub fn assemble_over<A: Adapter, T: Transport, S: Store>(
+        self,
+        adapter: A,
+        transport: T,
+        store: S,
+        neighbors: impl IntoIterator<Item = NodeId>,
+    ) -> Result<Node<A, T, S>, AssembleError> {
+        build(self.node, self.rights, adapter, transport, store, neighbors)
+    }
+}
+
+/// Le nœud, quel que soit ce qui le relie à son application.
+fn build<A: Adapter, T: Transport, S: Store>(
+    config: NodeConfig,
+    rights: Rights,
+    adapter: A,
+    transport: T,
+    store: S,
+    neighbors: impl IntoIterator<Item = NodeId>,
+) -> Result<Node<A, T, S>, AssembleError> {
+    let node = NodeBuilder::new(config)
+        .adapter(adapter)
+        .transport(transport)
+        .store(store)
+        .registry(rights.into_registry());
+    let node = neighbors.into_iter().fold(node, |node, neighbor| {
+        node.neighbor_over(neighbor, LinkKind::Ip)
+    });
+    Ok(node.build()?)
 }

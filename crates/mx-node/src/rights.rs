@@ -33,7 +33,7 @@ impl core::fmt::Display for OperationRank {
     }
 }
 
-/// Pourquoi une opération de l'un de ces fichiers est refusée.
+/// Pourquoi une opération d'un fichier des droits ou d'un fichier d'exclusion est refusée.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OperationFault {
@@ -103,7 +103,7 @@ pub enum Right {
 }
 
 /// Bits d'un [`Hlc`] sous ses millisecondes.
-const COUNTER_BITS: u32 = 16;
+pub(crate) const COUNTER_BITS: u32 = 16;
 
 impl core::fmt::Display for Right {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

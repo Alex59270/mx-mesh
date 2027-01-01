@@ -312,6 +312,16 @@ fn the_files_written_are_for_their_owner_only() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_reset_file_is_for_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fresh();
+    reset(&path, true).expect("reprise");
+    let mode = fs::metadata(&path).expect("fichier").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
 #[test]
 fn what_cannot_be_read_or_written_is_an_error_and_never_an_absent_file() {
     let path = fresh();
