@@ -17,8 +17,9 @@ isolés, pour un intégrateur qui écrit du Rust ou relie deux nœuds à un serv
 ## Ce qu'il ne fait pas
 
 - Il ne commande aucun équipement.
-- Le programme prêt à lancer (`mx-node`) relie **deux nœuds seulement** et ne transmet que des
-  positions : ni alerte, ni dessin, ni itinéraire. **Ne pas compter dessus pour l'urgence.**
+- Le programme prêt à lancer (`mx-node`) relie **deux à cinq nœuds en chaîne**. Avec un serveur
+  TAK, il ne transmet que des positions : ni alerte, ni dessin, ni itinéraire ; son mode texte porte
+  de courtes écritures d'un programme. **Ne pas compter dessus pour l'urgence.**
 - Pas de paquet ROS 2, pas de liaison C++ ou Python, pas de pilote radio LoRa.
 - Ni vidéo ni gros fichiers. LoRaWAN lent est hors périmètre.
 - Pas de purge du journal, pas de chiffrement au repos.

@@ -1,13 +1,15 @@
 # mx-node
 
-Programme d'un nœud mx relié à un serveur TAK. Il lit un fichier de configuration, le juge avec
-les clés et les droits qu'il désigne, crée les fichiers d'un essai de deux à cinq nœuds en chaîne et, sous Linux,
-lance le nœud : un lien par voisin, journal, serveur TAK, jusqu'à un arrêt demandé.
+Programme d'un nœud mx relié à un serveur TAK ou, en mode texte, à un programme. Il lit un fichier
+de configuration, le juge avec les clés et les droits qu'il désigne, crée les fichiers d'un essai de
+deux à cinq nœuds en chaîne et, sous Linux, lance le nœud : un lien par voisin, journal, serveur TAK
+ou lignes JSON, jusqu'à un arrêt demandé.
 
 ## Limites, à lire avant de s'en servir
 
-- **mx ne transmet ni alerte, ni évacuation, ni dessin, ni itinéraire. Ne pas compter sur lui pour
-  l'urgence.** Seuls passent les objets CoT de position.
+- **Ne pas compter sur lui pour l'urgence.** Avec un serveur TAK, seuls passent les objets CoT de
+  position : ni alerte, ni évacuation, ni dessin, ni itinéraire. Le mode texte porte des écritures
+  `flash`, sans garantir leur arrivée.
 - **L'état ne dit pas tout.** Ce qu'un voisin refuse d'une écriture d'ici n'est pas connu ici
   (#607), et à deux nœuds une heure fausse peut ne donner aucune alerte (voir « Heure »).
 - **Heure.** Lancer le nœud seulement une fois l'heure synchronisée. À deux nœuds, une heure fausse
@@ -48,10 +50,10 @@ target/release/mx-node check a/node.toml
 target/release/mx-node run a/node.toml    # reste au premier plan
 ```
 
-Un chemin qui commence par `~` n'est pas développé dans la configuration. Tout est écrit sur la
-sortie d'erreur : « nœud lancé » donne la clé publique et la taille de trame ; sans section `[tak]`,
-le nœud le dit et tourne avec ses seuls voisins ; puis les lignes d'état et les avis du nœud (« Lire
-l'état »).
+Un chemin qui commence par `~` n'est pas développé dans la configuration. Hors les lignes JSON du
+mode texte, tout est écrit sur la sortie d'erreur : « nœud lancé » donne la clé publique et la
+taille de trame ; sans `--json` ni section `[tak]`, le nœud le dit et tourne avec ses seuls
+voisins ; puis les lignes d'état et les avis du nœud (« Lire l'état »).
 
 Après « nœud lancé », une sortie d'erreur qui n'est pas lue ne retient pas le nœud : au-delà de 64
 lignes en attente, les lignes sont perdues, et leur nombre est dit quand l'écriture reprend. Il sort
@@ -60,7 +62,8 @@ avant les lignes encore en attente (64 au plus), qui sont anciennes et sans date
 nœud, et `SIGTERM` reste alors sans effet : lire la sortie, ou `kill -9`. Une ligne que la sortie
 refuse (tube fermé) est perdue sans être comptée.
 
-**Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK s'arrête, puis le nœud, et le code de retour est 0.
+**Arrêt** : Ctrl+C ou `SIGTERM`. Le client TAK, s'il y en a un, s'arrête, puis le nœud, et le code
+de retour est 0.
 Ce qui n'a pas encore été envoyé à un voisin ne part pas avant le prochain lancement. Une sortie
 d'erreur bloquée ajoute jusqu'à 1 s à l'arrêt, le temps d'attendre les dernières lignes. Un second
 Ctrl+C ne force rien : si l'arrêt ne finit pas, `kill -9`.
@@ -93,6 +96,39 @@ s'il est plus ouvert, faire `chmod 600` sur lui et sur les `journal.redb.damaged
 là est ramené à 0600, sauf si c'est un lien, s'il a un autre nom ou si le système le refuse ; s'il
 n'est pas un fichier ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en
 mode 0700.
+
+## Mode texte (`--json`)
+
+`mx-node run <configuration> --json` remplace le serveur TAK par les entrée et sortie standard : un
+objet JSON par ligne. La section `[tak]` est alors refusée, et le droit sur `<cell>/obs/cot` n'est
+pas exigé. La section `[cot]` reste exigée, pour sa seule `cell`, que la ligne `ready` annonce.
+`mx-node check <configuration> --json` juge la configuration de la même façon.
+
+```json
+{"v":1,"op":"write","id":"p1","entity":"/t1/c1/obs/pos/a","text":"48.85,2.35"}
+```
+
+Limites :
+
+- La fin de l'entrée, comme Ctrl+C et `SIGTERM`, arrête le nœud. Une sortie fermée par le programme
+  aussi, mais seulement à la prochaine ligne à écrire.
+- **Garder l'entrée ouverte.** Une écriture suivie aussitôt de la fin de l'entrée, avant que le lien
+  soit ouvert (environ 1 s après `ready`), ne part pas tout de suite, alerte `flash` comprise,
+  malgré `written` et `durable:true` : elle part à la relance.
+- À la fin de l'entrée, tout ce qui a été envoyé avant elle est fait. Au `SIGTERM` ou à Ctrl+C, les
+  lignes encore dans le tube, et celle lue pendant l'arrêt, restent sans réponse : les refaire sous
+  le même nom. Après une panne du stockage, les demandes prises sont refusées `storage` ; les lignes
+  encore dans le tube peuvent n'avoir aucune réponse.
+- Une demande prise que l'arrêt n'a pas pu faire à temps est refusée `stopping` : la refaire à la
+  relance. `internal` désigne une faute de mx.
+- L'arrêt dure au plus 5 s pour les demandes prises, puis 5 s pour les lignes restantes, et 1 s de
+  plus si la sortie d'erreur est bloquée : `docker stop` tue par défaut à 10 s (relever avec `-t`),
+  systemd attend 90 s.
+- `written` dit l'écriture acceptée ici, ni envoyée ni reçue ailleurs. `durable` est faux pour une
+  `obs` non `flash`.
+- Une écriture identique à la précédente, encore sans réponse, attend un pas.
+- Sortie non lue : la dernière valeur de chaque nom, 16 Mio, puis une ligne `lost`.
+- `state` : valeur simple seulement.
 
 ## Remettre à zéro un journal abîmé
 
@@ -245,9 +281,11 @@ dit donc pas que le nœud a de quoi continuer.
 mx-node create <dossier> <théâtre> <cellule> [nombre]  crée un essai de 2 à 5 nœuds en chaîne
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
+mx-node check <configuration> --json           de même, comme `run --json` la jugera
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
 mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
 mx-node run <configuration>                    lance le nœud (Linux seulement)
+mx-node run <configuration> --json             de même, en mode texte (Linux seulement)
 mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
                                                montre l'exclusion d'une machine ; `--sign` l'écrit
 ```
@@ -352,6 +390,11 @@ autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
 Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
 reçoivent le même fichier.
 
+`create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
+droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Le même
+fichier est à donner à tous les nœuds : un voisin dont le fichier n'a pas ce droit écarte le
+`state` reçu sans le dire.
+
 ## Exclure une machine perdue
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
@@ -429,7 +472,7 @@ refusée.
 | Réglage | Sens |
 |---|---|
 | `journal` | fichier du journal, dans un dossier existant ; ni créé ni lu par `check`. Ne pas créer de fichier vide à sa place |
-| `rights` | fichier des droits ; le nœud doit y être enrôlé et pouvoir écrire sous `<cell>/obs/cot` |
+| `rights` | fichier des droits ; le nœud doit y être enrôlé et, sans `--json`, pouvoir écrire sous `<cell>/obs/cot` |
 | `matrix.node.identity` | clé du nœud |
 | `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
 | `matrix.transport.resend_min_ms` | plus court délai avant le renvoi d'une requête de réconciliation, de 100 à 120 000 ms. Sans lui, 500 |
