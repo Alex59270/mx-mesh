@@ -30,13 +30,15 @@ use mx_store_mem::MemStore;
 use peer::Failing;
 use wire::{Queue, Wire};
 
-/// Au-delà, le test échoue au lieu de pendre.
-const LIMIT: Duration = Duration::from_secs(60);
+/// Au-delà, le test échoue au lieu de pendre : court, pour que la mutation le voie comme un échec
+/// et non comme un dépassement de sa propre durée.
+const LIMIT: Duration = Duration::from_secs(15);
 
-/// Horloges du système. `stop_after` demande l'arrêt comme le ferait un signal.
+/// Horloges du système. `stop_after_waits` demande l'arrêt comme le ferait un signal, après tant
+/// d'attentes de la boucle.
 struct Real {
     started: Instant,
-    stop_after: Option<Duration>,
+    stop_after_waits: Option<usize>,
     waits: usize,
 }
 
@@ -44,7 +46,7 @@ impl Real {
     fn new() -> Self {
         Self {
             started: Instant::now(),
-            stop_after: None,
+            stop_after_waits: None,
             waits: 0,
         }
     }
@@ -52,13 +54,15 @@ impl Real {
 
 impl Host for Real {
     fn now(&mut self) -> HostTime {
+        // Ici aussi : la boucle lit l'heure même si elle ne demande plus l'arrêt.
+        assert!(self.started.elapsed() < LIMIT, "le mode texte ne finit pas");
         HostTime::new(wall_time(), boot_time())
     }
 
     fn stop_requested(&mut self) -> bool {
         assert!(self.started.elapsed() < LIMIT, "le mode texte ne finit pas");
-        self.stop_after
-            .is_some_and(|after| self.started.elapsed() >= after)
+        self.stop_after_waits
+            .is_some_and(|after| self.waits >= after)
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -168,13 +172,14 @@ fn ready_comes_first_and_bad_lines_are_answered_without_stopping() {
     input.extend(write_line("good", "obs/pos/a", "ici").bytes());
     input.extend(br#"{"v":1"#);
     let out = Out::default();
-    let (ran, _) = serve(
+    let (ran, said) = serve(
         MemStore::new(),
         Cursor::new(input),
         out.clone(),
         &mut Real::new(),
     );
     ran.expect("arrêt propre");
+    assert!(!said.contains("sortie standard non lue"), "{said}");
     let lines = out.lines();
     assert!(lines[0].contains(r#""type":"ready""#), "{lines:?}");
     // Le nœud publie aussi sa propre écriture, après la réponse.
@@ -302,7 +307,8 @@ fn a_closed_output_stops_the_node_cleanly_while_the_input_stays_open() {
 fn a_stop_request_ends_the_text_mode_while_the_input_stays_open() {
     let (input, program) = UnixStream::pair().expect("tube");
     let mut host = Real::new();
-    host.stop_after = Some(Duration::from_millis(100));
+    // Une boucle inactive attend : sans attente, l'arrêt ne vient jamais.
+    host.stop_after_waits = Some(5);
     let out = Out::default();
     let (ran, said) = serve(MemStore::new(), input, out.clone(), &mut host);
     ran.expect("arrêt propre");
@@ -340,4 +346,5 @@ fn every_request_has_its_storage_reply_written_before_a_storage_failure_returns(
     let (ran, _) = serve(store, Cursor::new(input), out.clone(), &mut Real::new());
     assert!(matches!(ran, Err(RunError::Storage { .. })), "{ran:?}");
     assert_eq!(out.count(r#""reason":"storage""#), 3, "{:?}", out.lines());
+    assert_eq!(out.count("stockage en échec, nœud arrêté"), 3);
 }
