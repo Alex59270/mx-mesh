@@ -10,9 +10,10 @@
 > d'un crate de mx que vous assemblez vous-même : `UdpTransport` (`mx-transport-udp`, une socket par
 > lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
 > chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
-> part, que l'hôte assemble. Le mode de chiffrement `noise` n'est pas encore employable par la
-> façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
-> fonctionnalités Cargo du §2 ne sont pas encore livrés.
+> part, que l'hôte assemble. Le mode de chiffrement `noise` s'emploie avec la façade `matrix` par
+> `NodeBuilder::session_transport` (§9), **et une révocation ne ferme pas encore le lien du voisin
+> révoqué** ; `mx-node` ne l'offre pas encore (`#676`). Le mode B et les fonctionnalités Cargo du §2
+> ne sont pas encore livrés.
 
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
@@ -1699,14 +1700,23 @@ M-1).
 2. **Le lien interne compte aussi ce qu'il perd** dans `released`
    (`PacedTransport::released` : « toute trame remise à `send` doit finir par être comptée »).
 
-**Avec la façade `matrix`**, `LinkUp` part au premier `step`, avant toute session de lien, et un
-remplacement ne se relaie pas au moteur, que `Node` n'expose pas : la règle 1 n'y est pas
-applicable, et l'emploi de `noise` par la façade est suivi par `#676`. L'hôte peut tout de même
-appeler `poll` et `poll_event` en confiant au nœud un type à lui qui partage le lien
-(`Rc<RefCell<…>>`), et il doit retirer les événements, sinon le lien ne lit plus rien. Cela ne
-règle ni le `LinkUp` anticipé ni les remplacements. Pour le crédit seul, `poll_released` de
-`NoiseLink` annonce aussi les octets d'avant un remplacement : la façade, qui ne le relaie pas, ne
-reste pas bloquée.
+**Avec la façade `matrix`**, donnez le lien à `NodeBuilder::session_transport`. Le nœud le mène à
+chaque `step` et relaie lui-même à son moteur les événements du tableau plus bas : les quatre points
+de la boucle qui suit ne sont alors pas à votre charge. Le lien d'un voisin n'est ouvert dans le
+moteur que quand sa session de lien l'est ; ce qui est écrit avant part à l'ouverture.
+
+- **Une révocation ne ferme pas encore le lien** : la session de lien du voisin révoqué reste
+  ouverte (`#473`).
+- **Un lien à session donné à `NodeBuilder::transport` n'est jamais mené** : il ne s'ouvre pas, et
+  le moteur, qui le croit ouvert, se voit refuser ses envois (`Notice::SendFailed`).
+- **Réveils** : tant qu'un voisin n'est pas ouvert, `next_deadline` demande un `step` au plus
+  500 ms après le dernier, soit deux réveils par seconde tant qu'un voisin est absent. Lien ouvert,
+  elle ne demande rien pour la poignée de main : le renvoi d'une demande de renouvellement perdue
+  peut attendre la période de réconciliation (30 s), l'ancienne session servant encore. Comme
+  toujours, appelez aussi `step` à l'arrivée d'une trame.
+- Si le lien ne peut pas mener ses sessions, faute d'aléa par exemple, le nœud continue et le
+  signale par `Notice::SessionPollFailed`.
+- `mx-node` n'offre pas encore le mode `noise`.
 
 À chaque tour de boucle :
 

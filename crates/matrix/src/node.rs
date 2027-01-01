@@ -7,14 +7,18 @@ use mx_engine::{
     Ingestion, LinkId, Output, ReleasedBytes, Uncommitted, DEFAULT_SYNC_PERIOD,
 };
 use mx_ports::{
-    Adapter, Destination, Frame, LocalWrite, ReconcileError, Store, StoreError, Transport,
-    TransportError,
+    Adapter, Destination, Frame, LinkChange, LocalWrite, ReconcileError, Store, StoreError,
+    Transport, TransportError,
 };
 use mx_store_mem::MemStore;
 
 use crate::builder::NeighborSetting;
 
 mod metrics;
+mod session;
+
+pub(crate) use session::Session;
+use session::{SESSION_READS_PER_STEP, SESSION_WAKE};
 
 pub(crate) type NodeEngine<S> = Engine<S, Ed25519Signer>;
 
@@ -86,6 +90,10 @@ pub enum Notice {
     },
     /// Trame que le transport n'a pas prise. Elle n'est pas remise en file par le nœud.
     SendFailed { to: NodeId, error: TransportError },
+    /// Le lien à session n'a pas pu mener ses sessions, faute d'aléa par exemple : le nœud
+    /// continue et réessaie à chaque pas. Rendu à l'entrée en panne, puis de nouveau seulement
+    /// après un succès ou si le texte change.
+    SessionPollFailed(String),
     /// Trame écartée : son émetteur n'est pas un voisin déclaré.
     UnknownPeer(NodeId),
     /// Opération de registre du journal ignorée au démarrage : un enrôlement, un octroi ou un
@@ -152,6 +160,8 @@ struct Neighbor {
     restored: bool,
     /// Le moteur borne les octets en vol vers ce voisin.
     credited: bool,
+    /// Le moteur a le lien de ce voisin, qui reçoit donc ses trames.
+    up: bool,
 }
 
 /// Nœud assemblé par [`NodeBuilder`](crate::NodeBuilder), piloté par la boucle de l'hôte : aucun
@@ -161,6 +171,9 @@ pub struct Node<A, T, S = MemStore> {
     engine: NodeEngine<S>,
     adapter: A,
     transport: T,
+    session: Option<Session<T>>,
+    /// La dernière panne du lien à session signalée, tant qu'aucun succès ne l'a suivie.
+    poll_failure: Option<String>,
     neighbors: Vec<Neighbor>,
     opened: bool,
     /// Le prochain `step` a de quoi faire tout de suite : une borne atteinte, ou une trame en file
@@ -213,6 +226,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         mut engine: NodeEngine<S>,
         adapter: A,
         transport: T,
+        session: Option<Session<T>>,
         neighbors: Vec<NeighborSetting>,
         frame_bytes: usize,
         notices: Vec<Notice>,
@@ -245,6 +259,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
                     parts: VecDeque::new(),
                     waiting: false,
                     restored: false,
+                    up: false,
                 }
             })
             .collect();
@@ -256,6 +271,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             engine,
             adapter,
             transport,
+            session,
+            poll_failure: None,
             neighbors,
             opened: false,
             backlog: false,
@@ -283,6 +300,12 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
     /// plus 64 écritures de l'adaptateur, au plus 1 024 trames lues du transport, au plus 128 trames
     /// données au moteur (256 quand une file pleine allait en jeter), et les échéances. Les
     /// publications vont à l'adaptateur, les trames au transport.
+    ///
+    /// Avec un [`NodeBuilder::session_transport`](crate::NodeBuilder::session_transport), le lien
+    /// d'un voisin n'est ouvert dans le moteur que quand sa session l'est, et se ferme avec elle :
+    /// la file de ses trames est alors vidée, comme à son remplacement. Le premier appel mène les
+    /// sessions avant de lire ; les suivants lisent, au plus 32 fois, événements compris, puis les
+    /// mènent.
     ///
     /// Chaque trame lue est rangée dans la file de son voisin, et les files sont données au moteur
     /// à tour de rôle, chacune dans son ordre d'arrivée. Quand le moteur diffère une trame, la
@@ -356,11 +379,20 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 
     /// Ce que [`step`](Self::step) donne au moteur ; les actions restent dans `held`.
     fn run_turn(&mut self, now: HostTime) -> Result<(), NodeError> {
-        if !self.opened {
-            let links: Vec<LinkId> = self.neighbors.iter().map(|n| n.link).collect();
-            for link in links {
-                self.handle(Event::LinkUp { link, now })
-                    .map_err(|error| self.fail(error))?;
+        let first = !self.opened;
+        if first {
+            if let Some(session) = self.session {
+                self.poll_session(session, now);
+            }
+            for at in 0..self.neighbors.len() {
+                // Un lien à session déjà ouvert n'annoncera plus son ouverture.
+                let open = match (self.session, self.neighbors.get(at)) {
+                    (Some(session), Some(n)) => (session.is_up)(&self.transport, &n.id),
+                    _ => true,
+                };
+                if open {
+                    self.link_up(at, now)?;
+                }
             }
             self.opened = true;
         }
@@ -382,15 +414,18 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             writes += 1;
             self.local_write(write, now)?;
         }
-        let mut reads = 0;
-        let (mut served, mut overflowed) = (0, 0);
-        while reads < READS_PER_STEP {
-            let Some((peer, frame)) = self.transport.poll_recv() else {
-                break;
-            };
-            reads += 1;
-            self.enqueue(peer, frame, &mut overflowed, now)?;
-        }
+        let mut served = 0;
+        let unread = match self.session {
+            None => self.read(now)?,
+            Some(session) => {
+                let unread = self.read_session(session, now)?;
+                if !first {
+                    self.poll_session(session, now);
+                    self.session_events(session, now)?;
+                }
+                unread
+            }
+        };
         self.serve(&mut served, now)?;
         self.handle(Event::Tick { now })
             .map_err(|error| self.fail(error))?;
@@ -398,9 +433,118 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
         self.serve(&mut served, now)?;
         self.backlog = releases == RELEASES_PER_STEP
             || writes == WRITES_PER_STEP
-            || reads == READS_PER_STEP
+            || unread
             || self.ready().is_some();
         Ok(())
+    }
+
+    /// Range les trames du transport. Rend vrai s'il en reste peut-être.
+    fn read(&mut self, now: HostTime) -> Result<bool, NodeError> {
+        let (mut reads, mut overflowed) = (0, 0);
+        while reads < READS_PER_STEP {
+            let Some((peer, frame)) = self.transport.poll_recv() else {
+                return Ok(false);
+            };
+            reads += 1;
+            self.enqueue(peer, frame, &mut overflowed, now)?;
+        }
+        Ok(true)
+    }
+
+    /// Comme [`read`](Self::read), chaque événement relayé avant la trame qui le suit.
+    fn read_session(&mut self, session: Session<T>, now: HostTime) -> Result<bool, NodeError> {
+        let mut overflowed = 0;
+        for _ in 0..SESSION_READS_PER_STEP {
+            if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
+                self.link_changed(peer, change, now)?;
+            } else if let Some((peer, frame)) = self.transport.poll_recv() {
+                self.enqueue(peer, frame, &mut overflowed, now)?;
+            } else if let Some((peer, change)) = (session.poll_event)(&mut self.transport) {
+                // La lecture s'est arrêtée à cet événement.
+                self.link_changed(peer, change, now)?;
+            } else if !(session.more_to_read)(&self.transport) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn poll_session(&mut self, session: Session<T>, now: HostTime) {
+        match (session.poll)(&mut self.transport, now.monotonic) {
+            Ok(()) => self.poll_failure = None,
+            Err(error) => {
+                if self.poll_failure.as_ref() != Some(&error) {
+                    self.notices.push(Notice::SessionPollFailed(error.clone()));
+                    self.poll_failure = Some(error);
+                }
+            }
+        }
+    }
+
+    /// Les événements que `poll` a laissés.
+    fn session_events(&mut self, session: Session<T>, now: HostTime) -> Result<(), NodeError> {
+        for _ in 0..SESSION_READS_PER_STEP {
+            let Some((peer, change)) = (session.poll_event)(&mut self.transport) else {
+                break;
+            };
+            self.link_changed(peer, change, now)?;
+        }
+        Ok(())
+    }
+
+    fn link_changed(
+        &mut self,
+        peer: NodeId,
+        change: LinkChange,
+        now: HostTime,
+    ) -> Result<(), NodeError> {
+        let Some(at) = self.neighbors.iter().position(|n| n.id == peer) else {
+            return Ok(());
+        };
+        match change {
+            LinkChange::Opened => self.link_up(at, now),
+            LinkChange::Replaced => {
+                self.link_down(at)?;
+                self.link_up(at, now)
+            }
+            LinkChange::Closed => self.link_down(at),
+            LinkChange::Renewed => {
+                let Some(link) = self.neighbors.get(at).map(|n| n.link) else {
+                    return Ok(());
+                };
+                self.handle(Event::LinkRestored { link, now })
+                    .map_err(|error| self.fail(error))
+            }
+        }
+    }
+
+    fn link_up(&mut self, at: usize, now: HostTime) -> Result<(), NodeError> {
+        let Some(neighbor) = self.neighbors.get_mut(at) else {
+            return Ok(());
+        };
+        neighbor.up = true;
+        let link = neighbor.link;
+        self.handle(Event::LinkUp { link, now })
+            .map_err(|error| self.fail(error))
+    }
+
+    /// Ferme le lien dans le moteur et jette ce qui restait de la session de lien, reçu ou à
+    /// émettre.
+    fn link_down(&mut self, at: usize) -> Result<(), NodeError> {
+        let Some(neighbor) = self.neighbors.get_mut(at) else {
+            return Ok(());
+        };
+        neighbor.up = false;
+        neighbor.queue.clear();
+        neighbor.bytes = 0;
+        neighbor.parts.clear();
+        neighbor.waiting = false;
+        neighbor.restored = false;
+        let link = neighbor.link;
+        self.held
+            .retain(|action| !matches!(action, Action::Send { to, .. } if *to == link));
+        self.handle(Event::LinkDown { link })
+            .map_err(|error| self.fail(error))
     }
 
     /// Rend au moteur le crédit des octets que le transport dit écoulés. Sans crédit sur un
@@ -534,7 +678,8 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 
     /// Instant, sur l'horloge murale de l'hôte, où rappeler [`step`](Self::step) au plus tard ;
     /// `0` pour tout de suite. Avec des voisins, au plus une période de réconciliation après le
-    /// dernier appel. Tant qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard
+    /// dernier appel, et au plus 500 ms tant que la session de lien de l'un d'eux n'est
+    /// pas ouverte. Tant qu'une `obs`, ou le retrait d'une `obs`, n'est pas validé, au plus tard
     /// 30 s après l'appel qui a fait le plus ancien ; cette durée se compte au temps monotone et
     /// s'annonce depuis l'heure murale du dernier appel. `None` après l'arrêt, ou quand rien
     /// n'attend sur un nœud sans voisin.
@@ -564,7 +709,12 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             let left = OBS_COMMIT_DELAY.0.saturating_sub(age);
             UnixMillis(last.unix.0.saturating_add(left))
         });
-        [self.engine.next_deadline(), sync, obs]
+        let closed = self.neighbors.iter().any(|n| !n.up);
+        let wake = self
+            .last
+            .filter(|_| closed)
+            .map(|last| UnixMillis(last.unix.0.saturating_add(SESSION_WAKE.0)));
+        [self.engine.next_deadline(), sync, obs, wake]
             .into_iter()
             .flatten()
             .min()
@@ -627,7 +777,7 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
             return Ok(());
         };
         let size = frame.bytes.len();
-        if size > cap {
+        if size > cap || self.neighbors.get(at).is_some_and(|n| !n.up) {
             return Ok(());
         }
         if let Some(neighbor) = self.neighbors.get_mut(at) {
@@ -827,6 +977,75 @@ impl<A: Adapter, T: Transport, S: Store> Node<A, T, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Transport muet, pour un nœud dont l'essai règle lui-même le voisin.
+    struct Mute;
+
+    impl Transport for Mute {
+        fn send(&mut self, _to: &Destination, _frame: Frame) -> Result<(), TransportError> {
+            Ok(())
+        }
+
+        fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
+            None
+        }
+    }
+
+    impl Adapter for Mute {
+        fn poll_write(&mut self) -> Option<LocalWrite> {
+            None
+        }
+
+        fn publish(&mut self, _update: mx_ports::EntityUpdate) {}
+    }
+
+    #[test]
+    fn a_closed_link_empties_what_the_neighbor_had_waiting_and_takes_no_more_frames() {
+        let peer = NodeId([9; 32]);
+        let signer = Ed25519Signer::from_seed([1; 32]);
+        let admin = Ed25519Signer::from_seed([2; 32]);
+        let registry = mx_registry::Registry::new("t1", [mx_ports::Signer::public_key(&admin)])
+            .expect("registre");
+        let engine = Engine::new(
+            MemStore::new(),
+            signer,
+            registry,
+            mx_engine::EngineConfig::class_0(),
+            mx_custody::StaticPolicy::unsecured(),
+        );
+        let setting = NeighborSetting {
+            id: peer,
+            flash_relay: false,
+            auto_restore: false,
+            budget: None,
+            credit: None,
+        };
+        let mut node = Node::new(engine, Mute, Mute, None, vec![setting], 500, Vec::new());
+        let now = HostTime::new(UnixMillis(1_000), Millis(0));
+        node.step(now).expect("pas");
+        let frame = || Frame { bytes: vec![0; 4] };
+        let mut overflowed = 0;
+        node.enqueue(peer, frame(), &mut overflowed, now)
+            .expect("trame");
+        let neighbor = &mut node.neighbors[0];
+        neighbor.parts.push_back(frame());
+        (neighbor.waiting, neighbor.restored) = (true, true);
+        node.held.push(Action::Send {
+            to: LinkId(0),
+            frame: frame(),
+        });
+
+        node.link_changed(peer, LinkChange::Closed, now)
+            .expect("fermeture");
+        node.enqueue(peer, frame(), &mut overflowed, now)
+            .expect("trame");
+
+        let neighbor = &node.neighbors[0];
+        assert_eq!((neighbor.queue.len(), neighbor.bytes), (0, 0));
+        assert!(neighbor.parts.is_empty() && !neighbor.waiting && !neighbor.restored);
+        assert!(!neighbor.up);
+        assert!(node.held.is_empty(), "{:?}", node.held);
+    }
 
     #[test]
     fn publications_examine_no_more_notices_than_the_retractions_they_cancel() {

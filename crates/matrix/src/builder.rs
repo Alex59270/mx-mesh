@@ -5,13 +5,15 @@ use std::path::PathBuf;
 use mx_core::{NodeId, OpId};
 use mx_custody::StaticPolicy;
 use mx_engine::Engine;
-use mx_ports::{Adapter, Destination, Frame, LocalWrite, Store, StoreError, Transport};
+use mx_ports::{
+    Adapter, Destination, Frame, LocalWrite, SessionTransport, Store, StoreError, Transport,
+};
 use mx_registry::{Registry, RegistryError, RESERVED_CELL};
 use mx_store_mem::MemStore;
 
 use crate::config::FRAME_BYTES;
 use crate::identity;
-use crate::node::{Node, Notice};
+use crate::node::{Node, Notice, Session};
 use crate::{FrameBudget, NodeConfig};
 
 /// Place d'un composant obligatoire que [`NodeBuilder`] n'a pas encore reçu. Aucune valeur de ce
@@ -115,6 +117,8 @@ pub struct NodeBuilder<A = Missing, T = Missing, S = MemStore> {
     config: NodeConfig,
     adapter: Option<A>,
     transport: Option<T>,
+    /// Présente quand le transport a été donné par [`NodeBuilder::session_transport`].
+    session: Option<Session<T>>,
     store: S,
     registry: Option<Registry>,
     /// Voisins dans l'ordre des déclarations, avec la nature de leur lien quand elle est dite.
@@ -142,6 +146,7 @@ impl NodeBuilder {
             config,
             adapter: None,
             transport: None,
+            session: None,
             store: MemStore::new(),
             registry: None,
             neighbors: Vec::new(),
@@ -160,6 +165,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             config: self.config,
             adapter: Some(adapter),
             transport: self.transport,
+            session: self.session,
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
@@ -171,12 +177,16 @@ impl<A, T, S> NodeBuilder<A, T, S> {
 
     /// Transport de l'intégrateur. Il doit porter vers chaque voisin des trames du budget de ce
     /// voisin : celui de [`NodeBuilder::frame_budget`], sinon `transport.frame_bytes`.
+    ///
+    /// Un [`SessionTransport`] donné ici est traité comme un autre : ses sessions ne sont jamais
+    /// menées, et son lien ne s'ouvre pas. Voir [`session_transport`](Self::session_transport).
     #[must_use]
     pub fn transport<T2: Transport>(self, transport: T2) -> NodeBuilder<A, T2, S> {
         NodeBuilder {
             config: self.config,
             adapter: self.adapter,
             transport: Some(transport),
+            session: None,
             store: self.store,
             registry: self.registry,
             neighbors: self.neighbors,
@@ -184,6 +194,17 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             frame_budgets: self.frame_budgets,
             link_credits: self.link_credits,
         }
+    }
+
+    /// Transport dont les trames passent sous une session de lien, comme le lien du mode `noise`,
+    /// à la place de [`transport`](Self::transport), dont il suit les règles. Le nœud mène les
+    /// sessions à chaque [`Node::step`], et n'ouvre le lien d'un voisin dans son moteur que quand
+    /// sa session est ouverte. Le dernier des deux appels l'emporte.
+    #[must_use]
+    pub fn session_transport<T2: SessionTransport>(self, transport: T2) -> NodeBuilder<A, T2, S> {
+        let mut builder = self.transport(transport);
+        builder.session = Some(Session::new());
+        builder
     }
 
     /// Journal à la place du journal en mémoire. [`build`](Self::build) rejoue dans le registre
@@ -196,6 +217,7 @@ impl<A, T, S> NodeBuilder<A, T, S> {
             config: self.config,
             adapter: self.adapter,
             transport: self.transport,
+            session: self.session,
             store,
             registry: self.registry,
             neighbors: self.neighbors,
@@ -357,6 +379,7 @@ impl<A: Adapter, T: Transport, S: Store> NodeBuilder<A, T, S> {
             engine,
             adapter,
             transport,
+            self.session,
             neighbors,
             frame_bytes,
             notices,
