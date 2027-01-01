@@ -10,6 +10,7 @@ use matrix::mx_core::{Millis, NodeId, UnixMillis};
 use matrix::ports::{Store, StoreError, Transport, TransportError};
 use matrix::{Action, ClockFault, EngineError, HostTime, NodeError, Notice};
 
+use crate::headroom::Headroom;
 use crate::hex::encode;
 use crate::status::Status;
 use crate::Assembled;
@@ -223,6 +224,27 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
     status: &mut Status<'_>,
     report: &mut dyn Write,
 ) -> Result<(), RunError> {
+    run_with_headroom(assembled, stop_client, paths, host, status, None, report)
+}
+
+/// Comme [`run`], et écrit dans `report` les avis de `headroom`, s'il est donné : au démarrage puis
+/// pendant la boucle, avant que le disque ou la mémoire manquent. Ils ne refusent, n'effacent et ne
+/// retardent rien.
+///
+/// `Ok` ne dit pas que la machine avait assez de place ou de mémoire.
+///
+/// # Errors
+///
+/// Ceux de [`run`].
+pub fn run_with_headroom<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+    assembled: &mut Assembled<T, S, C>,
+    stop_client: impl FnOnce(),
+    paths: &Paths<'_>,
+    host: &mut impl Host,
+    status: &mut Status<'_>,
+    mut headroom: Option<&mut Headroom<'_, S>>,
+    report: &mut dyn Write,
+) -> Result<(), RunError> {
     let Assembled { node, output, .. } = assembled;
     let mut repeats = Repeats::default();
     let apply = |notices: Vec<Notice>,
@@ -248,7 +270,14 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
             error,
         }
     };
-    status.say(host.now().monotonic, report);
+    let mut watch = |now, store: &S, report: &mut dyn Write| {
+        if let Some(headroom) = headroom.as_deref_mut() {
+            headroom.say(now, paths.journal, store, report);
+        }
+    };
+    let now = host.now().monotonic;
+    status.say(now, report);
+    watch(now, node.store(), report);
     while !host.stop_requested() {
         let now = host.now();
         let pause = match node.step(now) {
@@ -276,6 +305,7 @@ pub fn run<T: Transport, S: Store, C: Fn() -> UnixMillis>(
             }
         };
         status.say(now.monotonic, report);
+        watch(now.monotonic, node.store(), report);
         if let Some(duration) = pause {
             host.wait(duration);
         }

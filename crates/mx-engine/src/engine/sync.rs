@@ -81,6 +81,8 @@ struct Awaiting {
     floor: Option<Priority>,
     sent: Option<UnixMillis>,
     resends: u8,
+    // Une opération `Flash` est entrée au journal depuis la construction de la requête.
+    outdated: bool,
 }
 
 impl Awaiting {
@@ -113,6 +115,9 @@ struct LinkSync {
     delay: Millis,
     round_trip: Option<u64>,
     echo: Option<Echo>,
+    // Session ouverte à la place d'une requête devenue vieille d'une alerte : la remplacer à son
+    // tour, sur un lien long, l'empêcherait d'aboutir tant que des alertes circulent.
+    renewed: bool,
 }
 
 /// Les débits de réconciliation d'un lien : chaque rafale se remplit entièrement en `refill` au plus,
@@ -285,7 +290,17 @@ impl SyncSchedule {
                 floor,
                 sent: None,
                 resends: 0,
+                outdated: false,
             });
+        }
+    }
+
+    /// Note qu'aucune des requêtes en attente ne dit plus toutes les opérations `Flash` du nœud.
+    pub(super) fn outdate_requests(&mut self) {
+        for sync in self.links.values_mut() {
+            if let Some(awaiting) = sync.awaiting.as_mut() {
+                awaiting.outdated = true;
+            }
         }
     }
 
@@ -415,6 +430,7 @@ impl SyncSchedule {
                 delay,
                 round_trip,
                 echo: None,
+                renewed: false,
             },
         );
     }
@@ -489,7 +505,7 @@ impl SyncSchedule {
 
     /// Rend l'ensemble pris par [`Self::take_cut`], limité à `MAX_CUT_PER_WINDOW` identifiants.
     fn keep_cut(&mut self, link: LinkId, skipped: BTreeSet<OpId>) {
-        let kept: BTreeSet<OpId> = skipped.into_iter().take(MAX_CUT_PER_WINDOW).collect();
+        let kept = mx_core::ordered::set(skipped.into_iter().take(MAX_CUT_PER_WINDOW));
         self.cut.insert(link, kept);
     }
 
@@ -607,7 +623,9 @@ impl<
     /// deux relances ferait sinon remplacer chaque requête avant sa réponse. Elle n'est pas
     /// renvoyée si elle est partie après la réception qui demande la relance, dans une session à
     /// laquelle le voisin a déjà répondu : sa réponse est attendue, le renvoi à l'échéance couvre
-    /// sa perte.
+    /// sa perte. Une requête partie est en revanche remplacée, renvois épuisés ou non, si une
+    /// opération `Flash` est entrée au journal depuis sa construction, sauf dans une session
+    /// qu'un tel remplacement a ouverte.
     pub(super) fn reopen_sync(
         &mut self,
         link: LinkId,
@@ -616,9 +634,10 @@ impl<
     ) -> Result<(), EngineError> {
         let sync = self.syncs.links.get_mut(&link);
         let heard = sync.as_ref().is_some_and(|sync| sync.heard);
+        let renewed = sync.as_ref().is_some_and(|sync| sync.renewed);
         match (sync.and_then(|sync| sync.awaiting.as_mut()), demand) {
             (Some(awaiting), _) if awaiting.sent.is_none() => Ok(()),
-            (Some(awaiting), Demand::Reception { returned }) => {
+            (Some(awaiting), Demand::Reception { returned }) if renewed || !awaiting.outdated => {
                 let sent_since_the_return = returned
                     .zip(awaiting.sent)
                     .is_some_and(|(returned, sent)| sent > returned);
@@ -628,7 +647,14 @@ impl<
                 let (request, floor) = awaiting.resend();
                 self.queue_sync(link, &request, floor)
             }
-            _ => self.open_sync(link, now),
+            (awaiting, demand) => {
+                let renewal = awaiting.is_some() && matches!(demand, Demand::Reception { .. });
+                self.open_sync(link, now)?;
+                if let Some(sync) = self.syncs.links.get_mut(&link).filter(|_| renewal) {
+                    sync.renewed = true;
+                }
+                Ok(())
+            }
         }
     }
 

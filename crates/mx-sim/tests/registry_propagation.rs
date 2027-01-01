@@ -177,6 +177,38 @@ fn an_ordinary_state_lost_the_same_way_is_repaired() {
     assert_eq!(sim.published_state(B, &entity()), Some(&[7][..]));
 }
 
+/// La feuille `A`, qui administre, et son voisin `B` : `A` révoque pendant une coupure.
+fn check_a_revocation_written_by_a_leaf_during_a_cut_arrives(loss: u16) {
+    let mut config = EngineConfig::default();
+    config.leaf = true;
+    for seed in 1..=30 {
+        let setup = SimulationSetup::new(seed, 4, 1)
+            .with_fail_closed(false)
+            .with_node_engine_config(A, config);
+        let mut sim = Simulation::from_setup(setup)
+            .expect("simulation")
+            .with_periodic_reconciliation();
+        sim.connect(A, B, link(loss)).expect("lien");
+        sim.run_until(at(WRITE_AT)).expect("amorçage");
+        sim.disconnect(A, B).expect("coupure");
+        revoke_victim(&mut sim);
+        sim.reconnect(A, B, link(loss)).expect("retour");
+        sim.run_until(at(WRITE_AT + 20 * PERIOD))
+            .expect("20 périodes");
+        assert!(knows(&sim, B), "graine {seed}, pertes {loss} pour mille");
+    }
+}
+
+#[test]
+fn a_leafs_revocation_survives_a_cut_without_loss() {
+    check_a_revocation_written_by_a_leaf_during_a_cut_arrives(0);
+}
+
+#[test]
+fn a_leafs_revocation_survives_a_cut_with_ten_percent_loss() {
+    check_a_revocation_written_by_a_leaf_during_a_cut_arrives(100);
+}
+
 #[test]
 fn on_a_full_mesh_the_relay_stops_after_a_bounded_number_of_copies() {
     let mut sim = Simulation::from_setup(SimulationSetup::new(7, 5, 1).with_fail_closed(false))

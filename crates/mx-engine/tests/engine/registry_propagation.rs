@@ -521,13 +521,26 @@ fn a_replayed_registry_operation_does_not_end_the_spacing() {
 }
 
 #[test]
-fn a_leaf_answers_a_different_fingerprint_but_never_sends_the_registry() {
+fn a_leaf_answers_a_different_fingerprint_and_sends_the_registry() {
     let (mut engine, _) = holding_an_operation(|config| config.leaf = true);
 
     let output = hear(&mut engine, FROM, &foreign_fingerprint(1), at(0));
 
     assert_eq!(fingerprints_to(&output), [FROM]);
-    assert!(carried_to(&engine, &output, &enrolment()).is_empty());
+    assert_eq!(carried_to(&engine, &output, &enrolment()), [FROM]);
+}
+
+#[test]
+fn a_lasting_divergence_spaces_a_leafs_sends_like_a_full_nodes() {
+    for leaf in [false, true] {
+        let (mut engine, _) = holding_an_operation(|config| config.leaf = leaf);
+
+        assert_eq!(
+            resends_at(&mut engine, 1, 0..=40),
+            [0, 1, 2, 4, 8, 16],
+            "feuille : {leaf}"
+        );
+    }
 }
 
 #[test]
@@ -658,7 +671,7 @@ fn a_periodic_fingerprint_releases_a_neighbour_that_never_heard_the_link_up_one(
 proptest! {
     /// Les envois de `_mx` sont séparés d'une période au moins. Une `05` suit la précédente d'une
     /// période au moins, ou part avec un envoi accordé, une au plus par envoi. Une feuille parle
-    /// aux mêmes instants et n'envoie rien.
+    /// et envoie aux mêmes instants.
     #[test]
     fn a_link_gets_one_registry_send_per_period_and_an_extra_fingerprint_only_with_a_send(
         events in proptest::collection::vec((0..2 * PERIOD, 0..3_u8), 1..60),
@@ -682,7 +695,7 @@ proptest! {
             });
             prop_assert!(full.0 <= 1, "deux `05` dans la même sortie");
             prop_assert_eq!(full.0, leaf.0, "la feuille parle aux mêmes instants");
-            prop_assert!(!leaf.1, "la feuille n'envoie pas `_mx`");
+            prop_assert_eq!(full.1, leaf.1, "la feuille envoie aux mêmes instants");
             if full.1 {
                 prop_assert!(sent.is_none_or(|last| now - last >= PERIOD), "envois rapprochés");
                 sent = Some(now);
@@ -1124,7 +1137,7 @@ fn a_fingerprint_granting_a_registry_send_is_answered_even_after_a_periodic_one(
 
         assert_eq!(fingerprints_to(&output), [FROM], "B leaf : {leaf}");
         let carried = carried_to(&engine, &output, &enrolment());
-        assert_eq!(carried.is_empty(), leaf, "B leaf : {leaf}");
+        assert_eq!(carried, [FROM], "B leaf : {leaf}");
 
         let again = hear(&mut engine, FROM, &foreign_fingerprint(1), at(PERIOD + 2));
         assert!(fingerprints_to(&again).is_empty(), "un seul par envoi");

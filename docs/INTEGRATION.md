@@ -248,6 +248,7 @@ rustflags = [
 | `parents_retry_limit` | 8 | 3 |
 | `parents_failover_after` | 3 | 3 |
 | `leaf` | `false` | `true` |
+| places de l'antichambre (fixées par `leaf`) | 96 | 12 |
 | `max_heads_per_author` | 16 | 8 |
 | `sync_period` | 30 s | 120 s |
 | `sync_period_max` | 1 h | 1 h |
@@ -375,7 +376,8 @@ rustflags = [
   `link_restored` (§7).
   `Engine::set_link_auto_restore` l'ajoute à la réception sur un lien donné (lien IP ; coupée par
   défaut) : après un silence du voisin adapté à son rythme, et en renvoyant la requête restée sans
-  réponse au lieu d'en ouvrir une autre. La façade le règle par la nature du lien (§7).
+  réponse au lieu d'en ouvrir une autre, sauf si une alerte `Flash` a été écrite ou
+  reçue depuis. La façade le règle par la nature du lien (§7).
 - **Réconciliation (`mx-sync`)** : à l'ouverture d'un lien, une fois l'amorçage `_mx` terminé et
   le voisin connu, le moteur ouvre une réconciliation `Flash` puis `Immediate`/`Routine` et émet
   ses messages (`06`) par l'ordonnanceur du lien. Il en ouvre une nouvelle toutes les
@@ -418,14 +420,19 @@ rustflags = [
   `Engine::with_reconciler` remplace `RangeReconciler` (par exemple par `NaiveIds`, une ligne de
   base des mesures).
 - **Mode feuille (`leaf`)** : un nœud feuille n'émet ni accusé de garde ni réponse de relais
-  (réponse à une demande de parents ou de noms, relais d'opérations des autres, y compris l'envoi
-  de `_mx` à l'amorçage ou sur écart d'empreinte) pour les opérations des autres. Il continue
-  d'émettre ses propres écritures locales et son empreinte de registre, et de recevoir et
-  fusionner les opérations des autres. Le mode
+  (réponse à une demande de parents ou de noms, relais à la réception) pour les opérations des
+  autres. Il continue d'émettre ses propres écritures locales et son empreinte de registre, et de
+  recevoir et fusionner les opérations des autres. Le registre fait exception : à l'amorçage ou sur
+  écart d'empreinte, il envoie les opérations `_mx` stockées, celles des autres comprises, comme un
+  nœud complet (D-270). Le mode
   est actif par défaut en classe 0 (`EngineConfig::class_0().leaf == true`), désactivable en
   classe 0 et activable dans toute classe par `EngineConfig::leaf` (D-131, D-165). Un gardien
   déclaré en mode feuille (`Guardian::leaf`) ne compte pas dans la vérification de `k` à
-  l'assemblage et ne reçoit pas de réémission de garde.
+  l'assemblage et ne reçoit pas de réémission de garde. `leaf` fixe aussi les places de
+  l'antichambre, où les écritures retirées attendent leur rangement : 12 en mode feuille, 96 sinon,
+  quelle que soit la classe. En mode feuille, un seul voisin qui doit de longues chaînes retirées
+  sur plusieurs entités à la fois peut suffire : des écritures honnêtes peuvent ne jamais entrer au
+  journal (`docs/LIMITES.md` L-44).
 - `max_resolution_tries` ne peut qu'abaisser le plafond du protocole (0 et plus de 16 sont
   refusés à la construction) ; une trame compressée qui demande plus de combinaisons est
   refusée avec `TooManyCandidates`.
@@ -449,9 +456,10 @@ rustflags = [
 - **Fenêtre de valeur périmée (L-19)** : pendant l'attente, l'hôte garde la valeur déjà publiée
   d'une entité de l'auteur révoqué, qui peut contenir une écriture révoquée, au plus `ceil(N /
   budget)` `Tick` (N : entités de l'auteur ; 8, 32 et 125 `Tick` pour 64, 256 et 1 000 entités avec
-  le budget de 8). Aucune écriture révoquée n'est relayée ni répondue pendant ce temps. Un hôte qui
-  ne peut pas tolérer cette fenêtre fixe un budget plus grand, au prix d'un `Tick` plus long
-  (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
+  le budget de 8). Aucune écriture révoquée n'est relayée pendant ce temps ; un nœud qui n'est pas
+  une feuille peut encore en redonner une à un voisin de même registre qui la demande comme parent
+  d'une écriture valide (D-234). Un hôte qui ne peut pas tolérer cette fenêtre fixe un budget plus
+  grand, au prix d'un `Tick` plus long (0,8 ms sur l'hôte pour 8 entités de 20 opérations).
 
 Relances de parents (D-141) : réglées dans `EngineConfig` (`parents_retry_limit`, dont les
 valeurs sont ci-dessus, et `parents_retry_delay`, 1 000 ms avant la première relance dans les
@@ -1343,13 +1351,15 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   que sa réponse arrive. Mesuré en simulation, aller de 5 s, les deux côtés appelant chaque
   seconde : rien n'aboutit en 400 s, contre 30 s avec un appel de chaque côté. Un seul côté qui
   répète ralentit sans bloquer.
-- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269). Une
+- **Relance seule sur un lien IP** (`neighbor_over(voisin, LinkKind::Ip)`, D-260, D-269, D-271). Une
   opération que le nœud ne refuse pas, reçue de ce voisin après un silence d'au moins 3 s et d'au
   moins deux fois le plus grand de ses deux derniers écarts d'une seconde ou plus, fait ce que fait
   l'appel, sauf qu'une requête restée sans réponse est renvoyée (quatre fois au plus) et non
   remplacée. Quand la borne d'une relance par seconde a fait attendre celle-ci, une requête partie
   après la réception qui l'a demandée, dans une session à laquelle le voisin a déjà répondu, n'est
-  pas renvoyée : son échéance seule la renvoie. Un lien radio ou non déclaré n'a pas cette relance.
+  pas renvoyée : son échéance seule la renvoie. Dans les deux cas, si une alerte `Flash` a été
+  écrite ou reçue depuis que la requête a été faite, une session neuve la remplace (D-271), et n'est
+  pas remplacée à son tour. Un lien radio ou non déclaré n'a pas cette relance.
   Une trame qui ne peut pas encore être vérifiée, faute d'une référence (nom, parent) ou de son
   auteur, ne compte pas comme entendue.
   **Ce n'est pas toujours mieux que rien**, sur des essais simulés jetables :
@@ -1357,9 +1367,10 @@ node.link_restored(voisin)?;   // puis `step`, que `next_deadline` demande tout 
   - pour une seconde coupure proche de la première, la référence est encore l'écart de la
     première : la médiane du délai de reprise est plus longue que sans relance dans 10 cas sur 48
     (exemple : 6,0 s sans, 18,1 s avec, pour un maximum plus bas) ;
-  - la requête renvoyée est celle d'avant : une alerte `Flash` écrite après elle, pendant la
-    coupure, peut attendre l'échange périodique (simulé, coupure de 5 s : médiane 0,7 s, maximum
-    29,2 s ; de 20 s : 14,4 et 29,2 s ; jamais plus lent que sans relance) ;
+  - une alerte `Flash` peut encore attendre l'échange périodique : voisin muet ou lien radio (pas
+    de relance), alerte écrite alors que la requête est encore en file (si elle part ensuite,
+    la relance suivante la remplace), seconde alerte perdue pendant que la session ouverte pour la
+    première attend sa réponse, alerte perdue hors coupure ;
   - un voisin qui écrit toutes les 30 s en profite peu ;
   - pour une coupure unique, dans 4 cas sur 144, à 10 % de pertes, le délai médian de reprise est
     plus long que sans relance (chiffres dans `docs/RESULTATS.md`, `#670`) ;
@@ -1566,7 +1577,9 @@ deux fois compte deux fois.
   l'ancre de confiance, horizon de révocation ; D-026 à D-029). Le registre est écrit à la
   tranche 1 et branché dans le moteur aux tranches 3 à 5. Depuis la tranche 4, le moteur ne
   renvoie plus une écriture qu'un horizon connu invalide (réponses aux demandes de parents et de
-  noms, D-138). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
+  noms, D-138). Exception : une écriture `state` retirée est redonnée, sur demande seulement, à
+  un voisin de même registre, si une écriture servie en descend, et jamais par une feuille
+  (D-234). Une entité `obs` dont la dernière valeur est retirée **n'a plus de valeur**
   jusqu'à la prochaine `obs` admise, et l'hôte reçoit ce changement (D-028, D-138). Depuis la
   tranche 5b, le contrôle d'accès par préfixe (`AccessPolicy`) est branché en mode *fail-closed*
   (voir « Contrôle d'accès par préfixe » ci-dessous, D-174) : une clé enrôlée ne peut plus
@@ -1863,8 +1876,8 @@ restent `enabled: false` par défaut).
 - **Disque plein** : en marche, le nœud s'arrête (§7, « Panne du stockage »). Au démarrage,
   l'ouverture peut échouer par `RedbOpenError::Io` ou `Redb`, `is_damaged()` faux : rendez de la
   place, puis recommencez. Ne remettez pas le journal à zéro pour cela.
-- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et mx
-  n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
+- **À surveiller, avant que la mémoire ou le disque manque** : rien ne borne le journal, et la
+  brique n'avertit pas, ne refuse rien et ne purge rien (D-221, `docs/LIMITES.md` L-35). Lisez
   périodiquement :
   - le nombre d'opérations, `node.store().len()` (`RedbStore` comme `MemStore`) ;
   - la taille du fichier, `node.store().file_size()` (`RedbStore` seulement) : `redb` la fait
@@ -1881,6 +1894,14 @@ restent `enabled: false` par défaut).
   que rien ne réserve. Un palier pouvant doubler le fichier d'un coup, gardez libre au moins la
   taille actuelle du fichier. En mémoire, comptez 1,0 à 1,3 Ko par opération (1,4 Ko sur un journal
   de 11 000), et jusqu'à 1,5 Ko au pic de l'ouverture.
+
+  Le programme `mx-node` fait cette surveillance pour lui-même, sous Linux, au démarrage puis toutes
+  les 10 s, et écrit un avis sur sa sortie d'erreur sans rien refuser ni effacer : place libre sous
+  le plus grand de 64 Mio et de la taille du journal ; mémoire disponible sous le plus grand de 128
+  Mio et d'un dixième du total ; 1,5 Ko par opération au-delà de la moitié de la mémoire totale
+  (risque au redémarrage). Seuils **supposés**, à vérifier sur carte. L'avis ne voit ni une limite
+  de conteneur ou de service (cgroup), ni des inodes épuisés, ni une carte SD en fin de vie, ni une
+  montée plus rapide que 10 s (`crates/mx-node/README.md`, « Avant d'être plein »).
 - **Arrêt** : `node.shutdown()` termine les écritures en cours. Avec `redb`, un arrêt
   propre ne perd rien de ce qui a été écrit dans le journal ; avec `memory`, tout est perdu.
 - **Arrêt sur panne du stockage** (§7) : réparez le support, puis construisez un nouveau nœud.
@@ -2090,12 +2111,13 @@ Après une révocation, une écriture honnête placée derrière plus de 12 écr
 descend d'une écriture bloquée, est bloquée : le nœud ne la cite plus et ne la met plus en file
 d'envoi ; ce qui y était déjà peut partir. Le moteur rend `Action::WriteBlocked { entity, op,
 author }`, et la façade `matrix` le remet dans `Notice::Action`. L'avis revient une fois après
-chaque redémarrage.
+chaque redémarrage, même si l'écriture a déjà été refaite : vous pouvez le recevoir plusieurs fois.
+Ignorez celui d'un `op` que vous avez déjà traité.
 
-Quoi faire : si `author` est votre nœud, refaites l'écriture sur `entity`. Le nœud ne la refait pas
-lui-même. Dans un ensemble ou un dictionnaire, une suppression plus récente peut avoir effacé son
-ajout : relisez la valeur avant de refaire. Le programme `mx-node` n'écrit pas encore cet avis dans
-son journal.
+Quoi faire : si `author` est votre nœud, relisez la valeur de `entity`, registre (`lww`), ensemble
+ou dictionnaire. La valeur encore visible chez vous n'est pas forcément arrivée ailleurs : refaites
+l'écriture, sauf si elle a été remplacée ou supprimée depuis. Le nœud ne la refait pas lui-même.
+Le programme `mx-node` n'écrit pas encore cet avis dans son journal.
 
 ### Ce qu'elle ne fait pas
 
@@ -2110,5 +2132,6 @@ son journal.
 - **Elle n'efface rien ailleurs** : ce que le nœud révoqué a reçu reste chez lui, et un objet déjà
   publié vers TAK y reste jusqu'à son `stale` (§6).
 - Elle peut laisser une écriture honnête, posée sur une écriture retirée, hors d'atteinte d'un nœud
-  qui était coupé (`docs/LIMITES.md` L-32, `#521`). Elle peut aussi ne plus compter après un
+  qui était coupé (`docs/LIMITES.md` L-32, `#521`), et en mode feuille des écritures faites après
+  la révocation (L-44). Elle peut aussi ne plus compter après un
   changement d'ancre ou une remise à zéro du journal (L-33).

@@ -1,9 +1,12 @@
 //! Relance sur réception : un voisin qui se fait de nouveau entendre rouvre l'échange.
 
+use core::num::NonZeroUsize;
 use std::collections::VecDeque;
 
-use mx_core::{Millis, NodeId, Priority};
-use mx_engine::{encode_envelope_frame, Engine, Event, FrameBody, HostTime, LinkId, Output};
+use mx_core::{Hlc, Millis, NodeId, Operation, Priority};
+use mx_engine::{
+    encode_envelope_frame, Engine, Event, FrameBody, HostTime, LinkId, Output, ReleasedBytes,
+};
 use mx_ports::{AllowAll, Frame, LocalWrite, Signer, Store};
 use mx_store_mem::MemStore;
 
@@ -11,7 +14,9 @@ use crate::link_restored::{
     after, clock, deadline, engine, kinds, link_up, open, receive, restore, send, tick,
     tick_skewed, write, TestEngine, LINK, PEER_SEED,
 };
-use crate::support::{name, obs_at, registry_enrolling, sealed, signer, state_at, REFERENCE_HLC};
+use crate::support::{
+    name, obs_at, registry_enrolling, sealed, set, signer, state_at, REFERENCE_HLC,
+};
 
 const RESTORED: [&str; 2] = ["empreinte", "sync"];
 const NOTHING: [&str; 0] = [];
@@ -399,10 +404,22 @@ impl Delayed {
     }
 
     fn write(&mut self, side: usize, entity: &str, ms: u64, cut: bool) {
+        self.write_as(side, entity, Priority::Routine, vec![7; 40], ms, cut);
+    }
+
+    fn write_as(
+        &mut self,
+        side: usize,
+        entity: &str,
+        priority: Priority,
+        payload: Vec<u8>,
+        ms: u64,
+        cut: bool,
+    ) {
         let write = LocalWrite {
             entity: name(entity),
-            priority: Priority::Routine,
-            payload: vec![7; 40],
+            priority,
+            payload,
         };
         let now = after(ms);
         self.handle(side, Event::LocalWrite { write, now }, ms, cut);
@@ -516,12 +533,299 @@ fn alert_delay_after_a_cut(request_lost_in_the_cut: bool) -> u64 {
 }
 
 #[test]
-fn an_alert_written_after_the_lost_request_waits_for_the_periodic_exchange() {
-    // Limite acceptée : la requête renvoyée telle quelle ne dit rien de l'alerte.
-    let delay = alert_delay_after_a_cut(true);
-    assert!((20_000..30_000).contains(&delay), "{delay} ms");
-    let delay = alert_delay_after_a_cut(false);
-    assert!(delay < 2_000, "{delay} ms");
+fn an_alert_written_after_the_lost_request_does_not_wait_for_the_periodic_exchange() {
+    for request_lost in [true, false] {
+        let delay = alert_delay_after_a_cut(request_lost);
+        assert!(delay < 2_000, "{request_lost} : {delay} ms");
+    }
+}
+
+/// Trame d'une alerte `Flash` du voisin ; `n` distingue les opérations.
+fn alert(n: u64) -> Frame {
+    let op = Operation::new(
+        name("/t1/c42/obs/alert/p"),
+        Vec::new(),
+        Hlc::from_raw(REFERENCE_HLC + n),
+        signer(PEER_SEED).public_key(),
+        Priority::Flash,
+        vec![1],
+    )
+    .expect("obs sans parent");
+    encode_envelope_frame(&sealed(&op, PEER_SEED), 1_200).expect("tient")
+}
+
+fn write_alert(engine: &mut TestEngine, ms: u64) {
+    write(engine, "/t1/c42/obs/alert/mine", Priority::Flash, ms);
+}
+
+/// Les messages de réconciliation de `output`, seuls ou dans une trame composite.
+fn messages(output: &Output) -> Vec<mx_ports::SyncMessage> {
+    crate::link_restored::frames(output)
+        .iter()
+        .flat_map(
+            |frame| match mx_engine::decode_frame(frame).expect("trame") {
+                FrameBody::Composite(items) => items,
+                body => vec![body],
+            },
+        )
+        .filter_map(|body| match body {
+            FrameBody::Sync(message) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Vrai si `sent` est une seule requête, et pas celle de `old`.
+fn is_a_new_request(sent: &[Frame], old: &[Frame]) -> bool {
+    sent.len() == 1 && sent != old
+}
+
+#[test]
+fn an_alert_written_since_the_unanswered_request_replaces_it() {
+    let (mut engine, first) = unanswered();
+    write_alert(&mut engine, 1_000);
+    let sent = requests(&receive(&mut engine, op(0), 3_000));
+    assert!(is_a_new_request(&sent, &first), "{sent:?}");
+}
+
+#[test]
+fn an_alert_received_since_the_unanswered_request_replaces_it() {
+    let (mut engine, first) = unanswered();
+    let sent = requests(&receive(&mut engine, alert(0), 3_000));
+    assert!(is_a_new_request(&sent, &first), "à la relance : {sent:?}");
+
+    let (mut engine, first) = unanswered();
+    assert_eq!(requests(&receive(&mut engine, alert(0), 1_000)), vec![]);
+    let sent = requests(&receive(&mut engine, op(1), 4_500));
+    assert!(is_a_new_request(&sent, &first), "avant : {sent:?}");
+}
+
+#[test]
+fn a_routine_write_leaves_the_unanswered_request_to_be_sent_again() {
+    let (mut engine, first) = unanswered();
+    write(
+        &mut engine,
+        "/t1/c42/obs/track/mine",
+        Priority::Routine,
+        1_000,
+    );
+    let sent = messages(&receive(&mut engine, op(0), 3_000));
+    let first: Vec<_> = first
+        .iter()
+        .map(|frame| match mx_engine::decode_frame(frame) {
+            Ok(FrameBody::Sync(message)) => message,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(sent, first);
+}
+
+#[test]
+fn a_request_still_queued_is_not_replaced_after_an_alert() {
+    let [control, restored] = [false, true].map(|restored| {
+        let mut config = config();
+        config.link_credit_frames = NonZeroUsize::new(1);
+        let mut engine = engine(config);
+        engine.set_link_auto_restore(LINK, true);
+        // L'empreinte prend le seul crédit : la requête reste en file.
+        assert_eq!(requests(&open(&mut engine)), vec![]);
+        write_alert(&mut engine, 1_000);
+        if restored {
+            assert_eq!(messages(&receive(&mut engine, op(0), 3_000)), vec![]);
+        }
+        let ready = Event::LinkReady {
+            link: LINK,
+            bytes: ReleasedBytes(100_000),
+            now: after(3_100),
+        };
+        messages(&send(&mut engine, ready))
+    });
+    assert_eq!(control.len(), 1);
+    assert_eq!(restored, control);
+}
+
+#[test]
+fn an_alert_replaces_a_request_whose_four_resends_are_spent() {
+    let (mut engine, first) = unanswered();
+    five_silences(&mut engine);
+    write_alert(&mut engine, 30_000);
+    let sent = requests(&receive(&mut engine, op(99), 40_000));
+    assert!(is_a_new_request(&sent, &first), "{sent:?}");
+}
+
+#[test]
+fn a_replayed_alert_leaves_the_unanswered_request_to_be_sent_again() {
+    let (mut engine, _) = unanswered();
+    receive(&mut engine, alert(0), 100);
+    // La requête de l'hôte, construite après l'alerte, la contient.
+    let asked = requests(&restore(&mut engine, 1_100));
+    let output = receive(&mut engine, alert(0), 4_500);
+    assert!(
+        matches!(
+            output.ingestions[..],
+            [mx_engine::Ingestion::AlreadyPresent(_)]
+        ),
+        "{output:?}"
+    );
+    assert_eq!(requests(&output), asked);
+}
+
+#[test]
+fn an_alert_replaces_the_unanswered_request_only_once() {
+    let (mut engine, first) = unanswered();
+    write_alert(&mut engine, 1_000);
+    let second = requests(&receive(&mut engine, op(0), 3_000));
+    assert!(is_a_new_request(&second, &first), "{second:?}");
+    assert_eq!(requests(&receive(&mut engine, op(1), 9_000)), second);
+}
+
+#[test]
+fn a_session_opened_for_an_alert_is_not_replaced_for_another() {
+    let (mut engine, first) = unanswered();
+    write_alert(&mut engine, 1_000);
+    let second = requests(&receive(&mut engine, op(0), 3_000));
+    assert!(is_a_new_request(&second, &first), "{second:?}");
+    write(
+        &mut engine,
+        "/t1/c42/obs/alert/other",
+        Priority::Flash,
+        4_000,
+    );
+    assert_eq!(requests(&receive(&mut engine, op(1), 9_000)), second);
+    // L'appel de l'hôte ouvre une session qu'une alerte peut de nouveau remplacer.
+    let asked = requests(&restore(&mut engine, 11_000));
+    assert!(is_a_new_request(&asked, &second), "{asked:?}");
+    write(
+        &mut engine,
+        "/t1/c42/obs/alert/third",
+        Priority::Flash,
+        12_000,
+    );
+    let third = requests(&receive(&mut engine, op(2), 30_000));
+    assert!(is_a_new_request(&third, &asked), "{third:?}");
+}
+
+#[test]
+fn an_alert_written_after_a_request_sent_since_the_return_replaces_it_too() {
+    // Sans alerte, cette requête suit sa seule échéance.
+    let (mut engine, _, reply) = session_with_a_reply_on_its_way();
+    assert_eq!(hears(&mut engine, 0, 4_500), NOTHING);
+    let sent = requests(&receive(&mut engine, reply, 4_600));
+    write_alert(&mut engine, 4_700);
+    let replaced = requests(&tick(&mut engine, 5_000));
+    assert!(is_a_new_request(&replaced, &sent), "{replaced:?}");
+}
+
+/// Aller de 8 s ; le voisin écrit à 0, 1 et 2 s de chaque tranche de 5 s, ce qui relance sans
+/// cesse. A écrit 20 `state` pendant une coupure de 20 s commencée à `cut_start`, puis une alerte
+/// toutes les 2 s. Rend le temps entre la fin de la coupure et l'arrivée du dernier `state` chez B.
+fn states_of_the_cut_arrive_after(cut_start: u64) -> u64 {
+    let mut pair = Delayed::new(8_000);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now }, 0, false);
+    }
+    let states: Vec<String> = (0..20)
+        .map(|n| format!("/t1/c42/state/alert/{n}"))
+        .collect();
+    let cut_end = cut_start + 20_000;
+    // Borne : au moins 390 s simulées après la coupure.
+    for turn in 1..4_800_u64 {
+        let ms = turn * 100;
+        let cut = (cut_start..cut_end).contains(&ms);
+        if ms % 5_000 <= 2_000 && ms % 1_000 == 0 {
+            pair.write(1, "/t1/c42/obs/track/live", ms, cut);
+        }
+        if cut && ms % 1_000 == 0 {
+            let n = usize::try_from((ms - cut_start) / 1_000).expect("petit");
+            pair.write_as(0, &states[n], Priority::Routine, set(b"v"), ms, cut);
+        }
+        if ms >= cut_end && ms % 2_000 == 0 {
+            let entity = format!("/t1/c42/obs/alert/a{turn}");
+            pair.write_as(0, &entity, Priority::Flash, vec![7; 40], ms, cut);
+        }
+        pair.step(ms, cut);
+        let held = pair.nodes[1].store();
+        if ms >= cut_end
+            && states
+                .iter()
+                .all(|entity| !held.heads(&name(entity)).expect("lu").is_empty())
+        {
+            return ms - cut_end;
+        }
+    }
+    panic!("des `state` de la coupure ne sont jamais arrivés");
+}
+
+#[test]
+fn alerts_replacing_requests_on_a_long_link_do_not_starve_the_states_of_the_cut() {
+    let delays: Vec<u64> = (0..12)
+        .map(|phase| states_of_the_cut_arrive_after(60_000 + phase * 700))
+        .collect();
+    // Sans la règle, le pire de ces phases est de 89,8 s ; il ne doit pas s'allonger.
+    let worst = delays.iter().max().expect("douze phases");
+    assert!(*worst <= 90_000, "{delays:?}");
+}
+
+/// Deux côtés écrivent des alertes en salves (3 toutes les 5 s, décalées), sur des coupures de
+/// 10 s qui reviennent toutes les 43,7 s. Chacun écrit 20 `obs` pendant la première. Rend le temps
+/// entre la fin de celle-ci et l'arrivée de la dernière chez l'autre.
+fn others_arrive_under_alert_bursts(latency: u64) -> u64 {
+    let mut pair = Delayed::new(latency);
+    for side in [0, 1] {
+        let now = after(0);
+        pair.handle(side, Event::LinkUp { link: LINK, now }, 0, false);
+    }
+    let missed: [Vec<String>; 2] = ["a", "b"].map(|side| {
+        (0..20)
+            .map(|n| format!("/t1/c42/obs/track/{side}{n}"))
+            .collect()
+    });
+    let (start, end) = (60_000, 70_000);
+    // Borne : 930 s de temps simulé après la première coupure.
+    for turn in 1..10_000_u64 {
+        let ms = turn * 100;
+        let cut = ms >= start && (ms - start) % 43_700 < end - start;
+        for side in [0, 1] {
+            let salvo = if side == 0 { 0 } else { 2_500 };
+            if (ms % 5_000)
+                .checked_sub(salvo)
+                .is_some_and(|at| at <= 2_000 && at % 1_000 == 0)
+            {
+                let entity = format!("/t1/c42/obs/alert/s{side}n{}", turn % 97);
+                pair.write_as(side, &entity, Priority::Flash, vec![7; 40], ms, cut);
+            }
+            if ms == start + 1_000 {
+                for entity in &missed[side] {
+                    pair.write(side, entity, ms, true);
+                }
+            }
+        }
+        pair.step(ms, cut);
+        if ms >= end
+            && [0, 1].iter().all(|&side| {
+                missed[side].iter().all(|entity| {
+                    let held = pair.nodes[1 - side].store().latest_obs(&name(entity));
+                    held.expect("lu").is_some()
+                })
+            })
+        {
+            return ms - end;
+        }
+    }
+    panic!("des `obs` de la coupure ne sont jamais arrivées");
+}
+
+#[test]
+fn alert_bursts_do_not_starve_the_other_data_on_a_two_second_link() {
+    let delay = others_arrive_under_alert_bursts(2_000);
+    assert!(delay < 300_000, "{delay} ms");
+}
+
+#[test]
+fn alert_bursts_do_not_starve_the_other_data_on_a_three_second_link() {
+    let delay = others_arrive_under_alert_bursts(3_000);
+    assert!(delay < 300_000, "{delay} ms");
 }
 
 /// Rejoue la même opération valide aux écarts de `cycle` pendant une heure ; `Tick` à chaque
