@@ -220,12 +220,9 @@ fn a_flag_given_to_another_command_shows_the_usage() {
         ("reset-epoch", "--autre"),
         ("reset-journal", "--autre"),
     ] {
-        let refused = Command::new(env!("CARGO_BIN_EXE_mx-node"))
-            .args([command, "absent.toml", flag])
-            .stdin(Stdio::null())
-            .output()
-            .expect("lancement");
-        assert_eq!(refused.status.code(), Some(2), "{command} {flag}");
+        let (code, said) =
+            self::command(&[command.as_ref(), "absent.toml".as_ref(), flag.as_ref()]);
+        assert_eq!(code, Some(2), "{command} {flag} : {said}");
     }
 }
 
@@ -504,14 +501,40 @@ fn a_new_node_with_its_own_complete_file_is_read_by_three_and_reads_them() {
     read_by(&mut c, "c", &[&d]);
 }
 
-/// Ajoute au fichier des droits `file` la révocation de `node` à partir de `horizon_ms`.
-fn revoke(file: &Path, node: u8, horizon_ms: u64) {
-    let revocation = mx_registry::revocation("t1", &key(node), Hlc::from_raw(horizon_ms << 16))
-        .expect("révocation");
-    let text = std::fs::read_to_string(file).expect("lecture");
-    let list = text.trim_end().strip_suffix(']').expect("liste");
-    let operation = common::signed(revocation, &signer(ADMIN));
-    write(file, format!("{list}, \"{operation}\"]\n"));
+/// Exclut `node` comme le dit le mode d'emploi : `revoke --sign` sur une copie des droits, puis
+/// les lignes du fichier d'exclusion ajoutées au fichier des droits de `a`, seul.
+fn exclude_by_a(dir: &Path, node: u8) {
+    let copy = dir.join("admin/rights.toml");
+    write(
+        &copy,
+        std::fs::read(dir.join("a/rights.toml")).expect("droits"),
+    );
+    let admin = dir.join("admin/anchor.key");
+    let exclusion = dir.join("admin/exclusion.toml");
+    let target = common::hex(&key(node).0);
+    let (code, said) = command(&[
+        "revoke".as_ref(),
+        copy.as_os_str(),
+        admin.as_os_str(),
+        target.as_ref(),
+        // Avant toute écriture de l'essai.
+        "2026-01-01T00:00:00Z".as_ref(),
+        exclusion.as_os_str(),
+        "--sign".as_ref(),
+    ]);
+    assert_eq!(code, Some(0), "{said}");
+    let table = |file: &Path| {
+        let text = std::fs::read_to_string(file).expect("lecture");
+        toml::from_str::<toml::Table>(&text).expect("TOML")
+    };
+    let mut rights = table(&dir.join("a/rights.toml"));
+    let added = table(&exclusion)["operations"]
+        .as_array()
+        .expect("liste")
+        .clone();
+    let operations = rights["operations"].as_array_mut().expect("liste");
+    operations.extend(added);
+    write(&dir.join("a/rights.toml"), rights.to_string());
 }
 
 /// Passe à `b` ce que `c` lui envoie ; ce que `b` envoie à `c` est perdu.
@@ -523,7 +546,7 @@ fn one_way(relay: u16, from_c: u16, to_b: u16) {
     thread::spawn(move || {
         let started = Instant::now();
         let mut datagram = [0; 2048];
-        while started.elapsed() < 2 * LIMIT {
+        while started.elapsed() < 4 * LIMIT {
             if let Ok((length, from)) = socket.recv_from(&mut datagram) {
                 if from.port() == from_c {
                     let _ = socket.send_to(&datagram[..length], ("127.0.0.1", to_b));
@@ -534,7 +557,8 @@ fn one_way(relay: u16, from_c: u16, to_b: u16) {
 }
 
 /// Chaîne `a`, `b`, `c` où `c` ne reçoit rien : il garde son ancien fichier et n'apprend jamais
-/// sa révocation. `a`, relancé, la porte si `revoked`, puis `c` écrit.
+/// sa révocation. `a`, relancé, la porte si `revoked` ; `b` est ensuite relancé avec son fichier
+/// d'avant, puis `c` écrit.
 fn a_write_after_the_relaunch_of_a(revoked: bool) {
     let dir = chain::trial(3);
     let ports = on_free_ports(&[&dir], &chain::NAMES);
@@ -549,19 +573,25 @@ fn a_write_after_the_relaunch_of_a(revoked: bool) {
     }
     one_way(relay, from_c, to_b);
     let [a, b, mut c] = ["a", "b", "c"].map(|node| started(&dir, node));
-    let horizon = wall_time().0;
-    thread::sleep(Duration::from_millis(5));
     read_by(&mut c, "c", &[&a, &b]);
 
     stopped(a);
     if revoked {
-        revoke(&dir.join("a/rights.toml"), chain::NODES[2], horizon);
+        exclude_by_a(&dir, chain::NODES[2]);
     }
     let mut a = started(&dir, "a");
     if revoked {
         // `b`, jamais relancé et au fichier inchangé, retire l'écriture postérieure à l'horizon.
         b.next(r#""type":"retracted""#);
     }
+    // Le fichier de `b`, resté sans la révocation, ne la défait pas.
+    let rights = std::fs::read(dir.join("b/rights.toml")).expect("droits");
+    stopped(b);
+    let b = started(&dir, "b");
+    assert_eq!(
+        std::fs::read(dir.join("b/rights.toml")).expect("droits"),
+        rights
+    );
     c.send(&write_line("apres", "state/mode/apres", "flash", "x"));
     // `c` l'accepte : il ne sait rien de sa révocation.
     c.next(r#""type":"written","id":"apres""#);
@@ -569,7 +599,8 @@ fn a_write_after_the_relaunch_of_a(revoked: bool) {
         b.next("state/mode/apres");
         return;
     }
-    // Un repère parti après : quand `b` le rend, il a traité ce que `c` avait envoyé avant.
+    // Un repère parti après : quand `b` le rend, il a traité ce que `c` avait envoyé avant, sauf si
+    // le relais l'a doublé, ce que rien n'exclut.
     a.send(&write_line("repere", "state/mode/repere", "flash", "x"));
     loop {
         let line = b.next("");

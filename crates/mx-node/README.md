@@ -80,8 +80,8 @@ verra.
 **Lien sain mais rien n'arrive** : vérifier que le receveur a l'enrôlement et le droit de l'auteur,
 par son fichier des droits ou reçus d'un voisin, sans révocation ni retrait qui les vise (des
 fichiers différents d'un nœud à l'autre sont normaux ; `mx-node rights` n'affiche que le fichier,
-pas ce que le journal a reçu), le théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
-invisible (#607).
+pas ce que le journal a reçu), le théâtre et l'heure ; puis `link.key`, `key_id` et
+`link.neighbor`. Un refus chez le receveur reste invisible (#607).
 
 **Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
 est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
@@ -401,28 +401,19 @@ ses droits au journal, et la machine neuve ne voit alors pas ce que les autres �
 donner dans ce cas un fichier complet.
 
 Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
-les voisins (« Écarter une machine »).
+les voisins (« Exclure une machine perdue »).
 
 `create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
 droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Un voisin
 qui n'a pas encore reçu ce droit, ni par son fichier ni par le réseau, écarte le `state` reçu sans
 le dire.
 
-### Écarter une machine
+## Exclure une machine perdue
 
 Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cette machine et ne
-retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
-
-1. Faire signer par l'administration, au choix : une **révocation** de la clé de la machine
-   (`mx_registry::revocation`), ou un **retrait** d'un de ses droits
-   (`mx_registry::acl_retraction`). Aucune commande de `mx-node` ne les signe encore.
-2. Ajouter l'opération au fichier des droits d'un nœud, puis relancer ce nœud : il la transmet.
-
-Les deux sont **définitifs** : un octroi plus récent ne rétablit pas un droit retiré pour le même
-couple clé et préfixe. La révocation est garantie hors partition simultanée. La machine écartée
-reçoit toujours tant que la clé partagée du lien n'est pas changée.
-
-## Exclure une machine perdue
+retire **aucun droit** : les nœuds les gardent au journal et se les transmettent. En venant d'une
+version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée en l'omettant
+seulement du fichier.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -440,20 +431,32 @@ dans le registre des droits. **Lire l'effet**, puis relancer la même commande a
 Si la machine n'est pas exclue, ou si la date demandée n'est pas retenue, donner `exclusion.toml` à
 un autre administrateur, qui lance la même commande avec sa clé, la même clé visée et exactement la
 même date. `--sign` réécrit `exclusion.toml` en entier : ses commentaires sont perdus, et un
-`exclusion.toml.new` déjà présent est remplacé.
+`exclusion.toml.new` déjà présent est remplacé. Quand une seule signature ne suffit pas :
+`docs/INTEGRATION.md` §11, « Qui signe ».
 
-Une fois la machine exclue à la date demandée, ajouter les lignes `operations` de `exclusion.toml` à
-celles du fichier des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne
-lit pas le fichier. Compléter d'abord la copie des droits donnée à `revoke` avec ces lignes, et
-lancer toute exclusion suivante avec cette copie complétée : sans elles, la commande ne voit pas les
-exclusions précédentes et peut annoncer une exclusion qui ne tiendra pas.
+Une fois la machine exclue à la date demandée :
+
+1. compléter d'abord la copie des droits donnée à `revoke` avec les lignes `operations` de
+   `exclusion.toml`, et lancer toute exclusion suivante avec cette copie complétée : sans elles, la
+   commande ne voit pas les exclusions précédentes et peut annoncer une exclusion qui ne tiendra
+   pas ;
+2. ajouter ces lignes au fichier des droits d'**un seul** nœud en service, puis relancer ce nœud :
+   un nœud en marche ne lit pas le fichier. Il les range au journal et les transmet aux autres, qui
+   n'ont ni à être relancés ni à changer de fichier (D-277).
+
+Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
+nœud ne défait pas l'exclusion.
+
+Pour retirer un seul droit sans exclure la machine : un **retrait** signé
+(`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis
+de la même façon. Révocation et retrait sont **définitifs** : un octroi plus récent ne rétablit pas
+un droit retiré pour le même couple clé et préfixe.
 
 Ce que l'exclusion ne fait pas :
 
 - la machine **reçoit toujours** tant que son lien et la clé partagée ne changent pas ;
 - qui détient sa clé peut dater ses écritures d'avant l'exclusion ;
-- elle se présente comme une « révocation garantie hors partition simultanée » : un nœud coupé des
-  autres ne l'applique qu'après l'avoir reçue, ou après relance avec les lignes.
+- elle se présente comme une « révocation garantie hors partition simultanée ».
 
 ## Configuration
 

@@ -131,7 +131,8 @@ pub enum RevokeError {
     NotWritten { path: PathBuf, cause: Cause },
     #[error(
         "{path:?} : la signature est peut-être déjà écrite, mais le fichier ne se relit pas : \
-         {cause}"
+         {cause} ; rétablir l'accès à ce fichier, puis relancer la même commande sans `--sign` : \
+         elle le relit"
     )]
     NotReadBack {
         path: PathBuf,
@@ -580,11 +581,12 @@ impl core::fmt::Display for PreparedRevocation {
                 )?;
                 writeln!(
                     f,
-                    "À faire : ajouter les lignes `operations` de {file:?} à celles du fichier \
-                     des droits de CHAQUE nœud, puis relancer chaque nœud. Un nœud en marche ne \
-                     lit pas le fichier.\n\
-                     Compléter d'abord avec ces lignes la copie des droits donnée à cette \
-                     commande, et lancer toute exclusion suivante avec cette copie complétée."
+                    "À faire, dans cet ordre. Compléter d'abord avec les lignes `operations` de \
+                     {file:?} la copie des droits donnée à cette commande, et lancer toute \
+                     exclusion suivante avec cette copie complétée ; puis ajouter ces lignes au \
+                     fichier des droits d'un seul nœud en service et le relancer : il les transmet \
+                     aux autres. Un nœud en marche ne lit pas le fichier ; un nœud coupé des \
+                     autres ne l'apprend qu'à son retour."
                 )?;
             }
             held => {

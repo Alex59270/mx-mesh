@@ -146,7 +146,9 @@ fn preparing_shows_everything_and_writes_nothing() {
         format!("signée par        : {}", hex(&key(ADMIN).0)),
         "signatures        : 1\n".to_owned(),
         format!("{EXCLUDED}{DATE}"),
-        "puis relancer chaque nœud".to_owned(),
+        "d'un seul nœud".to_owned(),
+        "Compléter d'abord".to_owned(),
+        "ne l'apprend qu'à son retour".to_owned(),
         "reçoit toujours".to_owned(),
         "dernier contact sûr".to_owned(),
         "révocation garantie hors partition simultanée".to_owned(),
@@ -434,7 +436,7 @@ fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
     }
 }
 
-const DISTRIBUTE: &str = "puis relancer chaque nœud";
+const DISTRIBUTE: &str = "d'un seul nœud";
 
 #[test]
 fn an_asked_date_that_is_not_retained_is_said_and_nothing_is_to_be_distributed() {
@@ -501,6 +503,11 @@ fn a_fourth_exclusion_in_a_row_sees_the_three_before() {
     for earlier in &said[..3] {
         assert!(earlier.contains(EXCLUDED), "{earlier}");
         assert!(earlier.contains(completed), "{earlier}");
+        let first = earlier
+            .find("Compléter d'abord")
+            .expect("Compléter d'abord");
+        let then = earlier.find("puis ajouter ces lignes").expect("ajout");
+        assert!(first < then, "{earlier}");
     }
     assert!(said[3].contains(NOT_EXCLUDED), "{}", said[3]);
 }
@@ -535,5 +542,19 @@ fn a_signature_that_cannot_be_read_back_is_said_maybe_written() {
     assert_eq!(output.status.code(), Some(1));
     let said = String::from_utf8(output.stderr).expect("UTF-8");
     assert!(said.contains("peut-être déjà écrite"), "{said}");
-    assert!(trial.path("lost.toml").exists());
+    assert!(
+        said.contains(
+            "rétablir l'accès à ce fichier, puis relancer la même commande sans `--sign`"
+        ),
+        "{said}"
+    );
+    let written = trial.path("lost.toml");
+    // Faire ce que le message dit : le fichier, relu, porte la signature.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&written, std::fs::Permissions::from_mode(0o600)).expect("mode");
+    }
+    let again = program(&trial, &[]);
+    let again = String::from_utf8(again.stderr).expect("UTF-8");
+    assert!(again.contains("a déjà signé"), "{again}");
 }
