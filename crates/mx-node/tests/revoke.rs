@@ -151,7 +151,6 @@ fn preparing_shows_everything_and_writes_nothing() {
 
 #[test]
 fn the_effect_comes_from_the_registry() {
-    // Le premier administrateur est exclu par les deux autres.
     let excluded = |by: u8| {
         let content = mx_registry::revocation("t1", &key(ADMIN), Hlc::from_raw(2_000));
         signed(content.expect("révocation"), &signer(by))
