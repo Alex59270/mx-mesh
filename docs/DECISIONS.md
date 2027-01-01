@@ -1153,7 +1153,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-051 : gel de `mx-ports` maintenu ; identifiant de lien dans le moteur dès la tranche 3
 
 - **Statut** : acceptée (questions/04, Q1 et T-3) ; complétée par D-153, D-164, D-167, D-168,
-  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254 et D-265
+  D-170, D-172, D-174, D-180, D-181, D-184, D-188, D-193, D-225, D-254, D-265 et D-272
 - **Contexte** : le brief v2, retrouvé après le plan de la tranche 0, réintroduit des
   éléments qui toucheront les ports : multi-liens (`Transport`), garde par réplication
   (`CustodyPolicy`), purge (`Store`). Le gel de `mx-ports` a lieu à la fin de la tranche 1
@@ -4902,7 +4902,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200, D-267 et D-270
+  précise D-144 ; amendée par D-200, D-267, D-270 et D-272
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -6961,6 +6961,39 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
   - le format sur le fil ne change pas ; aucun réglage ; mesures dans `docs/RESULTATS.md`.
 - **On y revient si** : sur un lien réel, des alertes en salves retardent les autres données bien
   plus que sans la règle, ou quand `mx-link` livre l'état des liens (D-053).
+
+## D-272 : renvoi borné d'une alerte `Flash`, sans accusé
+
+- **Statut** : acceptée (2026-12-31, choix du mainteneur, `#564`) ; amende D-195
+- **Contexte** : une alerte `Flash` part une fois par lien, et son relais (D-195) n'est ni acquitté
+  ni réémis. Perdue hors coupure, elle attend la réconciliation, que D-271 n'accélère pas. Simulé,
+  10 % de pertes isolées, deux nœuds : p99 de 25,5 s.
+- **Décision** :
+  - sur un lien où le renvoi est actif, une opération `Flash` hors `_mx`, écrite par le nœud ou
+    relayée par lui, est renvoyée au plus deux fois, 3 s et 8 s après son premier envoi sur ce lien,
+    sans attendre d'accusé ;
+  - c'est un réglage par lien, à part du relais `Flash` : coupé par défaut dans le moteur, activé
+    par la façade vers tout voisin, même si la nature du lien n'est pas déclarée ; l'hôte peut le
+    couper pour un voisin ;
+  - au plus 32 alertes attendent un renvoi par lien ; au-delà, l'alerte n'est pas renvoyée, attend
+    la réconciliation, et un compteur le montre à l'hôte ;
+  - un renvoi reste dans le budget du lien et passe après toute donnée `Flash` ou `Immediate` en
+    attente dans le moteur ; un seul renvoi à la fois est en file par lien ; sans crédit de lien,
+    l'ordre est celui du transport ;
+  - une alerte remplacée par une version plus récente du même objet, révoquée ou devenue interdite
+    n'est plus renvoyée ; une opération que la garde renvoie déjà à ce voisin non plus ;
+  - un nœud feuille ne renvoie que ses propres alertes (D-165) ; `LinkDown` vide l'attente du lien.
+  - le port `Scheduler` gagne `next_frame_claimed`, obligatoire : vrai si la trame suivante revient
+    d'abord à ce qui est déjà en file.
+- **Alternatives écartées** : radio seulement (un hôte qui ne déclare pas ses liens n'y gagne
+  rien) ; accuser chaque alerte (octets et état par voisin) ; raccourcir la réconciliation (coûte
+  aussi au repos).
+- **Conséquences** : une alerte peut arriver deux ou trois fois, `OpId` l'absorbe et l'hôte n'en
+  voit qu'une ; après une coupure, une alerte écrite plus de 8 s avant le retour ne compte que sur
+  la relance (D-271) ou la réconciliation ; le format sur le fil ne change pas.
+- **On y revient si** : une mesure réelle ne montre pas de gain net ; sans perte, une rafale de 50
+  alertes allonge de plus de 2 s le pire retard des autres données à 9 600 bit/s (simulé : +1,8 s) ;
+  ou un délai de moins de 3 s est exigé sur IP.
 
 ## D-273 : contenu du MVP, complété pour les drones et les robots
 

@@ -6252,6 +6252,21 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 | pic de pile, essai de profondeur (o) | 19 420 | 19 420 | 0 |
 | pic de tas, `m_pic` (o) | 220 408 | 220 408 | 0 |
 
+## Renvoi d'une alerte `Flash` : Flash, pile et tas de la classe 0 (#564, D-272, 2026-12-31, repris le 2027-01-01)
+
+`mesure-taille-classe0.sh` et `mesures-mcu.sh` (Renode, **simulé**, pas de carte). « Avant » :
+`main` à `0a184814`, sans le renvoi ; « après » : le même avec le moteur du renvoi, que le
+firmware de mesure n'allume pas : le coût du renvoi allumé n'est pas mesuré.
+
+| classe 0 | avant | après | écart |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 434 144 | 436 272 | +2 128 |
+| pic de pile, essai `20x12` (o, plafond 24 576) | 22 508 | 22 628 | +120 |
+| pic de pile, essai de profondeur (o) | 19 460 | 19 500 | +40 |
+| pic de tas, `m_pic`, essai `20x12` (o) | 220 408 | 220 408 | 0 |
+
+Il reste 13 728 o sous le plafond de Flash.
+
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
 Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :

@@ -19,6 +19,7 @@ mod cut_parents_retained;
 mod emit;
 mod equivocation;
 mod flash_relay;
+mod flash_repeat;
 mod frame;
 mod give_back;
 mod heads;

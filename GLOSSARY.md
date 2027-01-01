@@ -305,6 +305,10 @@ nouvelle dans le journal, y part aussitôt. Ce n'est pas un routage : ni table n
 (D-053, D-195). La façade `matrix` l'allume sur un lien que l'hôte déclare IP.
 _À éviter_ : routage, inondation
 
+**Renvoi** (d'une alerte) :
+Nouvel envoi d'une opération `Flash` sur un lien, au plus deux fois, sans attendre d'accusé.
+Distinct du relais, qui la porte plus loin, et de la réémission de garde, qui attend un accusé.
+
 **Profil de classe 0** (`EngineConfig::class_0()`) :
 Réglages du moteur d'un nœud de classe matérielle 0 (microcontrôleur) : tampons réduits, peu
 de relances, débit de vérifications et résolutions plafonnés. Les valeurs sont dans
