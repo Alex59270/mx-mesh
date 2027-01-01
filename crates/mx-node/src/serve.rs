@@ -37,6 +37,11 @@ struct Shared {
 /// ou qu'`output` soit fermée. Les demandes déjà lues sont alors faites, le nœud arrêté et les
 /// lignes restantes écrites. Le reste va dans `report`.
 ///
+/// Quand `host` demande l'arrêt, plus aucune demande n'est prise : les lignes encore dans
+/// `input`, et celle lue pendant l'arrêt, restent sans réponse (à refaire sous le même nom). La
+/// fin d'`input`, elle, fait tout ce qui l'a précédée. L'arrêt dure au plus 5 s de pas, puis 5 s
+/// de lignes restantes.
+///
 /// `text` est la poignée de l'adaptateur de `node`. Les deux fils peuvent survivre au retour,
 /// bloqués sur `input` ou `output` : le programme est censé finir.
 ///
@@ -45,8 +50,9 @@ struct Shared {
 ///
 /// # Errors
 ///
-/// [`RunError::Storage`] si le stockage échoue : toute demande lue a sa réponse `storage`, écrite
-/// avant le retour si `output` la prend. [`RunError::Thread`] si le système refuse un fil.
+/// [`RunError::Storage`] si le stockage échoue : toute demande prise et sans réponse est refusée
+/// `storage`, écrite avant le retour si `output` la prend. Les lignes encore dans `input`, ou lues
+/// pendant le retour, peuvent ne pas avoir de réponse. [`RunError::Thread`] si le système refuse un fil.
 #[expect(
     clippy::too_many_arguments,
     reason = "ceux de run_with_headroom, plus les deux bouts du mode texte"
@@ -170,6 +176,10 @@ impl<S: Store> Side<S> for Text<'_> {
         self.handle.has_queued()
     }
 
+    fn stop_taking(&mut self) {
+        self.handle.stop_taking();
+    }
+
     fn closing(&mut self) {
         self.handle.close();
     }
@@ -197,7 +207,8 @@ impl Reader {
                     if self.shared.ending.load(Ordering::SeqCst) {
                         return;
                     }
-                    // Seul ce fil prend de la place : elle est toujours là.
+                    // Seul ce fil prend de la place : refusée seulement si l'arrêt vient d'être
+                    // demandé, et la ligne reste alors sans réponse.
                     let _ = self.text.accept(line);
                     let _ = self.wake.try_send(());
                 }
