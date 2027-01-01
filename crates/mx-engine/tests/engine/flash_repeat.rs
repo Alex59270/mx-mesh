@@ -69,6 +69,23 @@ fn node(configure: impl FnOnce(&mut EngineConfig)) -> Node {
     engine
 }
 
+/// Ouvre `link` à `T0` et lui rend son empreinte, comme venue de `peer`.
+fn open_from<A: AccessPolicy, C: CustodyPolicy>(
+    engine: &mut Engine<MemStore, Ed25519Signer, A, mx_sched::LinkScheduler, C>,
+    link: LinkId,
+    peer: NodeId,
+) {
+    let now = after(0);
+    let up = engine.handle(Event::LinkUp { link, now }).expect("LinkUp");
+    let heard = Event::FrameReceived {
+        from: link,
+        peer,
+        frame: frames(&up).remove(0),
+        now,
+    };
+    engine.handle(heard).expect("empreinte");
+}
+
 /// Trames d'opérations émises : ni empreinte, ni réconciliation.
 fn data(output: &Output) -> Vec<Frame> {
     frames(output)
@@ -213,18 +230,7 @@ fn relaying(configure: impl FnOnce(&mut EngineConfig)) -> Node {
     configure(&mut config);
     let mut engine = node_with(config, StaticPolicy::unsecured(), AllowAll);
     for link in [LINK, OTHER, THIRD] {
-        let up = Event::LinkUp {
-            link,
-            now: after(0),
-        };
-        let fingerprint = frames(&send(&mut engine, up)).remove(0);
-        let heard = Event::FrameReceived {
-            from: link,
-            peer: crate::link_restored::peer(),
-            frame: fingerprint,
-            now: after(0),
-        };
-        send(&mut engine, heard);
+        open_from(&mut engine, link, crate::link_restored::peer());
     }
     for link in [OTHER, THIRD] {
         engine.set_link_flash_relay(link, true);
@@ -406,43 +412,24 @@ fn reserve_owes_a_routine() -> (Node, Vec<Frame>) {
 }
 
 #[test]
-fn an_immediate_written_behind_the_routine_reserve_passes_before_a_due_resend() {
-    let (mut engine, due) = reserve_owes_a_routine();
-    let routine = ready(&mut engine, 3_300);
-    assert_ne!(routine, due, "le tour de la réserve `Routine`");
-    let urgent = write(
-        &mut engine,
-        "/t1/c42/obs/track/now",
-        Priority::Immediate,
-        3_400,
-    );
-    assert_eq!(data(&urgent), Vec::<Frame>::new());
-    let next = ready(&mut engine, 3_500);
-    assert_eq!(next.len(), 1);
-    assert_ne!(next, due, "l'`Immediate` d'abord");
-    assert_eq!(ready(&mut engine, 3_600), due);
-}
-
-#[test]
-fn a_fresh_flash_passes_before_a_resend_the_routine_reserve_held_back() {
-    let (mut engine, due) = reserve_owes_a_routine();
-    ready(&mut engine, 3_300);
-    let fresh = alert(&mut engine, "/t1/c42/obs/alert/fresh", 3_400);
-    assert_eq!(data(&fresh), Vec::<Frame>::new());
-    assert_ne!(ready(&mut engine, 3_500), due, "la `Flash` d'abord");
-    assert_eq!(ready(&mut engine, 3_600), due);
-}
-
-#[test]
-fn a_link_down_leaves_no_deadline_behind() {
-    let mut engine = node(|_| {});
-    alert(&mut engine, ALERT, 100);
-    send(&mut engine, Event::LinkDown { link: LINK });
-    assert!(
-        deadline(&engine).is_none_or(|at| at > 8_100),
-        "{:?}",
-        deadline(&engine)
-    );
+fn an_urgent_write_behind_the_routine_reserve_passes_before_a_due_resend() {
+    for (entity, priority) in [
+        ("/t1/c42/obs/track/now", Priority::Immediate),
+        ("/t1/c42/obs/alert/fresh", Priority::Flash),
+    ] {
+        let (mut engine, due) = reserve_owes_a_routine();
+        assert_ne!(
+            ready(&mut engine, 3_300),
+            due,
+            "le tour de la réserve `Routine`"
+        );
+        let urgent = write(&mut engine, entity, priority, 3_400);
+        assert_eq!(data(&urgent), Vec::<Frame>::new());
+        let next = ready(&mut engine, 3_500);
+        assert_eq!(next.len(), 1);
+        assert_ne!(next, due, "{priority:?} d'abord");
+        assert_eq!(ready(&mut engine, 3_600), due);
+    }
 }
 
 #[test]
@@ -549,18 +536,7 @@ fn a_relayed_alert_the_custody_does_not_send_itself_is_repeated_to_a_guardian() 
         (LINK, crate::link_restored::peer()),
         (OTHER, NodeId(guardian.0)),
     ] {
-        let up = Event::LinkUp {
-            link,
-            now: after(0),
-        };
-        let fingerprint = frames(&engine.handle(up).expect("LinkUp")).remove(0);
-        let heard = Event::FrameReceived {
-            from: link,
-            peer,
-            frame: fingerprint,
-            now: after(0),
-        };
-        engine.handle(heard).expect("empreinte");
+        open_from(&mut engine, link, peer);
     }
     engine.set_link_flash_relay(OTHER, true);
     engine.set_link_flash_repeat(OTHER, true);
@@ -596,18 +572,7 @@ fn an_alert_the_custody_has_given_up_on_is_repeated() {
     .expect("politique de garde");
     let mut engine = node_with(config(), custody, AllowAll);
     engine.set_link_flash_repeat(LINK, true);
-    let up = Event::LinkUp {
-        link: LINK,
-        now: after(0),
-    };
-    let fingerprint = frames(&engine.handle(up).expect("LinkUp")).remove(0);
-    let heard = Event::FrameReceived {
-        from: LINK,
-        peer: crate::link_restored::peer(),
-        frame: fingerprint,
-        now: after(0),
-    };
-    engine.handle(heard).expect("empreinte");
+    open_from(&mut engine, LINK, crate::link_restored::peer());
     // Un des deux gardiens révoqué : `k = 2` est hors de portée, la garde n'émettra plus rien.
     let enrolled = enrolment_op(&absent, REFERENCE_HLC - 2);
     let enrolled = Event::FrameReceived {
@@ -718,6 +683,11 @@ fn a_link_down_empties_what_waits_for_a_resend() {
     let mut engine = node(|_| {});
     alert(&mut engine, ALERT, 100);
     send(&mut engine, Event::LinkDown { link: LINK });
+    assert!(
+        deadline(&engine).is_none_or(|at| at > 8_100),
+        "{:?}",
+        deadline(&engine)
+    );
     link_up(&mut engine, 200);
     assert!(engine.link_flash_repeat(LINK), "le réglage survit");
     assert_eq!(ticked(&mut engine, 3_100), 0);
@@ -768,22 +738,8 @@ fn a_forbidden_alert_is_not_sent_again() {
     let access = Switch(Rc::clone(&allowed));
     let mut engine = node_with(config(), StaticPolicy::unsecured(), access);
     engine.set_link_flash_repeat(LINK, true);
-    let fingerprint = frames(
-        &engine
-            .handle(Event::LinkUp {
-                link: LINK,
-                now: after(0),
-            })
-            .expect("LinkUp"),
-    )
-    .remove(0);
+    open_from(&mut engine, LINK, crate::link_restored::peer());
     let mut run = |event| data(&engine.handle(event).expect("événement"));
-    run(Event::FrameReceived {
-        from: LINK,
-        peer: crate::link_restored::peer(),
-        frame: fingerprint,
-        now: after(0),
-    });
     assert_eq!(run(write_event(ALERT, after(100))).len(), 1);
     allowed.set(false);
     assert_eq!(run(Event::Tick { now: after(3_100) }), Vec::<Frame>::new());
@@ -805,18 +761,7 @@ fn an_alert_the_custody_already_sends_to_this_neighbor_is_not_repeated() {
         .expect("politique de garde");
         let mut engine = node_with(config(), custody, AllowAll);
         engine.set_link_flash_repeat(LINK, true);
-        let up = Event::LinkUp {
-            link: LINK,
-            now: after(0),
-        };
-        let fingerprint = frames(&engine.handle(up).expect("LinkUp")).remove(0);
-        let heard = Event::FrameReceived {
-            from: LINK,
-            peer: crate::link_restored::peer(),
-            frame: fingerprint,
-            now: after(0),
-        };
-        engine.handle(heard).expect("empreinte");
+        open_from(&mut engine, LINK, crate::link_restored::peer());
         let write = LocalWrite {
             entity: name(STATE_ALERT),
             priority: Priority::Flash,
