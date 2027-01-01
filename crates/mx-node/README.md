@@ -18,8 +18,9 @@ ou lignes JSON, jusqu'à un arrêt demandé.
   rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
   d'époque : les objets que les autres nœuds n'ont pas sont alors perdus, et les révocations
   oubliées (L-33 de `docs/LIMITES.md`).
-- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud au fichier des
-  droits d'un essai : le recréer avec le bon nombre.
+- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud à un essai :
+  en créer un autre avec le bon nombre, dans un dossier neuf, et repartir de ses clés, de ses
+  droits et de journaux neufs. Des droits signés autrement s'ajoutent par un fichier (« Droits »).
 - **Au-delà d'un voisin direct, c'est lent.** Une position peut mettre jusqu'à 90 s pour traverser la
   chaîne de cinq (calculé, sans perte). Essayé en boucle locale au temps simulé, pas sur cinq
   machines.
@@ -76,8 +77,10 @@ autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avan
 est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur chaque nœud), le
-théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
+**Lien sain mais rien n'arrive** : vérifier que le receveur a l'enrôlement et le droit de l'auteur,
+par son fichier des droits ou reçus d'un voisin, sans révocation ni retrait qui les vise (des
+fichiers différents d'un nœud à l'autre sont normaux ; `mx-node rights` n'affiche que le fichier,
+pas ce que le journal a reçu), le théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
 invisible (#607).
 
 **Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
@@ -238,7 +241,7 @@ cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
-| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
+| « écriture refusée (nom) » | vérifier le droit de ce nœud sur ce nom (`mx-node rights` sur son fichier ; une révocation ou un retrait reçu d'un voisin ne s'y voit pas), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
 | « observations récemment écrites ici ou reçues » | panne du journal : des observations récentes, même affichées ou envoyées, peuvent y manquer ; hors celles nommées par « écriture non confirmée », les autres ne sont pas nommées |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
@@ -388,18 +391,33 @@ ne sont pas arrivées par un voisin.
 Au démarrage, `run` range au journal les opérations du fichier qu'il n'a pas, et le nœud les
 **transmet à ses voisins** ; un journal déjà garni les reçoit en plus de ses données. Une machine
 neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à déclarer le
-lien chez son voisin et à relancer celui-ci. Son fichier doit porter **tous** les droits, pas sa
-seule admission : sinon elle est lue mais ne voit pas ce que les autres écrivent.
+lien chez son voisin et à relancer celui-ci. Les propres droits de la machine neuve suffisent dans
+son fichier : ses voisins lui transmettent ceux qu'ils ont au journal. Un fichier réduit ne limite
+donc pas ce qu'elle lit. Exception : un voisin d'une version antérieure n'a pas ses droits au
+journal, et la machine neuve ne voit alors pas ce que les autres écrivent ; lui donner dans ce cas
+un fichier complet.
 
 Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
-les voisins. Pour corriger, ajouter au fichier d'un nœud un retrait signé du droit, ou une exclusion
-de la clé, puis le relancer. Aucune commande de `mx-node` ne signe encore ces deux opérations
-(`mx_registry::acl_retraction` et `revocation`).
+les voisins (« Écarter une machine »).
 
 `create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
 droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Un voisin
 qui n'a pas encore reçu ce droit, ni par son fichier ni par le réseau, écarte le `state` reçu sans
 le dire.
+
+### Écarter une machine
+
+Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cette machine et ne
+retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
+
+1. Faire signer par l'administration, au choix : une **révocation** de la clé de la machine
+   (`mx_registry::revocation`), ou un **retrait** d'un de ses droits
+   (`mx_registry::acl_retraction`). Aucune commande de `mx-node` ne les signe encore.
+2. Ajouter l'opération au fichier des droits d'un nœud, puis relancer ce nœud : il la transmet.
+
+Les deux sont **définitifs** : un octroi plus récent ne rétablit pas un droit retiré pour le même
+couple clé et préfixe. La révocation est garantie hors partition simultanée. La machine écartée
+reçoit toujours tant que la clé partagée du lien n'est pas changée.
 
 ## Configuration
 

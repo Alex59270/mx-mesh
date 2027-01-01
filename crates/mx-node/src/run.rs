@@ -114,8 +114,8 @@ fn notice_line(
         Notice::WriteRejected { write, error } => (
             Some(Topic::Write(discriminant(error))),
             format!(
-                "écriture refusée ({}) : {error} ; comparer le fichier des droits des nœuds \
-                 (`sha256sum`), le théâtre et l'heure",
+                "écriture refusée ({}) : {error} ; vérifier le droit de ce nœud (son fichier des \
+                 droits, et une révocation ou un retrait reçu d'un voisin), le théâtre et l'heure",
                 write.entity.as_str()
             ),
         ),

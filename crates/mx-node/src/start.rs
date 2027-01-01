@@ -256,19 +256,13 @@ fn open_node(
     Ok((link, store))
 }
 
-/// Range au journal les opérations de `operations` qu'il n'a pas, puis valide, s'il y en a.
+/// Range au journal les opérations de `operations` qu'il n'a pas. `insert` ne modifie rien pour
+/// une opération déjà là, et `commit` n'écrit alors rien.
 fn record_rights<S: Store>(store: &mut S, operations: &[VerifiedOp]) -> Result<(), StoreError> {
-    let mut new = false;
     for op in operations {
-        if store.get(&op.id())?.is_none() {
-            store.insert(op.clone())?;
-            new = true;
-        }
+        store.insert(op.clone())?;
     }
-    if new {
-        store.commit()?;
-    }
-    Ok(())
+    store.commit()
 }
 
 /// Comme [`start`], en mode texte : les demandes sont lues de l'entrée standard et les lignes
@@ -440,7 +434,9 @@ mod tests {
         seen: MemStore,
         durable: Vec<VerifiedOp>,
         pending: Vec<VerifiedOp>,
+        /// Insertions d'une opération neuve.
         inserts: usize,
+        /// Validations qui avaient quelque chose à écrire.
         commits: usize,
         fail_insert: Option<usize>,
         fail_commit: bool,
@@ -462,15 +458,20 @@ mod tests {
             if self.fail_insert == Some(self.inserts) {
                 return Err(StoreError::Backend("plein".to_owned()));
             }
-            self.inserts += 1;
-            self.pending.push(op.clone());
-            self.seen.insert(op)
+            let inserted = self.seen.insert(op.clone())?;
+            if inserted == Inserted::New {
+                self.inserts += 1;
+                self.pending.push(op);
+            }
+            Ok(inserted)
         }
 
         fn commit(&mut self) -> Result<(), StoreError> {
-            self.commits += 1;
             if self.fail_commit {
                 return Err(StoreError::Backend("plein".to_owned()));
+            }
+            if !self.pending.is_empty() {
+                self.commits += 1;
             }
             self.durable.append(&mut self.pending);
             Ok(())
@@ -521,6 +522,20 @@ mod tests {
         let mut store = store.restart();
         record_rights(&mut store, &operations).expect("second");
         assert_eq!((store.inserts, store.commits), (0, 0));
+    }
+
+    #[test]
+    fn a_second_start_leaves_the_journal_file_as_it_was() {
+        let operations = operations("fichier");
+        let path = std::env::temp_dir().join(format!("mx-node-{}-journal", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = RedbStore::open(&path, "t1", PublicKey([1; 32])).expect("journal");
+        record_rights(&mut store, &operations).expect("premier");
+        let written = std::fs::read(&path).expect("journal");
+        record_rights(&mut store, &operations).expect("second");
+        assert!(std::fs::read(&path).expect("journal") == written);
+        drop(store);
+        std::fs::remove_file(&path).expect("retrait");
     }
 
     #[test]
