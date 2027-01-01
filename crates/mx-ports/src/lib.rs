@@ -9,7 +9,7 @@
 //! | [`AccessPolicy`] | `AllowAll`, `StaticAccessPolicy` | le moteur |
 //! | [`Reconciler`] | `mx-sync` | le moteur |
 //! | [`Transport`] | `mx-transport-sim`, `mx-transport-zenoh`, `mx-fec` (décorateur) | la façade |
-//! | [`SessionTransport`] | `mx-crypto-link` (`NoiseLink`) | personne encore |
+//! | [`SessionTransport`] | `mx-crypto-link` (`NoiseLink`) | la façade |
 //! | [`Adapter`] | l'intégrateur (par exemple `mx-adapter-hydris`) | la façade |
 //! | [`OrderHandler`] | personne, volontairement | personne |
 //!

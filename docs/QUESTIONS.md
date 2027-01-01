@@ -72,7 +72,8 @@ avertissement. `mx-node` impose de choisir : clé partagée ou protection décla
 **16. Les clés de lien tournent-elles ?**
 Dans la bibliothèque, la clé partagée se change sans rouvrir le lien, à la demande de l'hôte
 (D-227), et le mode `noise` est livré, sans essai sur radio ni sur petite carte. `mx-node` ne
-propose ni l'un ni l'autre, et la façade `matrix` ne sait pas encore employer `noise` (`#676`). En
+propose ni l'un ni l'autre ; la façade `matrix` emploie `noise` par `session_transport`, sans
+qu'une révocation ferme le lien (`#473`). En
 mode à clé partagée, une ancienne trame peut être acceptée une seconde fois après un redémarrage du
 récepteur.
 
