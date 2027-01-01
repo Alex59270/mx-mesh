@@ -6182,13 +6182,19 @@ dernière arrivée ; « sans borne » : la même règle sans la protection de la
 3 alertes par 5 s ou par 6,7 s de chaque côté, 20 `obs` par côté écrites pendant la première
 coupure, coupures de 10 s répétées, 12 phases.
 
+Chaque case : médiane / pire des 24 arrivées (12 phases, deux sens).
+
 | aller, salves, coupures toutes les | `main` | sans borne | méthode |
 |---|---:|---:|---:|
-| 2 s, 5 s, 43,7 s | 121 | jamais | 864 |
-| 2 s, 6,7 s, 43,7 s | 73 | jamais | 186 |
-| 3 s, 6,7 s, 43,7 s | 234 | jamais | 234 |
-| 3 s, 6,7 s, 61,3 s | 85 | jamais | 109 |
-| 1 s, 5 s, 45 s, 100 `obs` par côté | 207 | 891 | 207 |
+| 1,5 s, 5 s, 43,7 s | 27 / 32 | 12 jamais sur 24 | 34 / 116 |
+| 2 s, 5 s, 43,7 s | 54 / 121 | jamais | 62 / 864 |
+| 2 s, 6,7 s, 43,7 s | 34 / 73 | jamais | 62 / 186 |
+| 3 s, 6,7 s, 43,7 s | 68 / 234 | jamais | 147 / 234 |
+| 3 s, 6,7 s, 61,3 s | 49 / 85 | jamais | 92 / 109 |
+| 1 s, 5 s, 45 s, 100 `obs` par côté | 115 / 207 | 527 / 891 | 117 / 207 |
+
+La médiane monte aussi, pas seulement le pire : à 3 s d'aller, salves de 6,7 s, elle passe de 68 à
+147 s et de 49 à 92 s.
 
 À 3 s d'aller, salves de 5 s et coupures toutes les 45 s, des arrivées manquent encore après
 50 min : 2 sur 24 sur `main`, 24 sur 24 sans borne, 4 sur 24 avec la méthode. « jamais » : aucune
@@ -6204,7 +6210,9 @@ délai du dernier `state` :
 | 200 | 906 | 1 018 | 882 |
 
 Les essais gardés (`cargo test -p mx-engine --test engine alert`) fixent les salves à 2 et 3 s
-d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s).
+d'aller sous 300 s, et une coupure à 8 s d'aller sans allongement (89,8 → 89,9 s). L'essai « sous
+300 s » joue **une phase**, le tableau en joue douze : il ne voit pas les pires ci-dessus. Le gain
+de 394 à 320 s vaut pour 100 `state`.
 
 Seconde alerte écrite juste après le remplacement : envoyée aussitôt, elle arrive dans l'aller du
 lien. Si sa trame est perdue, à 8 s d'aller, elle attend 49 s en médiane et 65 s au pire (65 et 65 s
