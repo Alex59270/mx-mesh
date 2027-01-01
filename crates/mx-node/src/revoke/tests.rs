@@ -363,6 +363,17 @@ fn a_refused_signature_leaves_the_file_as_it_was() {
     assert!(!absent.exists());
 }
 
+/// Le mode qu'obtient ici un fichier ordinaire demandé en 0644, umask comprise.
+#[cfg(unix)]
+fn asked_for_0644(dir: &Path) -> u32 {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let path = dir.join("reference");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(0o644);
+    let file = options.open(path).expect("référence");
+    file.metadata().expect("référence").permissions().mode()
+}
+
 #[cfg(unix)]
 #[test]
 fn the_file_written_is_readable_by_all_and_replaces_a_link_and_a_leftover() {
@@ -378,7 +389,7 @@ fn the_file_written_is_readable_by_all_and_replaces_a_link_and_a_leftover() {
     sign(&path, &rights, &signature(2)).expect("seconde");
     let metadata = fs::symlink_metadata(&path).expect("fichier");
     assert!(metadata.is_file());
-    assert_eq!(metadata.permissions().mode() & 0o777, 0o644);
+    assert_eq!(metadata.permissions().mode(), asked_for_0644(&dir.0));
     assert!(!leftover.exists());
     let kept = fs::read_to_string(&target).expect("cible");
     assert_eq!(kept, file_text(&[line(1)]));

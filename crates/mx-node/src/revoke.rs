@@ -237,9 +237,10 @@ pub(crate) fn read(path: &Path, rights: &Rights) -> Result<Revocation, RevokeErr
 
 /// Ajoute la signature `envelope` au fichier `path`, créé s'il n'existe pas, et rend ce qu'il
 /// porte alors. Le fichier est réécrit en entier, sans ses commentaires ; sous Unix, il est créé en
-/// 0644, que l'umask de la machine peut encore restreindre. Un lien symbolique est remplacé par un fichier, sa
-/// cible inchangée, et un `<fichier>.new` déjà présent est remplacé. Deux ajouts faits en même temps au même fichier ne sont pas protégés. `Ok` ne dit pas qu'il
-/// porte assez de signatures.
+/// 0644, que l'umask de la machine peut encore restreindre. Un lien symbolique est remplacé par un
+/// fichier, sa cible inchangée, et un `<fichier>.new` déjà présent est remplacé. Deux ajouts faits
+/// en même temps au même fichier ne sont pas protégés. `Ok` ne dit pas qu'il porte assez de
+/// signatures.
 ///
 /// # Errors
 ///
