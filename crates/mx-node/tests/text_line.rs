@@ -261,6 +261,20 @@ fn very_deep_nesting_does_not_overflow() {
 }
 
 #[test]
+fn beyond_127_levels_the_line_is_said_too_deeply_nested() {
+    // Un objet, puis des tableaux : `levels` niveaux en tout.
+    let nested = |levels: usize| {
+        let inner = levels - 1;
+        format!("{{\"a\":{}{}}}", "[".repeat(inner), "]".repeat(inner))
+    };
+    let (_, shallow) = fault(nested(127).as_bytes());
+    assert_eq!(shallow, Fault::Version(None));
+    let (_, deep) = fault(nested(128).as_bytes());
+    assert_eq!(deep, Fault::TooDeep);
+    assert_eq!(deep.to_string(), "JSON trop imbriqué");
+}
+
+#[test]
 fn what_the_reader_refuses_alone() {
     let refusal = |entity: &str| match one(request(json!({ "entity": entity })).as_bytes()) {
         Err(Rejection::Refused { id, cause }) => {

@@ -83,6 +83,8 @@ pub enum Fault {
         /// À partir de 1, en octets.
         column: usize,
     },
+    #[error("JSON trop imbriqué")]
+    TooDeep,
     #[error("un objet JSON est attendu")]
     NotAnObject,
     #[error("champ « {0} » en double")]
@@ -254,6 +256,8 @@ impl Fields {
         }
         serde_json::from_str(text).map_err(|error| match error.classify() {
             Category::Data => Fault::NotAnObject,
+            // `serde_json` s'arrête au 128e niveau et ne le dit que par son texte.
+            _ if error.to_string().starts_with("recursion limit exceeded") => Fault::TooDeep,
             _ => Fault::Json {
                 column: error.column(),
             },
