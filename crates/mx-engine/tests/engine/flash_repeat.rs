@@ -639,6 +639,35 @@ fn an_alert_the_custody_has_given_up_on_is_repeated() {
 }
 
 #[test]
+fn the_departure_of_another_body_of_the_same_length_does_not_start_the_delay() {
+    let mut engine = credited();
+    ready(&mut engine, 0);
+    write(
+        &mut engine,
+        "/t1/c42/obs/track/spent",
+        Priority::Routine,
+        40,
+    );
+    alert(&mut engine, "/t1/c42/obs/alert/spent", 50);
+    // `a0` part avant que le renvoi soit allumé, `a1`, de même longueur, après.
+    engine.set_link_flash_repeat(LINK, false);
+    assert_eq!(data(&alert(&mut engine, "/t1/c42/obs/alert/a0", 100)), []);
+    engine.set_link_flash_repeat(LINK, true);
+    assert_eq!(data(&alert(&mut engine, "/t1/c42/obs/alert/a1", 100)), []);
+    let mut sent = Vec::new();
+    for ms in [1_000, 2_000, 3_000] {
+        sent = ready(&mut engine, ms);
+    }
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].bytes.windows(8).any(|w| w == b"alert/a1"),
+        "{sent:?}"
+    );
+    assert_eq!(ready(&mut engine, 5_999), []);
+    assert_eq!(ready(&mut engine, 6_000), sent);
+}
+
+#[test]
 fn a_first_send_the_queue_drops_frees_its_place() {
     let mut engine = credited();
     ready(&mut engine, 0);
