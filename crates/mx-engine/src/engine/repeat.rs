@@ -107,7 +107,8 @@ impl<
     /// Aucun accusé n'est attendu : l'envoi ne dit pas que le voisin a reçu. Un renvoi ne part
     /// qu'avec du crédit, quand aucune donnée `Flash` ni `Immediate` n'attend et que la réserve
     /// `Routine` n'a rien à prendre, un seul à la fois. Une alerte que la file écarte (budget
-    /// abaissé) garde sa place jusqu'à ce que la file se vide. Rien ne signale un renvoi abandonné : alerte remplacée par une version
+    /// abaissé) garde sa place jusqu'à ce que la file se vide. Rien ne signale un renvoi
+    /// abandonné : alerte remplacée par une version
     /// plus récente du même objet, révoquée, interdite, bloquée, renvoyée par la garde à ce
     /// voisin, trop grosse pour le budget du lien, ou journal illisible. Au-delà de 32 alertes en
     /// attente sur un lien, la suivante n'est pas renvoyée et
@@ -233,7 +234,7 @@ impl<
             || self
                 .schedulers
                 .get(&link)
-                .is_none_or(Scheduler::holds_urgent)
+                .is_none_or(Scheduler::next_frame_claimed)
             || self
                 .answer_queues
                 .get(&link)

@@ -460,7 +460,7 @@ impl Counts {
 }
 
 impl Scheduler for LinkScheduler {
-    fn holds_urgent(&self) -> bool {
+    fn next_frame_claimed(&self) -> bool {
         self.has_high_priority() || self.reserve_due()
     }
 

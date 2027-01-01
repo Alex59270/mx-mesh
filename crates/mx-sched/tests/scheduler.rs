@@ -848,11 +848,19 @@ fn a_frame_owed_to_routine_counts_as_urgent_until_it_leaves() {
     scheduler.enqueue(operation(Priority::Flash, "/t1/c42/obs/track/f", 2, 150));
     assert!(scheduler.next_frame(200).is_some(), "la `Flash`");
     assert!(
-        scheduler.holds_urgent(),
+        scheduler.next_frame_claimed(),
         "la trame suivante est due à la `Routine`"
     );
     assert!(scheduler.next_frame(200).is_some(), "la `Routine`");
-    assert!(!scheduler.holds_urgent());
+    assert!(!scheduler.next_frame_claimed());
+
+    // Un tour reste dû à la `Routine`, mais le budget l'écarte : la file vide ne réclame rien.
+    scheduler.enqueue(operation(Priority::Routine, "/t1/c42/obs/track/s", 3, 150));
+    scheduler.enqueue(operation(Priority::Flash, "/t1/c42/obs/track/g", 4, 150));
+    assert!(scheduler.next_frame(200).is_some(), "la `Flash`");
+    assert!(scheduler.next_frame_claimed());
+    assert_eq!(scheduler.next_frame(100), None);
+    assert!(!scheduler.next_frame_claimed(), "file vide");
 }
 
 #[test]
@@ -863,11 +871,11 @@ fn only_waiting_flash_or_immediate_counts_as_urgent() {
         (Priority::Routine, false),
     ] {
         let mut scheduler = scheduler(0);
-        assert!(!scheduler.holds_urgent(), "file vide");
+        assert!(!scheduler.next_frame_claimed(), "file vide");
         scheduler.enqueue(operation(priority, "/t1/c42/obs/track/a", 1, 40));
-        assert_eq!(scheduler.holds_urgent(), urgent, "{priority:?}");
+        assert_eq!(scheduler.next_frame_claimed(), urgent, "{priority:?}");
         scheduler.next_frame(1_200).expect("une trame");
-        assert!(!scheduler.holds_urgent(), "sortie");
+        assert!(!scheduler.next_frame_claimed(), "sortie");
     }
 }
 
