@@ -31,6 +31,22 @@ class Ecarts(unittest.TestCase):
         self.assertEqual(temoin.ecarts({"equipe-a": A}, {"equipe-a": vu}), [])
 
 
+class Interdits(unittest.TestCase):
+    def test_objet_arrive_malgre_la_coupure(self):
+        self.assertEqual(
+            temoin.ecarts({}, {"equipe-d": A}, ["equipe-d"]),
+            ["equipe-d : arrivé malgré la coupure"],
+        )
+
+    def test_objet_reste_de_l_autre_cote(self):
+        self.assertEqual(temoin.ecarts({"equipe-a": A}, {"equipe-a": A}, ["equipe-d"]), [])
+
+    def test_arguments(self):
+        attendu, interdits = temoin.arguments_attendus(["x=1,2,2026-01-01T10:00:00Z", "!y"])
+        self.assertEqual(attendu, {"x": temoin.Position("1", "2", "2026-01-01T10:00:00Z")})
+        self.assertEqual(interdits, ["y"])
+
+
 class Flux(unittest.TestCase):
     def test_evenements_coupes_n_importe_ou(self):
         brut = b"".join(temoin.evenement(uid, A) for uid in ("equipe-a", "equipe-d"))

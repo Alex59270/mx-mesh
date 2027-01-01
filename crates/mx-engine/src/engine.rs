@@ -58,6 +58,7 @@ mod cut_parents;
 pub(crate) use cut_parents::CutCount;
 mod registry_link;
 mod relay;
+mod repeat;
 mod sync;
 
 /// Identifiant d'un lien du nœud. Le moteur ne l'interprète pas : l'appelant associe chaque
@@ -822,6 +823,7 @@ pub struct Engine<S, G, A = Registry, Q = LinkScheduler, C = StaticPolicy, R = R
     flash_relays: BTreeSet<LinkId>,
     /// Liens dont le voisin relance l'échange en se faisant de nouveau entendre.
     auto_restores: BTreeSet<LinkId>,
+    repeats: repeat::Repeats,
     registry_links: LinkTable<RegistryLink>,
     peers: BTreeMap<LinkId, NodeId>,
     custody: CustodyState<C>,
@@ -990,6 +992,7 @@ impl<S: Store, G: Signer, A: AccessPolicy, Q: Scheduler + Clone, C: CustodyPolic
             relayed: BTreeSet::new(),
             flash_relays: BTreeSet::new(),
             auto_restores: BTreeSet::new(),
+            repeats: repeat::Repeats::default(),
             registry_links: LinkTable::default(),
             peers: BTreeMap::new(),
             custody,
@@ -1073,6 +1076,7 @@ impl<
             relayed: self.relayed,
             flash_relays: self.flash_relays,
             auto_restores: self.auto_restores,
+            repeats: self.repeats,
             registry_links: self.registry_links,
             peers: self.peers,
             custody: self.custody,
@@ -1237,6 +1241,7 @@ impl<
             self.custody.next_ack_deadline(),
             self.syncs.next_resend(),
             self.syncs.next_work(),
+            self.next_repeat(),
         ]
         .into_iter()
         .flatten()
@@ -1341,6 +1346,7 @@ impl<
         levels.evicted = self.pending.evicted();
         levels.answers_dropped = self.answers_dropped;
         levels.deactivated = self.names.deactivated();
+        levels.flash_repeats_capped = self.flash_repeats_capped();
         self.metrics.snapshot(levels)
     }
 
@@ -1690,6 +1696,7 @@ impl<
                     bucket.leave(Some(link));
                 }
                 self.link_credits.remove(&link);
+                self.repeats.forget(link, false);
                 self.syncs.forget(link);
                 self.close_sessions_if_gone(link);
                 self.bootstraps.remove(&link);
@@ -1730,6 +1737,7 @@ impl<
                 self.link_credits.remove(&link);
             }
         }
+        self.repeats.forget(link, false);
         self.syncs.forget(link);
         self.bootstraps.insert(
             link,
@@ -2088,6 +2096,7 @@ impl<
                     continue;
                 };
                 carried = true;
+                self.plan_repeat(link, &emission.meta, &bytes);
                 let item = operation_item(&emission.meta, bytes);
                 if self.queue(link, item, &emission.parents) {
                     enqueued_ready = true;
@@ -2717,6 +2726,7 @@ impl<
             if let Some(state) = self.registry_links.get_mut(&link) {
                 state.drop_oversized(now, budget);
             }
+            self.release_repeat(link);
             let next = self
                 .schedulers
                 .get_mut(&link)
@@ -2724,6 +2734,10 @@ impl<
             let Some(frame) = next else {
                 if let Some(state) = self.registry_links.get_mut(&link) {
                     state.forget_queued(now);
+                }
+                // L'envoi du registre en cours tient encore des corps hors de la file.
+                if !self.registry_syncs.contains_key(&link) {
+                    self.repeats.forget(link, true);
                 }
                 break;
             };
@@ -2764,12 +2778,16 @@ impl<
             if let Ok(message) = sync_message(body) {
                 self.syncs.on_sync_sent(link, &message, now);
             }
-        } else if let Some(state) = self
-            .registry_links
-            .get_mut(&link)
-            .filter(|state| state.holds_queued())
-        {
-            state.note_sent(now, body);
+        } else {
+            let monotonic = self.guard.monotonic();
+            self.repeats.note_sent(link, monotonic, body);
+            if let Some(state) = self
+                .registry_links
+                .get_mut(&link)
+                .filter(|state| state.holds_queued())
+            {
+                state.note_sent(now, body);
+            }
         }
     }
 

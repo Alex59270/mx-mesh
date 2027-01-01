@@ -1672,6 +1672,7 @@ dependencies = [
  "mx-store-mem",
  "mx-store-redb",
  "mx-transport-udp",
+ "proptest",
  "rcgen",
  "rustix",
  "rustls",

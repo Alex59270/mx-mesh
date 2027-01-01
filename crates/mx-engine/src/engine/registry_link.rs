@@ -75,13 +75,13 @@ pub(super) enum Demand {
 /// même condensé seraient confondus : la sortie de l'un libérerait le lien, et un envoi complet de
 /// trop pourrait partir ; rien d'autre ne dépend de cette trace.
 #[derive(Debug, PartialEq, Eq)]
-struct QueuedBody {
-    len: usize,
+pub(super) struct QueuedBody {
+    pub(super) len: usize,
     digest: u64,
 }
 
 impl QueuedBody {
-    fn of(body: &[u8]) -> Self {
+    pub(super) fn of(body: &[u8]) -> Self {
         let [a, b, c, d, e, f, g, h, ..] = *envelope_digest(body).as_bytes();
         Self {
             len: body.len(),

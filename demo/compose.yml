@@ -44,6 +44,12 @@ services:
       [noeud-a:/vol/a, noeud-b:/vol/b, noeud-c:/vol/c, noeud-d:/vol/d, noeud-e:/vol/e,
        srv-a:/vol/srv-a, srv-b:/vol/srv-b, srv-c:/vol/srv-c, srv-d:/vol/srv-d, srv-e:/vol/srv-e]
 
+  # Jamais démarré par `up` : `liens.sh` lance son image dans la pile réseau d'un nœud.
+  liens:
+    profiles: [liens]
+    image: mx-demo-liens
+    build: { context: .., dockerfile: demo/Dockerfile, target: liens }
+
   a:
     <<: *noeud
     volumes: [noeud-a:/vol/noeud]

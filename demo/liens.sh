@@ -1,0 +1,143 @@
+#!/bin/sh
+# Coupe, dégrade et rétablit les liens de la démonstration, sans arrêter ni prévenir les nœuds.
+# Chaque geste passe par un conteneur bref, dans la pile réseau du nœud, avec le seul `NET_ADMIN`.
+set -eu
+cd "$(dirname "$0")"
+
+PROJET=mx-demo
+LIENS="ab bc cd de"
+NOEUDS="a b c d e"
+# Les conteneurs brefs, et eux seuls.
+ETIQUETTE=mx.demo.coupure=$PROJET
+
+usage() {
+    echo "usage : sh demo/liens.sh couper LIEN | isoler NOEUD | partager NOEUDS |" \
+        "degrader LIEN PERTE RETARD_MS | retablir [LIEN…] | etat | nettoyer" >&2
+    echo "LIEN : ab, bc, cd ou de ; NOEUD : a à e ; NOEUDS : un côté du partage, comme a,b" >&2
+    exit 2
+}
+
+# Adresse du nœud $2 sur le lien $1, telle que `compose.yml` la fixe.
+adresse() {
+    case $1$2 in
+    aba) echo 10.214.1.2 ;; abb) echo 10.214.1.3 ;;
+    bcb) echo 10.214.2.2 ;; bcc) echo 10.214.2.3 ;;
+    cdc) echo 10.214.3.2 ;; cdd) echo 10.214.3.3 ;;
+    ded) echo 10.214.4.2 ;; dee) echo 10.214.4.3 ;;
+    esac
+}
+
+est_lien() { case " $LIENS " in *" $1 "*) ;; *) return 1 ;; esac; }
+est_noeud() { case " $NOEUDS " in *" $1 "*) ;; *) return 1 ;; esac; }
+entier() { case $1 in '' | *[!0-9]*) return 1 ;; esac; }
+
+# Exécuté dans le conteneur bref : ADRESSE voir | normal | netem…
+# L'interface se trouve par l'adresse : les noms `ethN` changent d'un lancement à l'autre.
+BOUT='
+i=$(ip -o -4 addr show | awk -v a="$1/24" "\$4 == a { print \$2 }")
+[ -n "$i" ] || { echo "aucune interface à l’adresse $1" >&2; exit 1; }
+shift
+case $1 in
+voir) tc qdisc show dev "$i" root ;;
+normal) case $(tc qdisc show dev "$i" root) in *netem*) tc qdisc del dev "$i" root ;; esac ;;
+*) tc qdisc replace dev "$i" root "$@" ;;
+esac
+'
+
+# bout LIEN NOEUD GESTE…
+bout() {
+    ip=$(adresse "$1" "$2")
+    noeud=$2
+    shift 2
+    id=$(docker compose -p "$PROJET" -f compose.yml ps -q "$noeud")
+    [ -n "$id" ] || { echo "le nœud $noeud ne tourne pas" >&2; return 1; }
+    code=0
+    # L'erreur va dans une variable, sans fichier qu'une interruption laisserait ; la sortie passe.
+    { erreur=$(docker run --rm --init --pull never --label mx.demo=1 --label "$ETIQUETTE" \
+        --network "container:$id" --cap-drop ALL --cap-add NET_ADMIN \
+        --security-opt no-new-privileges --read-only mx-demo-liens \
+        sh -euc "$BOUT" bout "$ip" "$@" 2>&1 1>&3 3>&-) || code=$?; } 3>&1
+    case $erreur in
+    *'qdisc kind is unknown'*)
+        echo "le noyau de cette machine n'a pas le module sch_netem (et n'a pas pu le charger) :" \
+            "aucune coupure possible" >&2
+        ;;
+    ?*) echo "$erreur" >&2 ;;
+    esac
+    [ $code -eq 0 ] || return 1
+}
+
+# sur_le_lien LIEN GESTE… : les deux bouts, tous deux essayés même si le premier échoue.
+sur_le_lien() {
+    lien=$1
+    shift
+    # Pas `r` : sans variables locales, il écraserait celui de `retablir`.
+    echec=0
+    bout "$lien" "${lien%?}" "$@" || echec=1
+    bout "$lien" "${lien#?}" "$@" || echec=1
+    return $echec
+}
+
+# partager COTE : coupe chaque lien dont un seul bout est dans COTE (« a,b »).
+partager() {
+    cote=" $(echo "$1" | tr ',' ' ') "
+    for n in $cote; do est_noeud "$n" || usage; done
+    for l in $LIENS; do
+        dedans=0
+        case $cote in *" ${l%?} "*) dedans=$((dedans + 1)) ;; esac
+        case $cote in *" ${l#?} "*) dedans=$((dedans + 1)) ;; esac
+        [ $dedans -ne 1 ] || sur_le_lien "$l" netem loss 100%
+    done
+}
+
+case ${1:-} in
+couper)
+    [ $# -eq 2 ] && est_lien "$2" || usage
+    sur_le_lien "$2" netem loss 100%
+    ;;
+isoler)
+    [ $# -eq 2 ] && est_noeud "$2" || usage
+    partager "$2"
+    ;;
+partager)
+    [ $# -eq 2 ] || usage
+    partager "$2"
+    ;;
+degrader)
+    [ $# -eq 4 ] && est_lien "$2" && entier "$3" && entier "$4" || usage
+    sur_le_lien "$2" netem loss "$3%" delay "$4ms"
+    ;;
+retablir)
+    shift
+    [ $# -gt 0 ] || set -- $LIENS
+    for l; do est_lien "$l" || usage; done
+    r=0
+    for l; do sur_le_lien "$l" normal || r=1; done
+    exit $r
+    ;;
+nettoyer)
+    # Un signal reçu pendant `docker run` peut laisser un conteneur créé, que `--rm` n'efface pas.
+    restes=$(docker ps -aq --filter "label=$ETIQUETTE")
+    [ -n "$restes" ] || exit 0
+    erreur=$(docker rm -f $restes 2>&1 >/dev/null) || {
+        # Un conteneur que `--rm` efface déjà n'est pas un échec.
+        autres=$(printf '%s\n' "$erreur" | grep -v 'already in progress' || :)
+        [ -z "$autres" ] || {
+            echo "$autres" >&2
+            exit 1
+        }
+    }
+    ;;
+etat)
+    for l in $LIENS; do
+        for n in "${l%?}" "${l#?}"; do
+            vu=$(bout "$l" "$n" voir)
+            case $vu in
+            *netem*) echo "lien $l, côté $n : netem${vu#*limit 1000}" ;;
+            *) echo "lien $l, côté $n : normal" ;;
+            esac
+        done
+    done
+    ;;
+*) usage ;;
+esac

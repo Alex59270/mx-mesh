@@ -17,6 +17,7 @@ mod node;
 #[cfg(target_os = "linux")]
 mod report;
 mod reset;
+mod revoke;
 mod rights;
 #[cfg(target_os = "linux")]
 mod run;
