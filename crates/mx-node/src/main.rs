@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use mx_node::{create_chain, system_entropy, ChainLength, Config, Rights, RESET_LOSSES};
 #[cfg(target_os = "linux")]
-use mx_node::{start, start_text, Report, SystemHost};
+use mx_node::{start, start_text, Report, StartError, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule> [nombre]
@@ -144,15 +144,12 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
 
 /// Les refus et le déroulement vont sur la sortie d'erreur.
 #[cfg(target_os = "linux")]
-fn launch(config: &Path, text: bool) -> ExitCode {
+fn launched(
+    config: &Path,
+    start: fn(&Path, &mut SystemHost, &mut Report) -> Result<(), StartError>,
+) -> ExitCode {
     let mut report = Report::new(std::io::stderr());
-    let started = SystemHost::new().and_then(|mut host| {
-        if text {
-            start_text(config, &mut host, &mut report)
-        } else {
-            start(config, &mut host, &mut report)
-        }
-    });
+    let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
     let code = match started {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -165,8 +162,19 @@ fn launch(config: &Path, text: bool) -> ExitCode {
     code
 }
 
+#[cfg(target_os = "linux")]
+fn launch(config: &Path) -> ExitCode {
+    launched(config, start)
+}
+
+/// `run --json`.
+#[cfg(target_os = "linux")]
+fn launch_text(config: &Path) -> ExitCode {
+    launched(config, start_text)
+}
+
 #[cfg(not(target_os = "linux"))]
-fn launch(_config: &Path, _text: bool) -> ExitCode {
+fn launch(_config: &Path) -> ExitCode {
     let _ = writeln!(
         std::io::stderr(),
         "mx-node : `run` ne fonctionne que sous Linux"
@@ -174,16 +182,19 @@ fn launch(_config: &Path, _text: bool) -> ExitCode {
     ExitCode::FAILURE
 }
 
+#[cfg(not(target_os = "linux"))]
+use launch as launch_text;
+
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     if let [command, config] = arguments.as_slice() {
         if command == "run" {
-            return launch(Path::new(config), false);
+            return launch(Path::new(config));
         }
     }
     if let [command, config, flag] = arguments.as_slice() {
         if command == "run" && flag == "--json" {
-            return launch(Path::new(config), true);
+            return launch_text(Path::new(config));
         }
     }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
