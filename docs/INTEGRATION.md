@@ -14,6 +14,9 @@
 > façade `matrix` ni par `mx-node` (`#676`, §9). Le mode B et les
 > fonctionnalités Cargo du §2 ne sont pas encore livrés.
 
+Pour voir deux nœuds s'échanger des données avant de lire la suite :
+[« Essayer en 5 minutes »](../README.md#essayer-en-5-minutes), sans chiffrement ni droits d'écriture.
+
 ## 1. Ce que fait la brique, ce qu'elle ne fait pas
 
 mx synchronise les données de votre système entre des nœuds reliés par un réseau maillé
