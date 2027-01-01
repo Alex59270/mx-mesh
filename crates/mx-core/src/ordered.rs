@@ -11,6 +11,7 @@ pub use compact::{map, set, sort, sort_unstable_by_key};
 pub use standard::{map, set, sort, sort_unstable_by_key};
 
 /// Le chemin compact, compilé sur toutes les cibles pour être comparé à l'autre.
+#[doc(hidden)]
 pub mod compact {
     use alloc::collections::{BTreeMap, BTreeSet};
 

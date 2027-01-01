@@ -63,7 +63,7 @@ Les calculs marqués « estimation » sont faits ici et restent à confirmer par
 | L-29 | L'HLC n'est pas un ordre causal : même un nœud honnête peut émettre `HLC(enfant) < HLC(parent)` (`max_clock_pull`, D-137) | faible | documentée (`#428`, 2026-12-26) ; **acceptée** (FORMAT §2.4, tri topologique DAG dans `mx-engine`) | 6a, format-v1.0 |
 | L-30 | La garde ne purge jamais son suivi : `StaticPolicy::ops` et `CustodyState::reported` grandissent avec le nombre d'opérations `state` | moyenne | nouvelle (`#429`, 2026-12-26) ; constat ouvert | après le MVP, avant de persister la garde (D-223, `#437`) |
 | L-31 | Sous pertes, la réparation de `_mx` peut tarder : après trois envois perdus, l'attente double, jusqu'à `sync_period_max` (1 h) | moyenne | nouvelle (`#453`, 2026-12-26) ; **acceptée** (D-200) | 6b |
-| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée peut ne pas atteindre un nœud qui était coupé (D-234) | moyenne | nouvelle (`#486`, 2026-12-27) ; réduite, ouverte, suivie par `#521` | 6 |
+| L-32 | Après une révocation, une écriture honnête posée sur une écriture retirée peut ne pas atteindre un nœud qui était coupé (D-234) | moyenne | nouvelle (`#486`, 2026-12-27) ; réduite, ouverte, suivie par `#521` ; trafic sur plusieurs entités **accepté** pour le MVP | 6 |
 | L-33 | Une clé révoquée peut être acceptée de nouveau après le retrait d'une clé d'administration ou une remise à zéro du journal | moyenne | nouvelle (cadrage T7a, 2026-12-27) ; **acceptée** (D-219, D-222, D-230, D-239) | 7a |
 | L-34 | Sur un lien Zenoh en UDP, une déclaration d'abonnement perdue peut rendre un sens muet toute la session | haute | nouvelle (`#476`, 2026-12-27) ; ouverte, suivie par `#550` | 8 |
 | L-35 | MVP sans purge : le journal des `state`, de `_mx` et des `obs` de noms neufs grandit sans borne, sur disque et en mémoire | moyenne | nouvelle (2026-12-28) ; `state` et `_mx` : **acceptée** jusqu'à la purge (D-221) ; `obs` de noms neufs : ouverte, suivie par `#583` | 7a, après MVP |
@@ -939,7 +939,10 @@ entités et de longues piles, il revient par bouffées bien au-dessus. La récep
 changent rien ; avant le blocage (`#694`), le trafic y était plus fort et continu. Cas voisin : une
 observation du nœud révoqué datée d'avant l'horizon laissait 24 graines sur 30 en désaccord ; depuis
 que l'`obs` retirée est enlevée du journal (D-235, `#592`), les 30 graines convergent, et aucun nœud
-ne la publie là où plus aucun ne l'a. **Statut (2026-12-31) : réduite par `#521`, ouverte.** `#521`
+ne la publie là où plus aucun ne l'a. **Accepté par le mainteneur pour le MVP (2026-12-31)** : le
+critère de `#521` « le trafic s'éteint » (piles de 20 et 60) n'est pas tenu sur plusieurs entités ;
+il l'est sur une seule (simulé). **Statut (2026-12-31) : réduite par `#521`, ouverte ; trafic qui ne
+s'éteint pas sur plusieurs entités accepté pour le MVP.** `#521`
 bloque la tranche 9a ; tant qu'il est ouvert, la révocation se présente « garantie hors partition
 simultanée » (D-246).
 

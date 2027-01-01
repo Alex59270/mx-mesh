@@ -32,6 +32,7 @@ pub enum ElfError {
     BadMagic,
     NotElf32LittleEndian,
     OutOfBounds,
+    SansFonction,
 }
 
 impl std::error::Error for ElfError {}
@@ -43,6 +44,7 @@ impl fmt::Display for ElfError {
             Self::BadMagic => write!(f, "signature ELF absente"),
             Self::NotElf32LittleEndian => write!(f, "ELF32 petit-boutiste attendu"),
             Self::OutOfBounds => write!(f, "table d'en-têtes ELF hors limites"),
+            Self::SansFonction => write!(f, "aucune fonction dans la table des symboles"),
         }
     }
 }
@@ -260,20 +262,25 @@ pub fn contient_un_symbole(bytes: &[u8], fragment: &str) -> Result<bool, ElfErro
 }
 
 /// Nom d'une fonction des tris de `core` présente dans la table des symboles, démanglé ou non.
-/// `None` ne dit rien d'un tri que le compilateur a entièrement intégré à son appelant, ni d'un
-/// ELF sans table des symboles.
+/// `None` ne dit rien d'un tri que le compilateur a entièrement intégré à son appelant.
 ///
 /// # Errors
 ///
-/// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide.
+/// Rend [`ElfError`] si le tampon n'est pas un ELF32 petit-boutiste valide, et
+/// [`ElfError::SansFonction`] sans table des symboles ou sans fonction dans cette table.
 pub fn tri_de_core(bytes: &[u8]) -> Result<Option<&str>, ElfError> {
     const FORMES: [&str; 3] = ["4core5slice4sort", "core..slice..sort", "core::slice::sort"];
     let mut trouve = None;
+    let mut vu = false;
     pour_chaque_fonction(bytes, |nom, _, _| {
+        vu = true;
         if trouve.is_none() && FORMES.iter().any(|forme| nom.contains(forme)) {
             trouve = Some(nom);
         }
     })?;
+    if !vu {
+        return Err(ElfError::SansFonction);
+    }
     Ok(trouve)
 }
 
@@ -478,6 +485,14 @@ mod tests {
             ("_RNvNtCs1_4core5slice6memchr6memchr", 0x201, 4),
         ]);
         assert_eq!(tri_de_core(&elf).expect("elf valide"), None);
+    }
+
+    /// Sans table, ou avec une table sans fonction, l'absence d'un tri ne prouve rien.
+    #[test]
+    fn refuses_an_image_without_function_symbols() {
+        for elf in [make_synthetic_elf(), elf_de_symboles(&[])] {
+            assert_eq!(tri_de_core(&elf), Err(ElfError::SansFonction));
+        }
     }
 
     #[test]
