@@ -1,0 +1,8 @@
+# Cas S2, sans mx : un relais près de `taky-a`, qui joint `taky-d` par `lien-cd`.
+services:
+  relais:
+    # Même réglage, mêmes réseaux et même volume que la passerelle du site a.
+    extends: { file: compose-S1.yml, service: passerelle-a }
+    command: [python, /demo/passerelle.py, relais, taky-a, taky-d]
+  taky-d:
+    networks: { lien-cd: { ipv4_address: 10.214.3.3 } }

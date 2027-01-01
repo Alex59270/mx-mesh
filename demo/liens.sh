@@ -12,7 +12,7 @@ ETIQUETTE=mx.demo.coupure=$PROJET
 
 usage() {
     echo "usage : sh demo/liens.sh couper LIEN | isoler NOEUD | partager NOEUDS |" \
-        "degrader LIEN PERTE RETARD_MS | retablir [LIEN…] | etat | nettoyer" >&2
+        "degrader LIEN PERTE RETARD_MS | retablir [LIEN…] | etat | nettoyer | octets LIEN…" >&2
     echo "LIEN : ab, bc, cd ou de ; NOEUD : a à e ; NOEUDS : un côté du partage, comme a,b" >&2
     exit 2
 }
@@ -39,6 +39,8 @@ i=$(ip -o -4 addr show | awk -v a="$1/24" "\$4 == a { print \$2 }")
 shift
 case $1 in
 voir) tc qdisc show dev "$i" root ;;
+# Octets sortis ; ce que netem jette n’y est pas compté.
+octets) awk -v i="$i:" "\$1 == i { print \$10; n = 1 } END { exit !n }" /proc/net/dev ;;
 normal) case $(tc qdisc show dev "$i" root) in *netem*) tc qdisc del dev "$i" root ;; esac ;;
 *) tc qdisc replace dev "$i" root "$@" ;;
 esac
@@ -49,7 +51,13 @@ bout() {
     ip=$(adresse "$1" "$2")
     noeud=$2
     shift 2
-    id=$(docker compose -p "$PROJET" -f compose.yml ps -q "$noeud")
+    # Comparaison sans mx : ces services tiennent les places de `c` et `d` sur `lien-cd`.
+    case ${MX_DEMO_CAS:-}$noeud in
+    S1c) noeud=passerelle-a ;; S1d) noeud=passerelle-d ;;
+    S2c) noeud=relais ;; S2d) noeud=taky-d ;;
+    esac
+    id=$(docker compose -p "$PROJET" -f compose.yml \
+        ${MX_DEMO_CAS:+-f "compose-$MX_DEMO_CAS.yml"} ps -q "$noeud")
     [ -n "$id" ] || { echo "le nœud $noeud ne tourne pas" >&2; return 1; }
     code=0
     # L'erreur va dans une variable, sans fichier qu'une interruption laisserait ; la sortie passe.
@@ -127,6 +135,20 @@ nettoyer)
             exit 1
         }
     }
+    ;;
+octets)
+    # Somme des deux bouts de chaque lien nommé ; un bout illisible fait tout échouer.
+    shift
+    total=0
+    for l; do
+        est_lien "$l" || usage
+        for n in "${l%?}" "${l#?}"; do
+            vu=$(bout "$l" "$n" octets)
+            entier "$vu" || { echo "compteur illisible sur le lien $l, côté $n" >&2; exit 1; }
+            total=$((total + vu))
+        done
+    done
+    echo $total
     ;;
 etat)
     for l in $LIENS; do

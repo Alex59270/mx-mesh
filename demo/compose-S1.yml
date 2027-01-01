@@ -1,0 +1,28 @@
+# Cas S1, sans mx : une passerelle par site, à la place de `c` et de `d` sur `lien-cd`.
+x-passerelle: &passerelle
+  image: mx-demo-outils
+  labels: { mx.demo: "1" }
+  pull_policy: never
+  user: "10001"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  tmpfs: [/tmp]
+  mem_limit: 256m
+  pids_limit: 100
+  environment: { TEMOIN_TLS: /vol/serveur/tak }
+  depends_on:
+    certificats: { condition: service_completed_successfully }
+
+services:
+  passerelle-a:
+    <<: *passerelle
+    build: { context: .., dockerfile: demo/Dockerfile, target: outils }
+    command: [python, /demo/passerelle.py, diffusion, taky-a, passerelle-d]
+    volumes: [srv-a:/vol/serveur:ro]
+    networks: { tak-a: {}, lien-cd: { ipv4_address: 10.214.3.2 } }
+  passerelle-d:
+    <<: *passerelle
+    command: [python, /demo/passerelle.py, diffusion, taky-d, passerelle-a]
+    volumes: [srv-d:/vol/serveur:ro]
+    networks: { tak-d: {}, lien-cd: { ipv4_address: 10.214.3.3 } }

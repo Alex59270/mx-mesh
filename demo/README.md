@@ -13,8 +13,8 @@ Seules les positions passent. **mx ne transmet ni alerte, ni évacuation, ni des
 sur lui pour l'urgence.** mx garde la dernière position de chaque objet, pas son trajet.
 
 Les cinq nœuds partagent une même clé d'essai pour leurs liens. Les coupures sont posées par le
-noyau de la machine (`netem`) sur des liens virtuels. Aucune comparaison avec et sans mx, ni
-exclusion d'un nœud, n'est montrée ici.
+noyau de la machine (`netem`) sur des liens virtuels. Aucune
+exclusion d'un nœud n'est montrée ici.
 
 ## Lancer, vérifier, arrêter
 
@@ -147,6 +147,14 @@ une seule machine, cas `lien` (`c–d`), sans perte ni retard ajoutés, commit `
 L'accord est constaté par des rondes de contrôle successives : un temps est surestimé de quelques
 secondes. **Les deux lancements diffèrent nettement** et l'écart n'est pas expliqué : ne pas tirer
 une valeur typique d'un seul. Les cas `noeud`, `partage` et `pertes` ne sont pas chronométrés ici.
+
+## Avec et sans mx
+
+`sh demo/demo.sh comparaison [passages] [fichier]` (5 passages ; `python3` requis, aucune
+démonstration déjà lancée) joue la même coupure dans trois montages, décrits avec leurs résultats dans
+[`docs/RESULTATS.md`](../docs/RESULTATS.md). Compter six minutes par passage et par montage. Codes :
+0, tableau écrit ; 1, un passage n'a pas pu être mesuré, **aucun tableau**, pile effacée ; 4,
+tableau écrit mais charge au-delà de 6, série à refaire.
 
 ## Temps observés
 
