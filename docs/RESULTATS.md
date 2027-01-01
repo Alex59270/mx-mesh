@@ -6247,6 +6247,59 @@ Deux moteurs, aller de 50 ms, relance allumée, essai jetable.
 
 Il reste 716 o sous le plafond de Flash.
 
+## Renvoi borné d'une alerte `Flash` (#564, D-272, 2026-12-31)
+
+Tout est **simulé** (`mx-sim` et moteurs), essais jetables : rien n'est mesuré sur un lien réel.
+« Avant » : même code, renvoi coupé ; « après » : renvoi allumé. Deux moteurs, 50 ms d'aller.
+
+### Alertes sous pertes
+
+Une heure par graine, 30 graines, relance allumée, lien sans débit borné ; une `obs` par seconde d'un
+côté, une alerte `state` toutes les 8 à 12 s de l'autre (9 491 alertes, toutes arrivées). Coupures :
+20 s toutes les 2 min, sans `LinkDown`. Délai de l'écriture à l'arrivée, en s.
+
+| pertes | coupures | avant p50 / p99 / max | après p50 / p99 / max | octets |
+|---:|:--|---:|---:|---:|
+| 10 % | non | 0,10 / 25,41 / 70,2 | 0,10 / 3,15 / 24,3 | +9,1 % |
+| 10 % | oui | 0,11 / 32,70 / 80,2 | 0,11 / 20,44 / 87,0 | +10,0 % |
+| 30 % | non | 0,12 / 82,11 / 165,3 | 0,12 / 23,96 / 155,4 | -0,3 % |
+| 30 % | oui | 0,13 / 88,28 / 203,1 | 0,13 / 77,31 / 172,7 | +4,3 % |
+
+Le p99 des `obs` reste à 0,2 s. Le pire cas d'une seule graine peut monter (80,2 → 87,0 s).
+
+### Rafale de 50 alertes à 9 600 bit/s
+
+Trames de 200 o, sans crédit de lien ni relance, 240 rafales (une par graine), avec des `obs` des
+deux côtés et des `state` toutes les 5 s. Délai en s.
+
+| pertes | alertes p50 / p99 avant | après | `obs` max avant → après | `state` max avant → après | octets |
+|---:|---:|---:|---:|---:|---:|
+| 0 % | 2,97 / 5,69 | 2,97 / 5,69 | 6,64 → 7,56 | 4,96 → 5,96 | +11,3 % |
+| 10 % | 3,27 / 30,27 | 3,27 / 23,87 | 5,84 → 7,56 | 104,1 → 91,5 | +8,0 % |
+| 30 % | 4,12 / 154,45 | 4,14 / 112,46 | 5,84 → 7,56 | 199,2 → 203,4 | +3,5 % |
+
+Alertes non arrivées à la fin de l'essai à 30 % : 83 avant, 24 après.
+
+**Condition de D-272, deux lectures, sans perte.**
+
+- Pire retard de toutes les graines, avant et après : **+0,9 s** (`obs`) et **+1,0 s** (`state`), sous
+  les 2 s. D-272 cite +1,8 s, valeur de la simulation faite avant la décision.
+- À graine égale, écart du pire retard des `obs` : **111 rafales sur 240 au-delà de 2 s**, médiane
+  **+1,4 s**, maximum **+4,3 s**. Pour les `state` : aucune au-delà de 2 s, maximum +1,0 s.
+
+Cause : sans crédit de lien, le moteur remet chaque renvoi dès qu'il est dû ; les 32 renvois d'une
+rafale sont dus presque ensemble et occupent le lien d'un bloc, environ 4 s.
+
+### Repos de 24 h
+
+| 24 h, lien IP | avant (o) | après (o) |
+|---|---:|---:|
+| sans rien écrire | 396 762 | 396 762 |
+| une `obs` toutes les 30 s | 1 024 602 | 1 024 602 |
+| idem, 10 % de pertes | 1 128 570 | 1 128 570 |
+
+Mêmes égalités à 9 600 bit/s : sans alerte `Flash`, le renvoi n'émet rien.
+
 ## Crédit et budget par voisin dans la façade (`#637`, D-254)
 
 Temps simulé, `cargo test --release`. Les bancs ont tourné sur un arbre de travail non committé :

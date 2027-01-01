@@ -695,6 +695,13 @@ Cinq nœuds en maillage complet, liens de 10 Mbit/s, `sync_period` par défaut :
 30 graines). Ce qui est urgent s'écrit en `Flash`, relais allumé ; à deux nœuds, le relais n'aide
 pas.
 
+**Ce que le renvoi des alertes ne couvre pas (D-272, #564).** Une alerte `Flash` repart deux fois,
+3 s et 8 s après son premier envoi. **`mx-node` écrit en `Routine` tout ce qui vient de TAK** : il
+n'y gagne rien, sa seule écriture `Flash` étant d'administration. Restent à la relance ou à la
+réconciliation : les écritures `Immediate` et `Routine` ; une alerte écrite plus de 8 s avant la fin
+d'une coupure ; au-delà de 32 alertes en attente sur un lien ; les trois envois perdus. Sur un lien
+à crédit, un renvoi attend le crédit et les données `Flash` et `Immediate`.
+
 **Statut (D-190, 2026-12-24, corrigé par D-192, 2026-12-25, complété par #404, 2026-12-26) :
 acceptée.**
 

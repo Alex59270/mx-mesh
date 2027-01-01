@@ -327,6 +327,23 @@ rustflags = [
   lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond à une
   empreinte au plus une fois par lien et par période, plus une fois quand un envoi du registre
   vient d'être accordé parce que les registres diffèrent (D-267).
+- **Renvoi des alertes `Flash`** (D-272) : `Engine::set_link_flash_repeat(link, true)` fait repartir
+  sur `link` une opération `Flash` hors `_mx`, écrite par le nœud ou relayée par lui, deux fois au
+  plus, 3 s et 8 s après son premier envoi, au temps monotone et sans attendre d'accusé. Coupé par
+  défaut dans le moteur ; **la façade `matrix` l'allume vers tout voisin**, quelle que soit la
+  nature de son lien, et `flash_repeat(id, false)` le coupe pour un voisin. `LinkDown` vide
+  l'attente. Les échéances sont annoncées par `next_deadline`.
+  - Un renvoi reste dans le budget du lien et ne part que si aucune donnée `Flash` ou `Immediate`
+    n'attend dans le moteur, un seul à la fois. Avec un crédit de lien, il attend ce crédit ;
+    sans crédit, l'ordre est celui de votre transport.
+  - Il s'arrête si l'alerte est remplacée par une version plus récente du même objet, révoquée,
+    interdite, trop grosse pour le lien, ou si la garde la renvoie déjà à ce voisin.
+  - **32 alertes au plus** attendent un renvoi par lien. La suivante part une fois et attend la
+    réconciliation : `levels().flash_repeats_capped` la compte (`Node::metrics`).
+  - Le voisin peut la recevoir deux ou trois fois : l'`OpId` absorbe les doublons, l'hôte n'en
+    voit qu'une. Aucun format de trame ne change. Rien ne dit qu'elle est arrivée.
+  - Une alerte écrite plus de 8 s avant le retour d'un lien coupé n'en profite pas : elle attend
+    la relance (§7) ou la réconciliation. Coûts mesurés : `docs/RESULTATS.md` (`#564`).
 - **Relais `Flash`** : `Engine::set_link_flash_relay(link, true)` fait partir sur `link`, dès sa
   réception, une opération `Flash` hors `_mx` venue d'un autre lien, admise et nouvelle dans le
   journal. Coupé par défaut, lien par lien ; le réglage survit à `LinkDown`. `Immediate` et
@@ -593,6 +610,7 @@ let mut node = NodeBuilder::new(config)
 | `neighbor(NodeId)` | non | voisin joint par le transport ; une trame d'un autre émetteur est écartée ; relais `Flash` éteint (§4) |
 | `neighbor_over(NodeId, LinkKind)` | non | même déclaration, avec la nature du lien : `Ip` allume le relais `Flash`, `Radio` non ; `Ip` allume aussi la relance sur réception (§7) |
 | `flash_relay(NodeId, bool)` | non | impose le relais `Flash` vers un voisin déclaré, avant ou après sa déclaration ; le dernier appel l'emporte |
+| `flash_repeat(NodeId, bool)` | non | coupe ou rétablit le renvoi des alertes `Flash` vers un voisin déclaré (actif par défaut, §4) ; le dernier appel l'emporte |
 | `frame_budget(NodeId, FrameBudget)` | non | budget de trame de ce voisin, à la place de `transport.frame_bytes` (§5, « Débit, budget et crédit ») |
 | `link_credit(NodeId, NonZeroUsize)` | non | borne les octets en vol vers ce voisin ; **seulement sur un lien qui les annonce** (même section) |
 | `store(impl Store)` | non | journal (défaut : en mémoire) ; ses `_mx` sont rejouées dans le registre, sauf exceptions (§7) |
@@ -602,7 +620,7 @@ Le contrôle d'accès est celui du registre, *fail-closed* (§9) : sans octroi, 
 nœud ne demande aucune garde des écritures.
 `build()` échoue, sans rien démarrer, si : l'adaptateur, le transport, le registre ou
 `node.identity` manque ; le fichier d'identité est illisible ou ne fait pas 32 octets ; un voisin
-est déclaré deux fois ; `flash_relay`, `frame_budget` ou `link_credit` vise un voisin jamais
+est déclaré deux fois ; `flash_relay`, `flash_repeat`, `frame_budget` ou `link_credit` vise un voisin jamais
 déclaré ; un `frame_budget` sort de 200..=65 535 ; le journal ne se lit pas (un
 journal sur disque abîmé est refusé avant, par `RedbStore::open`, §10) ; une opération `_mx` signée
 par une clé de l'ancre
@@ -1460,6 +1478,7 @@ indique une cause possible, pas que la donnée cherchée est concernée.
 | `levels().awaiting_parents`, `awaiting_references`, `deferred_frames` | **en attente à cet instant** : opérations sans leurs parents, trames dont une référence ou l'auteur est inconnu, trames différées faute de part de vérifications | depuis quand ; une attente n'est pas une perte |
 | `levels().abandoned` | attentes abandonnées après toutes les relances | ce qui manquait |
 | `levels().evicted` | entrées chassées d'un tampon d'attente plein | lesquelles |
+| `levels().flash_repeats_capped` | alertes, comptées par lien, sans renvoi faute de place (plus de 32 en attente) : elles sont parties une fois et comptent sur la réconciliation | lesquelles, ni qu'elles sont perdues |
 | `levels().answers_dropped` | réponses à des demandes de parents d'un voisin écartées : c'est **lui** qui peut manquer une donnée | quel voisin |
 | `levels().cached_states`, `awaiting_recalc`, `deactivated` | états en mémoire, états à recalculer, noms d'entité devenus inactifs : pas des pertes | |
 | `energy()` | octets et trames émis, signatures faites, et `verify_strict` : les vérifications de signature, **celles des opérations reçues comprises** (une par forme compressée, même si plusieurs candidats sont essayés) | rien sur les octets et trames reçus |
@@ -1477,7 +1496,7 @@ remises au transport.
 Avant le premier `step`, aucun lien n'est ouvert : `links()` est vide et `link(LinkKey(0))` rend
 `None`.
 
-`abandoned`, `evicted`, `answers_dropped`, `deactivated`, les rejets et les relances se cumulent ;
+`abandoned`, `evicted`, `answers_dropped`, `flash_repeats_capped`, `deactivated`, les rejets et les relances se cumulent ;
 les autres `levels()` montent et descendent. Un rejet compte une réception : la même opération reçue
 deux fois compte deux fois.
 

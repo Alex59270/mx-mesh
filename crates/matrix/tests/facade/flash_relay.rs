@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::common::*;
 use crate::node::{builder, TestNode};
-use matrix::mx_core::Priority;
+use matrix::mx_core::{Priority, UnixMillis};
 use matrix::ports::Destination;
 use matrix::{BuildError, LinkKind, NodeBuilder};
 use mx_store_mem::MemStore;
@@ -20,21 +20,21 @@ const SYNC_PERIOD: u64 = 30_000;
 const ROUNDS: usize = 100;
 
 /// Déclarations de voisins d'un nœud, appliquées à son assembleur.
-type Declare = fn(NodeBuilder<Host, Wire>) -> NodeBuilder<Host, Wire>;
+pub(crate) type Declare = fn(NodeBuilder<Host, Wire>) -> NodeBuilder<Host, Wire>;
 
 /// Nœuds de graines 1, 2 et 3 (rangs 0, 1 et 2), reliés par un réseau qui remet chaque trame à
 /// son destinataire et la compte.
-struct Net {
-    nodes: Vec<TestNode>,
-    hosts: Vec<Host>,
-    wires: Vec<Wire>,
+pub(crate) struct Net {
+    pub(crate) nodes: Vec<TestNode>,
+    pub(crate) hosts: Vec<Host>,
+    pub(crate) wires: Vec<Wire>,
     /// (émetteur, destinataire) vers (trames, octets).
     traffic: BTreeMap<(usize, usize), (usize, usize)>,
 }
 
 impl Net {
     /// Construit les trois nœuds et laisse leurs liens s'ouvrir à l'instant 0.
-    fn new(declare: [Declare; 3]) -> Self {
+    pub(crate) fn new(declare: [Declare; 3]) -> Self {
         let wires: Vec<Wire> = (1..=3).map(Wire::alone).collect();
         let hosts: Vec<Host> = (1..=3).map(|_| Host::default()).collect();
         let nodes = (1..=3)
@@ -57,7 +57,7 @@ impl Net {
     }
 
     /// Fait avancer tous les nœuds à l'instant `ms`, jusqu'à ce qu'aucune trame ne circule.
-    fn settle(&mut self, ms: u64) {
+    pub(crate) fn settle(&mut self, ms: u64) {
         for _ in 0..ROUNDS {
             for node in &mut self.nodes {
                 let notices = node.step(at(ms)).expect("pas");
@@ -92,13 +92,25 @@ impl Net {
         any
     }
 
-    fn write(&mut self, node: usize, priority: Priority, ms: u64) {
+    pub(crate) fn write(&mut self, node: usize, priority: Priority, ms: u64) {
         self.hosts[node].push(write(ENTITY, priority, SET_ALERT));
         self.settle(ms);
     }
 
+    /// Comme [`Net::write`], mais ce que `node` émet alors se perd.
+    pub(crate) fn write_lost(&mut self, node: usize, priority: Priority, ms: u64) {
+        self.hosts[node].push(write(ENTITY, priority, SET_ALERT));
+        self.nodes[node].step(at(ms)).expect("pas");
+        self.wires[node].sent.borrow_mut().clear();
+        self.wires[node].outbox.borrow_mut().clear();
+    }
+
+    pub(crate) fn next_deadline(&self, node: usize) -> Option<UnixMillis> {
+        self.nodes[node].next_deadline()
+    }
+
     /// Nombre de fois où l'hôte du nœud `node` a reçu l'alerte.
-    fn alerts(&self, node: usize) -> usize {
+    pub(crate) fn alerts(&self, node: usize) -> usize {
         let alert = (ENTITY.to_owned(), ALERT.to_vec());
         let published = self.hosts[node].published();
         published.iter().filter(|p| **p == alert).count()
@@ -113,6 +125,24 @@ fn ip_chain() -> [Declare; 3] {
         b.neighbor_over(neighbor(1), LinkKind::Ip)
             .neighbor_over(neighbor(3), LinkKind::Ip)
     })
+}
+
+/// Trois nœuds, chacun voisin IP des deux autres.
+fn ip_chain_closed() -> [Declare; 3] {
+    [
+        |b| {
+            b.neighbor_over(neighbor(2), LinkKind::Ip)
+                .neighbor_over(neighbor(3), LinkKind::Ip)
+        },
+        |b| {
+            b.neighbor_over(neighbor(1), LinkKind::Ip)
+                .neighbor_over(neighbor(3), LinkKind::Ip)
+        },
+        |b| {
+            b.neighbor_over(neighbor(1), LinkKind::Ip)
+                .neighbor_over(neighbor(2), LinkKind::Ip)
+        },
+    ]
 }
 
 /// Le nœud du milieu déclare `middle` ; les deux bouts, leur lien en IP.
@@ -270,7 +300,7 @@ fn only_flash_is_relayed() {
     }
 }
 
-/// Trois nœuds IP en boucle, avec ou sans relais : trames et octets d'une alerte, par lien,
+/// Trois nœuds IP en boucle, avec ou sans relais, renvoi coupé : trames et octets d'une alerte, par lien,
 /// jusqu'à extinction puis sur une minute.
 fn loop_traffic(relay: bool) -> [BTreeMap<(usize, usize), (usize, usize)>; 2] {
     let declare: [Declare; 3] = if relay {
@@ -278,21 +308,42 @@ fn loop_traffic(relay: bool) -> [BTreeMap<(usize, usize), (usize, usize)>; 2] {
             |b| {
                 b.neighbor_over(neighbor(2), LinkKind::Ip)
                     .neighbor_over(neighbor(3), LinkKind::Ip)
+                    .flash_repeat(neighbor(2), false)
+                    .flash_repeat(neighbor(3), false)
             },
             |b| {
                 b.neighbor_over(neighbor(1), LinkKind::Ip)
                     .neighbor_over(neighbor(3), LinkKind::Ip)
+                    .flash_repeat(neighbor(1), false)
+                    .flash_repeat(neighbor(3), false)
             },
             |b| {
                 b.neighbor_over(neighbor(1), LinkKind::Ip)
                     .neighbor_over(neighbor(2), LinkKind::Ip)
+                    .flash_repeat(neighbor(1), false)
+                    .flash_repeat(neighbor(2), false)
             },
         ]
     } else {
         [
-            |b| b.neighbor(neighbor(2)).neighbor(neighbor(3)),
-            |b| b.neighbor(neighbor(1)).neighbor(neighbor(3)),
-            |b| b.neighbor(neighbor(1)).neighbor(neighbor(2)),
+            |b| {
+                b.neighbor(neighbor(2))
+                    .neighbor(neighbor(3))
+                    .flash_repeat(neighbor(2), false)
+                    .flash_repeat(neighbor(3), false)
+            },
+            |b| {
+                b.neighbor(neighbor(1))
+                    .neighbor(neighbor(3))
+                    .flash_repeat(neighbor(1), false)
+                    .flash_repeat(neighbor(3), false)
+            },
+            |b| {
+                b.neighbor(neighbor(1))
+                    .neighbor(neighbor(2))
+                    .flash_repeat(neighbor(1), false)
+                    .flash_repeat(neighbor(2), false)
+            },
         ]
     };
     let mut net = Net::new(declare);
@@ -332,6 +383,22 @@ fn an_ip_loop_goes_quiet_and_each_host_gets_the_alert_once() {
             "{link:?}"
         );
     }
+}
+
+#[test]
+fn an_ip_loop_with_resends_goes_quiet_and_each_host_gets_the_alert_once() {
+    let mut net = Net::new(ip_chain_closed());
+    net.write(0, Priority::Flash, 0);
+    for ms in (1_000..=9_000).step_by(1_000) {
+        net.settle(ms);
+    }
+    let after_the_resends: usize = net.traffic.values().map(|c| c.0).sum();
+    for ms in (10_000..SYNC_PERIOD).step_by(1_000) {
+        net.settle(ms);
+    }
+    assert_eq!([0, 1, 2].map(|n| net.alerts(n)), [1, 1, 1]);
+    let total: usize = net.traffic.values().map(|c| c.0).sum();
+    assert_eq!(total, after_the_resends, "plus rien après le second renvoi");
 }
 
 #[test]
