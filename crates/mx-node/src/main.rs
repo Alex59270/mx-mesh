@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use mx_node::{create_chain, system_entropy, ChainLength, Config, Rights, RESET_LOSSES};
 #[cfg(target_os = "linux")]
-use mx_node::{start, Report, SystemHost};
+use mx_node::{start, start_text, Report, SystemHost};
 
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule> [nombre]
@@ -19,7 +19,9 @@ const USAGE: &str = "usage :
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
   mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
-  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM";
+  mx-node run <configuration>                    lance le nœud, jusqu'à Ctrl+C ou SIGTERM
+  mx-node run <configuration> --json             de même, en mode texte : un objet JSON par ligne
+                                                 sur l'entrée et la sortie standard, sans TAK";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
 const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
@@ -142,9 +144,15 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
 
 /// Les refus et le déroulement vont sur la sortie d'erreur.
 #[cfg(target_os = "linux")]
-fn launch(config: &Path) -> ExitCode {
+fn launch(config: &Path, text: bool) -> ExitCode {
     let mut report = Report::new(std::io::stderr());
-    let started = SystemHost::new().and_then(|mut host| start(config, &mut host, &mut report));
+    let started = SystemHost::new().and_then(|mut host| {
+        if text {
+            start_text(config, &mut host, &mut report)
+        } else {
+            start(config, &mut host, &mut report)
+        }
+    });
     let code = match started {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -158,7 +166,7 @@ fn launch(config: &Path) -> ExitCode {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn launch(_config: &Path) -> ExitCode {
+fn launch(_config: &Path, _text: bool) -> ExitCode {
     let _ = writeln!(
         std::io::stderr(),
         "mx-node : `run` ne fonctionne que sous Linux"
@@ -168,10 +176,12 @@ fn launch(_config: &Path) -> ExitCode {
 
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    if let [command, config] = arguments.as_slice() {
-        if command == "run" {
-            return launch(Path::new(config));
+    match arguments.as_slice() {
+        [command, config] if command == "run" => return launch(Path::new(config), false),
+        [command, config, flag] if command == "run" && flag == "--json" => {
+            return launch(Path::new(config), true);
         }
+        _ => {}
     }
     // Un tube fermé n'est pas une panique : l'écriture est seulement perdue.
     match run(&arguments) {

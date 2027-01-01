@@ -94,6 +94,28 @@ là est ramené à 0600, sauf si c'est un lien, s'il a un autre nom ou si le sys
 n'est pas un fichier ordinaire, le démarrage est refusé. Garder aussi le journal dans un dossier en
 mode 0700.
 
+## Mode texte (`--json`)
+
+`mx-node run <configuration> --json` remplace le serveur TAK par les entrée et sortie standard : un
+objet JSON par ligne. La section `[tak]` est alors refusée, et le droit sur `<cell>/obs/cot` n'est
+pas exigé. La section `[cot]` reste exigée, pour sa seule `cell`, que la ligne `ready` annonce.
+
+```json
+{"v":1,"op":"write","id":"p1","entity":"/t1/c1/obs/pos/a","text":"48.85,2.35"}
+```
+
+Limites :
+
+- La fermeture de l'entrée (ou de la sortie), comme Ctrl+C et SIGTERM, arrête le nœud. Les
+  demandes lues sont faites d'abord, ce qui ne dit pas qu'un voisin les a reçues : une écriture
+  `routine` suivie aussitôt de la fin de l'entrée peut ne jamais partir.
+- `written` dit l'écriture acceptée ici, pas reçue ailleurs. `durable` est faux pour une `obs` non
+  `flash`.
+- Une écriture identique à la précédente, encore sans réponse, attend un pas.
+- Sortie non lue : la dernière valeur de chaque nom, 16 Mio, puis une ligne `lost`. À l'arrêt, la
+  sortie a 5 s pour prendre ce qui reste.
+- `state` : valeur simple seulement.
+
 ## Remettre à zéro un journal abîmé
 
 Jamais automatique. Nœud arrêté :
@@ -248,6 +270,7 @@ mx-node check <configuration>                  juge la configuration, sans rien 
 mx-node reset-epoch <configuration> --new-key  recrée le fichier d'époque perdu ou abîmé
 mx-node reset-journal <configuration> --accept-loss  remet à zéro un journal abîmé
 mx-node run <configuration>                    lance le nœud (Linux seulement)
+mx-node run <configuration> --json             de même, en mode texte (Linux seulement)
 ```
 
 `check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.

@@ -57,7 +57,7 @@ pub use settings::LinkSettingError;
 #[cfg(target_os = "linux")]
 pub use signals::SystemHost;
 #[cfg(target_os = "linux")]
-pub use start::{start, StartError};
+pub use start::{start, start_text, StartError};
 #[cfg(target_os = "linux")]
 pub use status::{Counted, Sight, Status, Watched};
 pub use syntax::TomlFault;
