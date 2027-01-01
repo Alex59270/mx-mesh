@@ -179,9 +179,9 @@ impl ThirdFails {
 }
 
 impl Disk for ThirdFails {
-    fn write(&mut self, path: &Path, content: &[u8]) -> io::Result<File> {
+    fn write(&mut self, path: &Path, content: &[u8], mode: u32) -> io::Result<File> {
         self.step("write")?;
-        SystemDisk.write(path, content)
+        SystemDisk.write(path, content, mode)
     }
 
     fn sync(&mut self, file: &File) -> io::Result<()> {
