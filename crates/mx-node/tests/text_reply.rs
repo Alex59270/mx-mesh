@@ -27,9 +27,16 @@ fn id(text: &str) -> RequestId {
 /// Les lignes rendues pour les rejets de `input`.
 fn replies_to(input: &str) -> Vec<String> {
     let mut reader = LineReader::new(input.as_bytes());
-    std::iter::from_fn(|| reader.read_request().expect("lecture en mémoire"))
-        .map(|outcome| written(&Reply::from(outcome.expect_err("rejetée"))))
-        .collect()
+    // Borné : un lecteur qui n'avance plus échoue ici au lieu de remplir la mémoire.
+    let mut replies = Vec::new();
+    while let Some(outcome) = reader.read_request().expect("lecture en mémoire") {
+        assert!(
+            replies.len() < input.lines().count(),
+            "plus de réponses que de lignes"
+        );
+        replies.push(written(&Reply::from(outcome.expect_err("rejetée"))));
+    }
+    replies
 }
 
 const NODE: PublicKey = PublicKey([0x4f; 32]);
