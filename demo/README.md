@@ -151,6 +151,7 @@ une valeur typique d'un seul. Les cas `noeud`, `partage` et `pertes` ne sont pas
 ## Avec et sans mx
 
 `sh demo/demo.sh comparaison [passages] [fichier]` : [`docs/RESULTATS.md`](../docs/RESULTATS.md).
+La commande demande `git` et un dépôt (le commit est écrit sur chaque ligne).
 `fichier` part du dossier courant et ne doit rien contenir. Code 0 : tableau ; 1 : passage non
 mesuré, aucun tableau ; 4 : charge ou mémoire hors seuil, à refaire. Les octets émis demandent les
 modules `cls_matchall` et `act_gact` du noyau, chargés au besoin comme `sch_netem`.

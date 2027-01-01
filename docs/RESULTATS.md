@@ -6732,9 +6732,11 @@ d ; +20 s le repère modifié sur a ; +30 s le même repère modifié sur d (la 
 +40 s un objet de chaque site, `r-a` et `r-d`, **renvoyés** 60 s après le retour du lien. La fin du
 passage est 180 s après le retour.
 
-Octets : « passés » sont ceux sortis des interfaces ; « émis » sont ceux présentés à `netem`,
-comptés par un filtre `tc` placé avant lui, au même endroit dans les trois cas (`netem` seul ne
-compte que les paquets qu'il jette).
+Octets : « passés » sont ceux sortis des interfaces, comptés pareil dans les trois cas ; ce qu'un
+montage tente en vain pendant la coupure n'y est pas. « Émis » sont ceux arrivés à un filtre `tc`
+placé avant `netem` : **un minimum** pendant la coupure, dans les trois cas, car après environ 30 s
+le noyau ne trouve plus l'adresse du voisin (ARP) et retient les paquets avant le filtre (essai : S1
+envoie environ 3 300 o, « émis » en donne 2 302).
 
 ### Attendu, écrit avant la première mesure
 
@@ -6763,28 +6765,27 @@ de la coupure réelle et des octets émis.
 | Retour à un état commun | jamais 6 sur 6 | 1,5 (1,0 à 2,0) s | 33,5 (24,8 à 43,5) s | jamais 6 sur 6 | 1,4 (1,1 à 2,2) s | 39,2 (23,4 à 44,6) s |
 | Repère final identique | 0 sur 6 | 6 sur 6 | 6 sur 6 | 0 sur 6 | 6 sur 6 | 6 sur 6 |
 | Coupure réelle | 119,8 (102,7 à 126,8) s | 119,7 (101,6 à 126,6) s | 118,8 (102,7 à 127,0) s | non relevée | non relevée | non relevée |
-| Octets émis sur `lien-cd` | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 13 410 (12 856 à 14 278) | non mesurés | non mesurés | non mesurés |
 | Octets passés sur `lien-cd` | 876 (834 à 918) | 37 768 (37 722 à 38 133) | 11 622 (10 714 à 12 465) | 834 | 37 726 (37 721 à 38 543) | 12 192 (10 678 à 13 582) |
-| Octets émis, tous les liens | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 64 494 (63 351 à 69 478) | non mesurés | non mesurés | non mesurés |
+| Octets émis (au moins) sur `lien-cd` | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 13 410 (12 856 à 14 278) | non mesurés | non mesurés | non mesurés |
 | Octets passés, tous les liens | 876 (834 à 918) | 37 768 (37 722 à 38 133) | 62 518 (61 611 à 67 665) | 834 | 37 726 (37 721 à 38 543) | 61 760 (58 888 à 64 599) |
+| Octets émis (au moins), tous les liens | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 64 494 (63 351 à 69 478) | non mesurés | non mesurés | non mesurés |
 
-**Attendu** : aucun écart hors des bornes, dans les deux séries, octets émis compris. **mx perd**
-contre S2 sur le retour, plus long à chaque passage, et sur les octets de l'ensemble de ses liens, à
-chaque passage aussi ; il émet et passe plus d'octets que S1. **D'une série à l'autre, aucun gain
-n'est établi** : les étendues du retour de mx se chevauchent, les coupures tirées diffèrent, et
-D-271 et D-272 visent les alertes `Flash`, pas ces positions. Quelques médianes montent (retour de
-S2, octets passés de S1, de S2 et de mx sur tous ses liens), dans des étendues qui se chevauchent.
+**Attendu**, jugé sur les octets passés (les émis ne sont que des minimums) : aucun écart hors des
+bornes, dans les deux séries. **mx perd** contre S2 sur le retour, plus long à chaque passage, et
+sur les octets passés par l'ensemble de ses liens, à chaque passage aussi ; il en passe plus que S1.
+**D'une série à l'autre, aucun gain n'est établi** : les étendues du retour de mx se chevauchent,
+les coupures tirées diffèrent, et D-271 et D-272 visent les alertes `Flash`, pas ces positions.
 
-**Émis moins passés** (médiane, `59e00001`) : S1 63 % des émis, S2 22 %, mx 14 % sur `lien-cd` et
-2,8 % sur tous ses liens. Cet écart n'est pas que de la perte : sans aucune coupure, le filtre
-compte déjà plus que l'interface sur un envoi TCP, de 2,5 % (2 ko) à 4,4 % (2 Mo), essai à part au
-même commit.
+**Émis moins passés ne mesure pas la perte.** S1 perd 6 positions sur 8, alors que cet écart vaut
+63 % de ses « émis ». Aux « émis » manque ce que le noyau retient, d'une ampleur non mesurée pour S2
+et mx ; et sans aucune coupure le filtre compte déjà plus que l'interface en TCP, de 2,5 % (2 ko) à
+4,4 % (2 Mo), essai à part au même commit.
 
-Chaque série : 3 blocs de 2 tours, aucun écarté ni refait. Charge au plus 3,55 pour `59e00001` et
-3,51 pour `9ae7ba2c` ; mémoire disponible au moins 12 760 et 12 340 Mio. Deux séries antérieures, de
-15 passages prévus et lancées avant ces règles, ne sont **pas publiées** : la première complète,
-avec une charge jusqu'à 18,6 ; la seconde arrêtée faute de mémoire. Sur 6 passages, le p99 est le
-maximum.
+Chaque série publiée : 3 blocs de 2 tours, aucun refait. Charge au plus 3,55 (`59e00001`) et 3,51
+(`9ae7ba2c`), mémoire disponible au moins 12 760 et 12 340 Mio. **Non publiés** : deux séries de 15
+passages d'avant ces règles (charge jusqu'à 18,6 ; arrêt faute de mémoire) et, au `59e00001` juste
+avant sa série, un passage par montage refusé par le garde de charge (7,79, code 4) : retour de mx
+37,4 s, de S2 2,0 s, jamais pour S1. Sur 6 passages, le p99 est le maximum.
 
 **Limites.** Personne n'écrit pendant les 60 s qui suivent le retour : la relance sur réception
 (D-260) ne joue donc pas pour mx. Le « jamais » de S1 vient de ce que `a1`, `d1` et le repère ne
