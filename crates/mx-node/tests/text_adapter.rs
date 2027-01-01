@@ -646,3 +646,25 @@ fn the_origin_lookup_may_call_the_handle_back() {
     let published = finished.recv_timeout(std::time::Duration::from_secs(10));
     assert_eq!(published, Ok(1));
 }
+
+#[test]
+fn closing_refuses_what_waits_and_what_comes_as_stopping() {
+    let mut adapter = TextAdapter::new();
+    let text = adapter.handle();
+    send(&text, &request("waiting", OBS, "routine", "01"));
+    text.close();
+    send(&text, &request("late", OBS, "routine", "02"));
+    assert_eq!(adapter.poll_write(), None);
+    let said: Vec<String> = std::iter::from_fn(|| text.next_line())
+        .map(|line| line.to_line().expect("ligne"))
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    for (line, id) in said.iter().zip(["waiting", "late"]) {
+        for part in [
+            format!(r#""type":"refused","id":"{id}","reason":"stopping""#),
+            "nœud en cours d'arrêt : refaire la demande à la relance".to_owned(),
+        ] {
+            assert!(line.contains(&part), "{line}");
+        }
+    }
+}

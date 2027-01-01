@@ -143,7 +143,7 @@ impl TextHandle {
     /// écriture sous la cellule réservée au registre, refusée `name` (la lecture refuse seule, en
     /// `class` ou `unsupported`, un `order`, un ensemble ou un dictionnaire de cette cellule).
     /// Après [`halted`](Self::halted), toute demande est refusée `storage`, et après
-    /// [`close`](Self::close), `internal`. Une autre demande attend que le nœud la prenne.
+    /// [`close`](Self::close), `stopping`. Une autre demande attend que le nœud la prenne.
     ///
     /// # Errors
     ///
@@ -243,14 +243,14 @@ impl TextHandle {
         lock(&self.0).not_taking = true;
     }
 
-    /// À appeler avant `Node::shutdown` : ce qui attend encore est refusé `internal`, comme toute
+    /// À appeler avant `Node::shutdown` : ce qui attend encore est refusé `stopping`, comme toute
     /// demande suivante. Les demandes déjà prises restent à répondre par
     /// [`stepped`](Self::stepped).
     pub fn close(&self) {
         let mut state = lock(&self.0);
         if state.refusing.is_none() {
-            state.refusing = Some(Refusal::Internal);
-            state.refuse_queued(Refusal::Internal);
+            state.refusing = Some(Refusal::Stopping);
+            state.refuse_queued(Refusal::Stopping);
         }
     }
 
@@ -324,7 +324,7 @@ impl TextHandle {
 fn stopped(id: RequestId, reason: Refusal) -> Reply {
     let message = match reason {
         Refusal::Storage => "stockage en échec, nœud arrêté",
-        _ => "nœud arrêté avant de prendre la demande",
+        _ => "nœud en cours d'arrêt : refaire la demande à la relance",
     };
     Reply::Refused {
         id,

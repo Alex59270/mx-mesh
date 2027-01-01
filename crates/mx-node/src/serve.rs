@@ -296,7 +296,7 @@ mod tests {
             .expect("réponse")
             .to_line()
             .expect("ligne");
-        assert!(refused.contains(r#""reason":"internal""#), "{refused}");
+        assert!(refused.contains(r#""reason":"stopping""#), "{refused}");
         assert!(!handle.has_queued());
     }
 }
