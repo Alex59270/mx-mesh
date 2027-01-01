@@ -5,6 +5,7 @@ mod enrolment;
 mod evaluation;
 mod expiry;
 mod fingerprint;
+mod holds;
 mod resolution;
 mod revocation;
 mod seeds;
