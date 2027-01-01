@@ -29,7 +29,8 @@ pub struct NoRoom(pub Box<Line>);
 struct State {
     /// Demandes pas encore données au nœud.
     requests: VecDeque<WriteRequest>,
-    /// Données au nœud, sans réponse, dans l'ordre.
+    /// Données au nœud, sans réponse, dans l'ordre. Il n'y en a pas deux identiques : un avis de
+    /// refus désigne ainsi une seule demande.
     handed: Vec<(RequestId, LocalWrite)>,
     /// Publications du pas en cours, la dernière de chaque nom : leur priorité et leur auteur ne
     /// se lisent au journal qu'une fois le nœud libre.
@@ -37,6 +38,8 @@ struct State {
     output: OutputQueue,
     /// Vrai après le premier pas réussi.
     started: bool,
+    /// Vrai après l'arrêt du nœud sur une panne du stockage.
+    halted: bool,
 }
 
 /// L'[`Adapter`] à donner au nœud.
@@ -66,33 +69,44 @@ impl TextAdapter {
 }
 
 impl Adapter for TextAdapter {
+    /// Les demandes dans l'ordre reçu. Une écriture identique à une autre encore sans réponse
+    /// n'est pas rendue : elle attend qu'un pas réussi ait répondu à la première, et rien ne la
+    /// double. Un avis de refus ne porte pas de numéro : deux écritures identiques remises
+    /// ensemble ne se distingueraient pas.
     fn poll_write(&mut self) -> Option<LocalWrite> {
         let mut state = lock(&self.0);
-        while let Some(request) = state.requests.pop_front() {
+        loop {
+            let request = state.requests.front()?;
+            let content = request.content.clone();
             let payload = if request.entity.class() == DataClass::State {
-                set_value(request.content)
+                set_value(content)
             } else {
-                Ok(request.content)
+                Ok(content)
             };
-            match payload {
-                Ok(payload) => {
-                    let write = LocalWrite {
-                        entity: request.entity,
-                        priority: request.priority,
-                        payload,
-                    };
-                    state.handed.push((request.id, write.clone()));
-                    return Some(write);
-                }
+            let write = match payload {
+                Ok(payload) => LocalWrite {
+                    entity: request.entity.clone(),
+                    priority: request.priority,
+                    payload,
+                },
                 // Un tableau plat s'encode toujours ; la demande a tout de même sa réponse.
-                Err(error) => state.output.answer(Reply::Refused {
-                    id: request.id,
-                    reason: Refusal::Internal,
-                    message: error.to_string(),
-                }),
+                Err(error) => {
+                    let request = state.requests.pop_front()?;
+                    state.output.answer(Reply::Refused {
+                        id: request.id,
+                        reason: Refusal::Internal,
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if state.handed.iter().any(|(_, given)| *given == write) {
+                return None;
             }
+            let request = state.requests.pop_front()?;
+            state.handed.push((request.id, write.clone()));
+            return Some(write);
         }
-        None
     }
 
     fn publish(&mut self, update: EntityUpdate) {
@@ -122,9 +136,11 @@ impl TextHandle {
         lock(&self.0).has_room()
     }
 
-    /// Prend une ligne lue. Une ligne sans écriture, ou un nom de la cellule réservée au registre
-    /// (refusé `name`, quelle que soit sa classe), reçoit sa réponse tout de suite ; une autre
-    /// demande attend que le nœud la prenne.
+    /// Prend une ligne lue. Une ligne sans écriture reçoit sa réponse tout de suite, comme une
+    /// écriture sous la cellule réservée au registre, refusée `name` (la lecture refuse seule, en
+    /// `class` ou `unsupported`, un `order`, un ensemble ou un dictionnaire de cette cellule).
+    /// Après [`halted`](Self::halted), toute demande est refusée `storage`. Une autre demande
+    /// attend que le nœud la prenne.
     ///
     /// # Errors
     ///
@@ -142,6 +158,7 @@ impl TextHandle {
                     message: format!("la cellule `{RESERVED_CELL}` est réservée au registre"),
                 });
             }
+            Ok(request) if state.halted => state.output.answer(stopped(request.id)),
             Ok(request) => state.requests.push_back(request),
             Err(rejection) => state.output.answer(Reply::from(rejection)),
         }
@@ -153,26 +170,27 @@ impl TextHandle {
     /// ([`journal_origin`]).
     ///
     /// `written` ne dit pas qu'un voisin a reçu l'écriture.
+    ///
+    /// Après chaque pas, l'hôte appelle `stepped`, [`step_failed`](Self::step_failed) ou
+    /// [`halted`](Self::halted), puis réveille lui-même ce qui écrit les lignes. `origin` est
+    /// appelé sans verrou tenu.
     pub fn stepped(
         &self,
         notices: &[Notice],
         origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
     ) {
+        self.settle(notices, origin);
         let mut state = lock(&self.0);
-        state.settle(notices, origin);
         let handed = std::mem::take(&mut state.handed);
         let mut refused = vec![None; handed.len()];
-        // Un avis ne porte pas de numéro. Entre demandes identiques d'un même pas, ce qui change
-        // le sort est leur HLC, qui croît : les refus vont aux dernières.
-        for notice in notices.iter().rev() {
+        for notice in notices {
             let Notice::WriteRejected { write, error } = notice else {
                 continue;
             };
             let found = handed
                 .iter()
                 .zip(&mut refused)
-                .rev()
-                .find(|((_, given), slot)| slot.is_none() && given == write);
+                .find(|((_, given), _)| given == write);
             if let Some((_, slot)) = found {
                 *slot = Some(error);
             }
@@ -195,7 +213,7 @@ impl TextHandle {
     /// À appeler après un `step` en erreur qui n'arrête pas le nœud : ce qu'il a publié sort, les
     /// réponses attendent le prochain pas réussi.
     pub fn step_failed(&self, origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>) {
-        lock(&self.0).settle(&[], origin);
+        self.settle(&[], origin);
     }
 
     /// À appeler avec les avis de `NodeError::Storage` : toute demande sans réponse est refusée
@@ -205,8 +223,9 @@ impl TextHandle {
         notices: &[Notice],
         origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
     ) {
+        self.settle(notices, origin);
         let mut state = lock(&self.0);
-        state.settle(notices, origin);
+        state.halted = true;
         let handed = std::mem::take(&mut state.handed);
         let queued = std::mem::take(&mut state.requests);
         let ids = handed
@@ -214,12 +233,20 @@ impl TextHandle {
             .map(|(id, _)| id)
             .chain(queued.into_iter().map(|request| request.id));
         for id in ids {
-            state.output.answer(Reply::Refused {
-                id,
-                reason: Refusal::Storage,
-                message: "stockage en échec, nœud arrêté".to_owned(),
-            });
+            state.output.answer(stopped(id));
         }
+    }
+
+    /// Vrai tant que des demandes attendent que le nœud les prenne. La boucle rappelle alors
+    /// `step` sans attendre son échéance, qui ne les compte pas.
+    ///
+    /// `Node::shutdown` prend les écritures tant que [`poll_write`](Adapter::poll_write) en rend,
+    /// et s'arrête donc à la première demande qui attend : faire des pas jusqu'à ce que
+    /// `has_queued` soit faux avant de l'appeler, sinon les demandes restantes n'ont ni écriture
+    /// ni réponse.
+    #[must_use]
+    pub fn has_queued(&self) -> bool {
+        !lock(&self.0).requests.is_empty()
     }
 
     /// La prochaine ligne à écrire : les réponses d'abord.
@@ -234,28 +261,43 @@ impl State {
         self.requests.len() + self.handed.len() + self.output.replies_waiting()
             < MAX_PENDING_REQUESTS
     }
+}
 
+impl TextHandle {
     /// Met en file les publications du pas, puis les retraits et les blocages de ses avis.
     fn settle(
-        &mut self,
+        &self,
         notices: &[Notice],
         mut origin: impl FnMut(&EntityName, Hlc) -> Option<Origin>,
     ) {
-        for (entity, mut data) in std::mem::take(&mut self.fresh) {
+        let mut fresh = std::mem::take(&mut lock(&self.0).fresh);
+        for (entity, data) in &mut fresh {
             if entity.class() == DataClass::Obs {
-                data.origin = origin(&entity, data.hlc);
+                data.origin = origin(entity, data.hlc);
             }
-            self.output.publish(data);
+        }
+        let mut state = lock(&self.0);
+        for data in fresh.into_values() {
+            state.output.publish(data);
         }
         for notice in notices {
             match notice {
-                Notice::Action(Action::Retract(entity)) => self.output.retract(entity.clone()),
+                Notice::Action(Action::Retract(entity)) => state.output.retract(entity.clone()),
                 Notice::Action(Action::WriteBlocked { entity, author, .. }) => {
-                    self.output.block(entity.clone(), *author);
+                    state.output.block(entity.clone(), *author);
                 }
                 _ => {}
             }
         }
+    }
+}
+
+/// La réponse d'une demande que le nœud, arrêté, ne fera pas ou dont il ne sait rien.
+fn stopped(id: RequestId) -> Reply {
+    Reply::Refused {
+        id,
+        reason: Refusal::Storage,
+        message: "stockage en échec, nœud arrêté".to_owned(),
     }
 }
 

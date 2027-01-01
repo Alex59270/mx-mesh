@@ -285,17 +285,14 @@ fn the_engine_refusals_keep_their_reason() {
 }
 
 #[test]
-fn of_two_identical_writes_in_one_step_the_refusal_goes_to_the_second() {
-    // Le droit expire à l'HLC de la première écriture du pas : la seconde le dépasse d'un.
+fn of_two_identical_writes_the_second_is_judged_at_the_next_step() {
+    // Le droit expire à l'HLC de la première écriture : la seconde vient après.
     let expires = Hlc::from_raw(START << 16);
     let mut rig = Rig::over(MemStore::new(), registry(Some(expires)));
     rig.write("first", STATE, "routine", b"v");
     rig.write("second", STATE, "routine", b"v");
-    let out = rig.step();
-    assert_eq!(
-        answers(&out),
-        ["written first true", "refused second Access"]
-    );
+    assert_eq!(answers(&rig.step()), ["written first true"]);
+    assert_eq!(answers(&rig.step()), ["refused second Access"]);
 }
 
 #[test]
@@ -314,7 +311,7 @@ fn no_more_than_256_lines_wait_for_their_reply_to_be_read() {
     send(&rig.text, "x\n");
     for n in 1..MAX_PENDING_REQUESTS {
         assert!(rig.text.has_room(), "{n}");
-        rig.write(&n.to_string(), OBS, "routine", b"v");
+        rig.write(&n.to_string(), OBS, "routine", &n.to_be_bytes());
     }
     assert!(!rig.text.has_room());
     let mut reader = LineReader::new(&b"y\n"[..]);
@@ -550,4 +547,102 @@ fn the_reader_refuses_exactly_the_types_the_engine_cannot_set() {
         }
     }
     assert_eq!(refused, 3);
+}
+
+/// Un `state` à deux valeurs concurrentes : la première écriture cite deux parents, qu'elle
+/// fusionne ; les suivantes n'en citent qu'un.
+fn two_heads() -> Rig {
+    let mut store = MemStore::new();
+    for (at, seed) in [(1, OWN), (2, OTHER)] {
+        let hlc = Hlc::from_raw((START - 1_000 + at) << 16);
+        let payload = mutation(0, b"x");
+        let op = signed(name(STATE), payload, hlc, Priority::Routine, seed);
+        store.insert(op).expect("journal");
+    }
+    Rig::over(store, registry(None))
+}
+
+#[test]
+fn a_write_identical_to_an_unanswered_one_waits_and_nothing_passes_it() {
+    // Tient dans une trame avec un parent, pas avec deux.
+    let big = [7; 1_078];
+    let mut rig = two_heads();
+    rig.write("b1", STATE, "routine", &big);
+    rig.write("small", STATE, "routine", b"s");
+    rig.write("b2", STATE, "routine", &big);
+    rig.write("after", OBS, "routine", b"a");
+    assert_eq!(
+        answers(&rig.step()),
+        ["refused b1 TooLarge", "written small true"]
+    );
+    assert!(rig.text.has_queued());
+    assert_eq!(
+        answers(&rig.step()),
+        ["written b2 true", "written after false"]
+    );
+    assert!(!rig.text.has_queued());
+}
+
+#[test]
+fn an_identical_write_also_waits_across_a_failed_step() {
+    let mut adapter = TextAdapter::new();
+    let text = adapter.handle();
+    send(&text, &request("a1", OBS, "routine", "01"));
+    assert!(adapter.poll_write().is_some());
+    send(&text, &request("a2", OBS, "routine", "01"));
+    assert_eq!(adapter.poll_write(), None);
+    text.step_failed(|_, _| None);
+    assert_eq!(adapter.poll_write(), None);
+    text.stepped(&[], |_, _| None);
+    assert_eq!(answers(&lines(&text)), ["written a1 false"]);
+    assert!(adapter.poll_write().is_some());
+    text.stepped(&[], |_, _| None);
+    assert_eq!(answers(&lines(&text)), ["written a2 false"]);
+}
+
+#[test]
+fn writes_taken_by_a_failed_step_still_count_among_the_256() {
+    let mut adapter = TextAdapter::new();
+    let text = adapter.handle();
+    for n in 0..MAX_PENDING_REQUESTS {
+        send(&text, &request("r", OBS, "routine", &format!("{n:04x}")));
+    }
+    for _ in 0..3 {
+        adapter.poll_write().expect("écriture");
+    }
+    text.step_failed(|_, _| None);
+    assert!(!text.has_room());
+}
+
+#[test]
+fn after_a_storage_stop_a_new_request_is_refused_at_once() {
+    let mut adapter = TextAdapter::new();
+    let text = adapter.handle();
+    text.halted(&[], |_, _| None);
+    send(&text, &request("late", OBS, "routine", "01"));
+    assert_eq!(answers(&lines(&text)), ["refused late Storage"]);
+    assert_eq!(adapter.poll_write(), None);
+}
+
+#[test]
+fn the_origin_lookup_may_call_the_handle_back() {
+    let mut adapter = TextAdapter::new();
+    let text = adapter.handle();
+    adapter.publish(EntityUpdate {
+        entity: name(OBS),
+        hlc: Hlc::from_raw(5),
+        value: vec![1],
+    });
+    let (done, finished) = std::sync::mpsc::channel();
+    // Dans un fil à part : un verrou tenu pendant `origin` bloquerait sans fin.
+    std::thread::spawn(move || {
+        let handle = text.clone();
+        text.stepped(&[], |_, _| {
+            assert!(handle.has_room());
+            None
+        });
+        done.send(published(&lines(&text)).len())
+    });
+    let published = finished.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(published, Ok(1));
 }

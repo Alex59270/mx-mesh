@@ -132,6 +132,22 @@ fn an_entry_that_just_fits_is_kept() {
 }
 
 #[test]
+fn a_pending_value_holds_no_more_memory_than_its_content() {
+    let mut queue = OutputQueue::default();
+    let mut content = Vec::with_capacity(4_096);
+    content.push(1);
+    queue.publish(data(OBS, None, &[]));
+    queue.publish(Data {
+        content,
+        ..data(OBS, None, &[])
+    });
+    let Some(Reply::Data(data)) = queue.next_line() else {
+        panic!("valeur attendue");
+    };
+    assert!(data.content.capacity() < 4_096);
+}
+
+#[test]
 fn the_default_bound_is_16_mebibytes() {
     const MEBIBYTE: usize = 1 << 20;
     let mut queue = OutputQueue::default();
