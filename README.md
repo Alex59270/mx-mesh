@@ -18,13 +18,13 @@ technologies et un parcours de lecture.
 
 Deux nœuds sur une seule machine, dans deux terminaux, qui s'échangent chacun une observation toutes
 les 2 s. **Cet exemple n'a ni chiffrement ni droits d'écriture** : les trames sont lisibles sur le
-fil, les clés sont écrites dans le code source, et les deux nœuds qu'elles enrôlent peuvent écrire sous
-tous les noms (`AllowAll`). Rien n'est gardé sur
-disque. Pour un vrai nœud, voir [`mx-node`](crates/mx-node/README.md).
+fil, les clés sont écrites dans le code source, et les deux nœuds qu'elles enrôlent peuvent écrire
+sous tous les noms (`AllowAll`). Rien n'est gardé sur disque. Pour un vrai nœud, voir
+[`mx-node`](crates/mx-node/README.md).
 
-Prérequis (essayé sous Linux seulement) : `git`, un éditeur de liens C (`build-essential` sous Debian ou Ubuntu) et
-[`rustup`](https://rustup.rs), qui installe la version de Rust fixée par `rust-toolchain.toml`. Les
-ports UDP 47001 et 47002 de la boucle locale doivent être libres.
+Prérequis (essayé sous Linux seulement) : `git`, un éditeur de liens C (`build-essential` sous
+Debian ou Ubuntu) et [`rustup`](https://rustup.rs), qui installe la version de Rust fixée par
+`rust-toolchain.toml`. Les ports UDP 47001 et 47002 de la boucle locale doivent être libres.
 
 Premier terminal :
 
@@ -41,7 +41,9 @@ cargo run -p mx-transport-udp --example deux_noeuds -- b
 ```
 
 Chaque terminal compile au besoin, puis affiche une ligne d'accueil et, toutes les 2 s, la valeur
-reçue de l'autre. Premier terminal, extrait :
+reçue de l'autre. Lancez `b` moins de 30 s après la ligne d'accueil de `a` : au-delà, le premier
+terminal peut rester muet jusqu'à 9 s après le départ de `b`, puis commencer à `b 4`, par exemple.
+Premier terminal, extrait d'un démarrage rapproché :
 
 ```text
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.88s
@@ -61,26 +63,19 @@ publié /t1/c42/obs/track/a = a 2
 
 Mesuré le 2027-01-01 (Linux x86_64, 8 cœurs, déjà chargés par d'autres compilations), Rust déjà
 installé et cache de Cargo vide : 4 s pour le clone, 24 s du premier `cargo run` à la ligne
-d'accueil, dépendances téléchargées et compilées comprises, et la première valeur reçue 30 s après le
-début du clone. L'installation de Rust n'est pas comprise.
+d'accueil, dépendances téléchargées et compilées comprises, et la première valeur reçue 30 s après
+le début du clone. L'installation de Rust n'est pas comprise.
 
 ### Couper un nœud, le relancer
 
 1. Dans le second terminal, Ctrl+C : le premier n'affiche plus rien, et continue d'écrire.
-2. Relancez `b` avec la même commande. Il affiche en quelques secondes la valeur courante de `a`, avec le rang
-   qu'elle a atteint pendant la coupure (`a 9`, par exemple) ; les valeurs intermédiaires d'une
-   observation ne sont pas rejouées.
-3. Le premier terminal n'affiche de nouveau `b` qu'après une dizaine de secondes (9 s mesurées) : les
-   écritures de `b` ne partent pas pendant ce temps. Son compteur repart de zéro, faute de disque, et
-   l'affichage reprend donc à `b 4` ou autour.
-4. Coupez puis relancez `a` : il retrouve chez `b` sa propre dernière valeur, écrite avant la
-   coupure, et celle de `b`.
-
-```text
-nœud a sur 127.0.0.1:47001, voisin 127.0.0.1:47002 ; Ctrl+C pour arrêter
-publié /t1/c42/obs/track/a = a 12
-publié /t1/c42/obs/track/b = b 7
-```
+2. Relancez `b` avec la même commande. Il affiche en quelques secondes la valeur courante de `a`,
+   avec le rang qu'elle a atteint pendant la coupure (`a 9`, par exemple) ; les valeurs
+   intermédiaires d'une observation ne sont pas rejouées.
+3. Le premier terminal peut rester jusqu'à 9 s environ sans afficher de nouveau `b` : les
+   écritures de `b` ne partent pas pendant ce temps. Son compteur repart de zéro, faute de disque,
+   et l'affichage reprend donc à `b 4` ou autour.
+4. Coupez puis relancez `a` : il affiche la valeur courante de `b`.
 
 Pour deux machines, et pour ce que fait le lien, voir
 [`mx-transport-udp`](crates/mx-transport-udp/README.md). Pour intégrer mx à un système, voir le
