@@ -64,6 +64,17 @@ impl Trial {
         date: &str,
         file: &str,
     ) -> Result<PreparedRevocation, RevokeError> {
+        self.prepare_when(NOW, admin, target, date, file)
+    }
+
+    fn prepare_when(
+        &self,
+        now: UnixMillis,
+        admin: u8,
+        target: &PublicKey,
+        date: &str,
+        file: &str,
+    ) -> Result<PreparedRevocation, RevokeError> {
         let request = RevocationRequest {
             rights: &self.path("rights.toml"),
             admin_key: &self.path(&format!("{admin:02x}.key")),
@@ -71,7 +82,7 @@ impl Trial {
             date,
             file: &self.path(file),
         };
-        prepare_revocation(&request, NOW)
+        prepare_revocation(&request, now)
     }
 
     fn prepare(&self, admin: u8) -> Result<PreparedRevocation, RevokeError> {
@@ -83,21 +94,18 @@ impl Trial {
         prepared.sign().expect("signature").to_string()
     }
 
-    /// Les droits, les lignes du fichier d'exclusion ajoutées à la fin.
-    fn applied(&self) -> Rights {
+    /// Complète la copie des droits avec les lignes du fichier d'exclusion `file`.
+    fn complete(&self, file: &str) -> Rights {
         let table = |name: &str| {
             let text = std::fs::read_to_string(self.path(name)).expect("lecture");
             toml::from_str::<toml::Table>(&text).expect("TOML")
         };
         let mut rights = table("rights.toml");
-        let added = table("lost.toml")["operations"]
-            .as_array()
-            .expect("liste")
-            .clone();
+        let added = table(file)["operations"].as_array().expect("liste").clone();
         let operations = rights["operations"].as_array_mut().expect("liste");
         operations.extend(added);
-        write(&self.path("applied.toml"), rights.to_string());
-        Rights::from_file(self.path("applied.toml")).expect("droits complétés")
+        write(&self.path("rights.toml"), rights.to_string());
+        Rights::from_file(self.path("rights.toml")).expect("droits complétés")
     }
 
     fn names(&self) -> Vec<(String, Vec<u8>)> {
@@ -191,7 +199,10 @@ fn with_three_administration_keys_the_second_signature_excludes() {
     let trial = Trial::new(&[ADMIN, SECOND, THIRD]);
     let first = trial.sign(ADMIN);
     assert!(first.contains(NOT_EXCLUDED), "{first}");
-    assert!(first.contains("Il manque 1 signature(s)."), "{first}");
+    assert!(
+        first.contains("Il manque au moins 1 signature(s)."),
+        "{first}"
+    );
     let second = trial.sign(SECOND);
     assert!(second.contains(&format!("{EXCLUDED}{DATE}")), "{second}");
 }
@@ -201,7 +212,7 @@ fn the_signed_file_makes_the_rights_refuse_later_writes() {
     let trial = Trial::new(&[ADMIN]);
     let said = trial.sign(ADMIN);
     assert!(said.contains("Signature écrite dans "), "{said}");
-    let rights = trial.applied();
+    let rights = trial.complete("lost.toml");
     let area = EntityArea::new("t1", "c1").expect("zone");
     let entity = area.entity(&Uid::new("u").expect("uid")).expect("nom");
     // 2026-12-20T10:00:00Z.
@@ -243,9 +254,18 @@ fn a_wrong_key_or_target_is_refused() {
             "{said}"
         );
     }
-    secret(&trial.path("e2.key"), b"trop court");
-    let said = refused(&trial, 0xe2, &node, DATE, "lost.toml");
-    assert!(said.contains("32 octets"), "{said}");
+    for content in [&b"trop court"[..], &[7; 33]] {
+        secret(&trial.path("e2.key"), content);
+        let said = refused(&trial, 0xe2, &node, DATE, "lost.toml");
+        assert!(said.contains("32 octets est attendue"), "{said}");
+    }
+    let said = refused(&trial, 0xe3, &node, DATE, "lost.toml");
+    assert!(said.contains("introuvable"), "{said}");
+    assert!(!said.contains("configuration"), "{said}");
+    std::fs::remove_file(trial.path("rights.toml")).expect("retrait");
+    let said = refused(&trial, ADMIN, &node, DATE, "lost.toml");
+    assert!(said.contains("introuvable"), "{said}");
+    assert!(!said.contains("configuration"), "{said}");
     for text in ["", "ab", &hex(&node.0).to_uppercase()] {
         let request = RevocationRequest {
             rights: &trial.path("rights.toml"),
@@ -412,4 +432,108 @@ fn the_program_writes_only_with_sign_and_never_shows_the_seed() {
             assert!(!text.windows(secret.len()).any(|part| part == secret));
         }
     }
+}
+
+const DISTRIBUTE: &str = "puis relancer chaque nœud";
+
+#[test]
+fn an_asked_date_that_is_not_retained_is_said_and_nothing_is_to_be_distributed() {
+    // 2026-12-20T10:00:00Z, déjà retenue par les droits.
+    let held = mx_registry::revocation(
+        "t1",
+        &key(NODE_A),
+        Hlc::from_raw((1_797_760_800_000 << 16) | 0xffff),
+    );
+    let held = held.expect("révocation");
+    let trial = Trial::with(
+        &[ADMIN, SECOND, THIRD],
+        &[
+            signed(held.clone(), &signer(ADMIN)),
+            signed(held, &signer(SECOND)),
+        ],
+    );
+    let asked = "2026-12-01T00:00:00Z";
+    let prepare = |admin| {
+        trial
+            .prepare_at(admin, &key(NODE_A), asked, "lost.toml")
+            .expect("préparation")
+    };
+    let first = prepare(ADMIN).sign().expect("signature").to_string();
+    for expected in [
+        format!("date demandée {asked} n'est PAS atteinte"),
+        format!("retient le {DATE}"),
+        "Il manque au moins 1 signature(s).".to_owned(),
+        "par un autre administrateur".to_owned(),
+    ] {
+        assert!(first.contains(&expected), "{expected} : {first}");
+    }
+    assert!(!first.contains(DISTRIBUTE), "{first}");
+    let second = prepare(SECOND).sign().expect("signature").to_string();
+    assert!(second.contains(&format!("{EXCLUDED}{asked}")), "{second}");
+    assert!(second.contains(DISTRIBUTE), "{second}");
+}
+
+#[test]
+fn a_fourth_exclusion_in_a_row_sees_the_three_before() {
+    let machines = [NODE_A, 0xc0, 0xe0, 0xe1];
+    let enrolled: Vec<String> = machines[1..]
+        .iter()
+        .map(|&machine| {
+            let content = mx_registry::enrolment("t1", &key(machine)).expect("enrôlement");
+            signed(content, &signer(ADMIN))
+        })
+        .collect();
+    let trial = Trial::with(&[ADMIN, SECOND, THIRD], &enrolled);
+    let said: Vec<String> = (0..)
+        .zip(machines)
+        .map(|(minute, machine)| {
+            let now = UnixMillis(NOW.0 + minute * 60_000);
+            let file = format!("lost-{minute}.toml");
+            let prepared = trial
+                .prepare_when(now, ADMIN, &key(machine), "2026-12-30T11:00:00Z", &file)
+                .expect("préparation");
+            let said = prepared.sign().expect("signature").to_string();
+            trial.complete(&file);
+            said
+        })
+        .collect();
+    let completed = "lancer toute exclusion suivante avec cette copie complétée";
+    for earlier in &said[..3] {
+        assert!(earlier.contains(EXCLUDED), "{earlier}");
+        assert!(earlier.contains(completed), "{earlier}");
+    }
+    assert!(said[3].contains(NOT_EXCLUDED), "{}", said[3]);
+}
+
+/// Sous une umask de 0777, le fichier écrit ne se relit pas.
+#[cfg(unix)]
+#[test]
+fn a_signature_that_cannot_be_read_back_is_said_maybe_written() {
+    let trial = Trial::new(&[ADMIN]);
+    let probe = trial.path("probe");
+    write(&probe, "");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o000)).expect("mode");
+    }
+    // Un administrateur du système lit quand même : l'essai ne dirait rien.
+    if std::fs::read(&probe).is_ok() {
+        return;
+    }
+    let node = hex(&key(NODE_A).0);
+    let output = Command::new("sh")
+        .args(["-c", "umask 0777 && exec \"$0\" \"$@\""])
+        .arg(env!("CARGO_BIN_EXE_mx-node"))
+        .arg("revoke")
+        .arg(trial.path("rights.toml"))
+        .arg(trial.path("a0.key"))
+        .args([node.as_str(), "2026-01-01T00:00:00Z"])
+        .arg(trial.path("lost.toml"))
+        .arg("--sign")
+        .output()
+        .expect("lancement");
+    assert_eq!(output.status.code(), Some(1));
+    let said = String::from_utf8(output.stderr).expect("UTF-8");
+    assert!(said.contains("peut-être déjà écrite"), "{said}");
+    assert!(trial.path("lost.toml").exists());
 }

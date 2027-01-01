@@ -367,17 +367,23 @@ La clé publique est celle que `create` et `check` affichent. La date s'écrit e
 montre la clé visée, la date, l'heure du poste, qui signe, le nombre de signatures et l'effet, lu
 dans le registre des droits. **Lire l'effet**, puis relancer la même commande avec `--sign`.
 
-Si la machine n'est pas encore exclue, donner `exclusion.toml` à un autre administrateur, qui lance
-la même commande avec sa clé, la même clé visée et exactement la même date.
+Si la machine n'est pas exclue, ou si la date demandée n'est pas retenue, donner `exclusion.toml` à
+un autre administrateur, qui lance la même commande avec sa clé, la même clé visée et exactement la
+même date. `--sign` réécrit `exclusion.toml` en entier : ses commentaires sont perdus, et un
+`exclusion.toml.new` déjà présent est remplacé.
 
-Une fois la machine exclue, ajouter les lignes `operations` de `exclusion.toml` à celles du fichier
-des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne lit pas le fichier.
+Une fois la machine exclue à la date demandée, ajouter les lignes `operations` de `exclusion.toml` à
+celles du fichier des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne
+lit pas le fichier. Compléter d'abord la copie des droits donnée à `revoke` avec ces lignes, et
+lancer toute exclusion suivante avec cette copie complétée : sans elles, la commande ne voit pas les
+exclusions précédentes et peut annoncer une exclusion qui ne tiendra pas.
 
 Ce que l'exclusion ne fait pas :
 
 - la machine **reçoit toujours** tant que son lien et la clé partagée ne changent pas ;
 - qui détient sa clé peut dater ses écritures d'avant l'exclusion ;
-- elle se présente comme une « révocation garantie hors partition simultanée ».
+- elle se présente comme une « révocation garantie hors partition simultanée » : un nœud coupé des
+  autres ne l'applique qu'après l'avoir reçue, ou après relance avec les lignes.
 
 ## Configuration
 

@@ -56,7 +56,7 @@ pub enum RevokeError {
     File(#[from] FileError),
     #[error(transparent)]
     Rights(#[from] RightsError),
-    #[error("{path:?} ne contient pas une clé d'administration de 32 octets")]
+    #[error("{path:?} : une clé d'administration de 32 octets est attendue")]
     KeyLength { path: PathBuf },
     #[error(
         "la clé de {path:?} n'est pas une clé d'administration de ces droits : rien n'est signé"
@@ -129,6 +129,25 @@ pub enum RevokeError {
          relire"
     )]
     NotWritten { path: PathBuf, cause: Cause },
+    #[error(
+        "{path:?} : la signature est peut-être déjà écrite, mais le fichier ne se relit pas : \
+         {cause}"
+    )]
+    NotReadBack {
+        path: PathBuf,
+        cause: Box<RevokeError>,
+    },
+}
+
+/// Un chemin illisible de la ligne de commande n'est pas à chercher dans la configuration.
+fn unreadable(refused: FileError) -> RevokeError {
+    match refused {
+        FileError::Read { path, kind } => RevokeError::Unreadable {
+            path,
+            cause: Cause(kind),
+        },
+        refused => refused.into(),
+    }
 }
 
 /// Caractères gardés de ce qu'un message cite du fichier.
@@ -253,13 +272,7 @@ fn checked(path: &Path, rights: &Rights, lines: &[String]) -> Result<Revocation,
 /// Les lignes du fichier, sa forme et son théâtre contrôlés.
 fn lines(path: &Path, rights: &Rights) -> Result<Vec<String>, RevokeError> {
     // Les droits du fichier ne comptent pas : chaque ligne est signée.
-    let bytes = files::read(path, TEXT_LIMIT).map_err(|refused| match refused {
-        FileError::Read { path, kind } => RevokeError::Unreadable {
-            path,
-            cause: Cause(kind),
-        },
-        refused => refused.into(),
-    })?;
+    let bytes = files::read(path, TEXT_LIMIT).map_err(unreadable)?;
     let owned = || path.to_owned();
     let text = String::from_utf8(bytes).map_err(|_| RevokeError::NotText { path: owned() })?;
     let file: RevocationFile = toml::from_str(&text).map_err(|error| RevokeError::Syntax {
@@ -459,8 +472,12 @@ pub fn prepare_revocation(
         .map(PublicKey)
         .ok_or(RevokeError::Target)?;
     distinct(file, &[rights, admin_key])?;
-    let rights = Rights::from_file(rights)?;
-    let seed = files::read_secret(admin_key, SEED_BYTES as u64)?;
+    let rights = Rights::from_file(rights).map_err(|refused| match refused {
+        RightsError::File(refused) => unreadable(refused),
+        refused => refused.into(),
+    })?;
+    // Lue au-delà de 32 octets : une clé trop longue est dite de mauvaise longueur.
+    let seed = files::read_secret(admin_key, TEXT_LIMIT).map_err(unreadable)?;
     let seed: [u8; SEED_BYTES] = seed.try_into().map_err(|_| RevokeError::KeyLength {
         path: admin_key.to_owned(),
     })?;
@@ -521,11 +538,15 @@ impl PreparedRevocation {
     ///
     /// # Errors
     ///
-    /// Une variante de [`RevokeError`] ; après [`RevokeError::NotWritten`], le fichier peut déjà
-    /// porter la signature.
+    /// Une variante de [`RevokeError`] ; après [`RevokeError::NotWritten`] ou
+    /// [`RevokeError::NotReadBack`], le fichier peut déjà porter la signature.
     pub fn sign(mut self) -> Result<Self, RevokeError> {
         sign(&self.file, &self.rights, &self.envelope)?;
-        self.revocation = read(&self.file, &self.rights)?;
+        self.revocation =
+            read(&self.file, &self.rights).map_err(|cause| RevokeError::NotReadBack {
+                path: self.file.clone(),
+                cause: Box::new(cause),
+            })?;
         self.written = true;
         Ok(self)
     }
@@ -548,8 +569,9 @@ impl core::fmt::Display for PreparedRevocation {
         writeln!(f, "  heure de ce poste : {}", readable(self.now))?;
         writeln!(f, "  signée par        : {}", hex::encode(&self.signer.0))?;
         writeln!(f, "  signatures        : {}", revocation.signatures())?;
+        let asked = revocation.horizon();
         match revocation.excluded_from {
-            Some(from) => {
+            Some(from) if from <= asked => {
                 writeln!(
                     f,
                     "Effet lu dans le registre des droits : machine exclue à partir du {} ; ses \
@@ -560,16 +582,32 @@ impl core::fmt::Display for PreparedRevocation {
                     f,
                     "À faire : ajouter les lignes `operations` de {file:?} à celles du fichier \
                      des droits de CHAQUE nœud, puis relancer chaque nœud. Un nœud en marche ne \
-                     lit pas le fichier."
+                     lit pas le fichier.\n\
+                     Compléter d'abord avec ces lignes la copie des droits donnée à cette \
+                     commande, et lancer toute exclusion suivante avec cette copie complétée."
                 )?;
             }
-            None => {
-                writeln!(
-                    f,
-                    "Effet lu dans le registre des droits : la machine n'est PAS exclue."
-                )?;
+            held => {
+                match held {
+                    Some(from) => writeln!(
+                        f,
+                        "Effet lu dans le registre des droits : la date demandée {} n'est PAS \
+                         atteinte. Le registre retient le {} : les écritures datées jusque-là \
+                         restent acceptées.",
+                        readable(millis(asked)),
+                        readable(millis(from))
+                    )?,
+                    None => writeln!(
+                        f,
+                        "Effet lu dans le registre des droits : la machine n'est PAS exclue."
+                    )?,
+                }
                 if revocation.missing() > 0 {
-                    writeln!(f, "Il manque {} signature(s).", revocation.missing())?;
+                    writeln!(
+                        f,
+                        "Il manque au moins {} signature(s).",
+                        revocation.missing()
+                    )?;
                 }
                 writeln!(
                     f,
