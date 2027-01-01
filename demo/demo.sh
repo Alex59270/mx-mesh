@@ -398,7 +398,7 @@ passage_compare() {
     releve=$(awk 'NR == 1 { c = $1; m = $2 } $1 > c { c = $1 } $2 < m { m = $2 }
         END { if (NR) print "charge_max=" c " memoire_min=" m }' "$tmp/releve")
     set -- "$1" "$2" "$3" $debut
-    echo "cas=$cas_mesure tour=$2 coupure=$3 coupure_reelle=$coupure_reelle m55=$m55" \
+    echo "commit=$commit cas=$cas_mesure tour=$2 coupure=$3 coupure_reelle=$coupure_reelle m55=$m55" \
         "m180=$manquants retour=$retour repere=$identique" \
         "octets=$((passes_cd - $4)) octets_liens=$((passes_tous - $5))" \
         "emis=$((emis_cd - $6)) emis_liens=$((emis_tous - $7)) $releve" | tee -a "$fichier"
@@ -417,6 +417,9 @@ comparaison() {
     [ ! -s "$fichier" ] || { echo "$fichier n'est pas vide : en choisir un autre" >&2; exit 1; }
     : >"$fichier"
     echo "passages écrits dans $fichier"
+    # Le commit sur chaque ligne ; un fichier suivi modifié se voit.
+    commit=$(git rev-parse HEAD)
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || commit=$commit+modifié
     tmp=$(mktemp -d)
     dc --profile liens build
     MX_DEMO_CAS=S1 dc build passerelle-a

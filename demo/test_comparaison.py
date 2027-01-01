@@ -50,7 +50,7 @@ class Memoire(unittest.TestCase):
 def passage(cas, tour=1, **champs):
     valeurs = dict(cas=cas, tour=tour, coupure=100, coupure_reelle="107.0", m55=0, m180=0,
                    retour="3.0", repere="oui", octets=1000, octets_liens=4000, emis=1500,
-                   emis_liens=4500, charge_max="2.0", memoire_min=9000)  # fmt: skip
+                   emis_liens=4500, charge_max="2.0", memoire_min=9000, commit="a1b2")  # fmt: skip
     valeurs.update(champs)
     return " ".join(f"{k}={v}" for k, v in valeurs.items() if v is not None)
 
@@ -75,10 +75,19 @@ class Bilan(unittest.TestCase):
         self.assertIn("| Octets passés sur `lien-cd` | 1000 | 1000 | 1000 |", texte)
         self.assertIn("| Coupure réelle ; demandée (s) | 107.0 ; 100 |", texte)
 
+    def test_un_seul_commit_par_tableau_et_il_est_dit(self):
+        self.assertIn("Commit mesuré : a1b2.", bilan.bilan(serie(1), 1)[0])
+        for autre, message in (("c3d4", "deux commits"), ("", "commit")):
+            lignes = serie(1)
+            lignes[1] = passage("S2", commit=autre)
+            with self.assertRaisesRegex(bilan.Incomplet, message, msg=autre):
+                bilan.bilan(lignes, 1)
+
     def test_une_serie_d_avant_ces_champs_les_dit_non_mesures(self):
-        anciennes = serie(2, coupure_reelle=None, emis=None, emis_liens=None)
+        anciennes = serie(2, coupure_reelle=None, emis=None, emis_liens=None, commit=None)
         texte, code = bilan.bilan(anciennes, 2)
         self.assertEqual(code, 0)
+        self.assertIn("Commit mesuré : non écrit dans les lignes.", texte)
         self.assertIn("| Octets émis sur `lien-cd` |" + " non mesuré |" * 3, texte)
         self.assertIn("| Coupure réelle ; demandée (s) | non mesurée ; 100 |", texte)
         with self.assertRaisesRegex(bilan.Incomplet, "absent d'une partie"):

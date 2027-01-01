@@ -49,6 +49,10 @@ def lire(ligne):
                 valeurs[champ] = convertir(champs[champ])
             except ValueError:
                 raise Incomplet(f"champ {champ} illisible : {ligne!r}") from None
+    if "commit" in champs:
+        if not champs["commit"]:
+            raise Incomplet(f"champ commit vide : {ligne!r}")
+        valeurs["commit"] = champs["commit"]
     for champ in ("octets", "octets_liens", *TARDIFS):
         if valeurs.get(champ, 1) <= 0:
             raise Incomplet(f"champ {champ} nul : rien n'a été mesuré : {ligne!r}")
@@ -76,9 +80,12 @@ def bilan(lignes, voulus):
     for cas, les_siens in par_cas.items():
         if voulus < 1 or len(les_siens) != voulus:
             raise Incomplet(f"{cas} : {len(les_siens)} passages sur {voulus}")
-    for champ in TARDIFS:
+    for champ in (*TARDIFS, "commit"):
         if 0 < sum(champ in p for p in passages) < len(passages):
             raise Incomplet(f"champ {champ} absent d'une partie des passages")
+    commits = sorted({p.get("commit", "non écrit dans les lignes") for p in passages})
+    if len(commits) > 1:
+        raise Incomplet(f"deux commits dans la même série : {commits}")
 
     def octets(champ):
         return lambda p: mesure([x[champ] for x in p], "{:.0f}") if champ in p[0] else "non mesuré"
@@ -107,6 +114,7 @@ def bilan(lignes, voulus):
     memoire = min(p["memoire_min"] for p in passages)
     texte.append(f"\nPendant les passages : charge (1 min) {charge} au plus, mémoire disponible "
                  f"{memoire} Mio au moins.")  # fmt: skip
+    texte.append(f"Commit mesuré : {commits[0]}.")
     if charge > CHARGE_MAX or memoire < MEMOIRE_MIN:
         texte.append(f"ÉCHEC : hors seuil ({CHARGE_MAX:g} ; {MEMOIRE_MIN} Mio) : refaire le bloc.")
         return "\n".join(texte), 4
