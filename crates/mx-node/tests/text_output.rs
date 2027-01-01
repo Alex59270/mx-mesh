@@ -119,10 +119,33 @@ fn one_entry() -> usize {
 }
 
 #[test]
-fn an_entry_costs_more_than_its_content() {
-    let cost = one_entry();
-    assert!(cost > 1000 + 2 * OBS.len(), "{cost}");
-    assert!(cost < 2000, "{cost}");
+fn an_entry_costs_a_fixed_part_three_copies_of_its_name_and_its_content() {
+    assert_eq!(OBS.len(), 16);
+    assert_eq!(one_entry(), 640 + 3 * 16 + 1000);
+}
+
+#[test]
+fn an_entry_that_just_fits_is_kept() {
+    let mut queue = OutputQueue::with_capacity(one_entry());
+    queue.publish(data(OBS, None, &[b'a'; 1000]));
+    assert_eq!(queue.pending_bytes(), one_entry());
+}
+
+#[test]
+fn the_default_bound_is_16_mebibytes() {
+    const MEBIBYTE: usize = 1 << 20;
+    let mut queue = OutputQueue::default();
+    for n in 0..15 {
+        queue.publish(data(
+            &format!("/t1/c1/obs/pos/{n}"),
+            None,
+            &vec![0; MEBIBYTE],
+        ));
+    }
+    assert!(queue.pending_bytes() > 15 * MEBIBYTE);
+    queue.publish(data("/t1/c1/obs/pos/last", None, &vec![0; MEBIBYTE]));
+    assert_eq!(queue.next_line(), Some(Reply::Lost { count: 1 }));
+    assert_eq!(MAX_PENDING_BYTES, 16 * MEBIBYTE);
 }
 
 #[test]

@@ -2,7 +2,6 @@
 //! mémoire. Sans fil ni horloge.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::mem::size_of;
 
 use matrix::mx_core::{DataClass, EntityName, Priority, PublicKey};
 
@@ -11,8 +10,9 @@ use super::reply::{Data, Reply};
 /// Octets des valeurs en attente, au plus.
 pub const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
 
-/// Ce que l'allocateur ajoute à une zone, compté large.
-const ALLOCATION: usize = 16;
+/// Mémoire d'une entrée hors son nom et son contenu, comptée large : ses deux places dans les
+/// tables, dont les nœuds peuvent n'être qu'à moitié pleins, et ce que l'allocateur ajoute.
+const ENTRY_BYTES: usize = 640;
 
 /// Un nom a au plus une valeur en attente, et au plus un avis d'écriture bloquée (`true`).
 type Key = (EntityName, bool);
@@ -130,14 +130,13 @@ impl OutputQueue {
                 count: std::mem::take(&mut self.lost),
             });
         }
-        let first = self.yields_first.keys().next().copied();
-        let kept = self.kept.keys().next().copied();
-        let from = match (first, kept) {
-            (Some(first), Some(kept)) if first < kept => &mut self.yields_first,
-            (Some(_), None) => &mut self.yields_first,
-            _ => &mut self.kept,
-        };
-        let (_, waiting) = from.pop_first()?;
+        // Les places sont uniques entre les deux tables.
+        let first = self.yields_first.keys().next().into_iter();
+        let place = *first.chain(self.kept.keys().next()).min()?;
+        let waiting = self
+            .yields_first
+            .remove(&place)
+            .or_else(|| self.kept.remove(&place))?;
         Some(self.left(waiting))
     }
 
@@ -186,10 +185,21 @@ impl OutputQueue {
     }
 }
 
-/// Mémoire d'une entrée : ses deux places dans les tables, dont les nœuds peuvent n'être qu'à
-/// moitié pleins, les trois copies de son nom et son contenu.
+/// Ce que coûte une entrée : son nom y est copié trois fois.
 fn cost(entity: &EntityName, content: usize) -> usize {
-    let tables = 2 * (size_of::<(Key, (Rank, u64))>() + size_of::<(u64, Waiting)>());
-    let names = 3 * (entity.as_str().len() + ALLOCATION);
-    tables + names + content + ALLOCATION
+    ENTRY_BYTES + 3 * entity.as_str().len() + content
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::size_of;
+
+    use super::*;
+
+    #[test]
+    fn the_fixed_cost_of_an_entry_covers_its_places_in_the_tables() {
+        let places = size_of::<(Key, (Rank, u64))>() + size_of::<(u64, Waiting)>();
+        // Quatre zones allouées par entrée : trois noms et un contenu, 16 octets d'en-tête chacune.
+        assert!(2 * places + 4 * 16 <= ENTRY_BYTES, "{places}");
+    }
 }
