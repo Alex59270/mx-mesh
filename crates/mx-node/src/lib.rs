@@ -9,6 +9,8 @@ mod create;
 mod epoch;
 mod files;
 mod group;
+#[cfg(target_os = "linux")]
+mod headroom;
 mod hex;
 mod link;
 mod node;
@@ -37,6 +39,8 @@ pub use create::{
 };
 pub use epoch::EpochFileError;
 pub use files::FileError;
+#[cfg(target_os = "linux")]
+pub use headroom::{Bytes, Disk, Headroom, Machine, Memory, SystemMachine};
 pub use link::{Link, LinkCounters, LinkError, LinkRank};
 pub use node::{AssembleError, Assembled};
 #[cfg(target_os = "linux")]
@@ -44,7 +48,7 @@ pub use report::Report;
 pub use reset::{ResetJournalError, RESET_LOSSES};
 pub use rights::{OperationFault, OperationRank, Right, Rights, RightsError};
 #[cfg(target_os = "linux")]
-pub use run::{run, Host, Paths, RunError, STEP_PERIOD};
+pub use run::{run, run_with_headroom, Host, Paths, RunError, STEP_PERIOD};
 pub use settings::LinkSettingError;
 #[cfg(target_os = "linux")]
 pub use signals::SystemHost;
