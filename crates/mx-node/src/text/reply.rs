@@ -19,7 +19,7 @@ pub enum ErrorReason {
 }
 
 /// Mot `reason` d'une ligne `refused`. La lecture ne rend que `Name`, `Class` et `Unsupported` ;
-/// les autres viennent du moteur.
+/// l'adaptateur rend `Name` et `Stopping` ; les autres viennent du moteur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -31,6 +31,9 @@ pub enum Refusal {
     Unsupported,
     Clock,
     Storage,
+    /// Demande abandonnée parce que le nœud s'arrête : à refaire à la relance.
+    Stopping,
+    /// Une faute de mx, pas du programme.
     Internal,
 }
 
