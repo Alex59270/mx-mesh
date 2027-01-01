@@ -1,0 +1,9 @@
+//! Mode texte : un objet JSON par ligne, pour un programme qui parle au nœud par ses entrée et
+//! sortie standard.
+
+mod line;
+
+pub use line::{
+    Fault, LineNumber, LineReader, ReadRefusal, Rejection, RequestId, WriteRequest, MAX_ID_CHARS,
+    MAX_LINE_BYTES,
+};

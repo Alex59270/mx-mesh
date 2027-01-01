@@ -26,6 +26,7 @@ mod start;
 #[cfg(target_os = "linux")]
 mod status;
 mod syntax;
+pub mod text;
 
 pub use cause::Cause;
 #[cfg(target_os = "linux")]
