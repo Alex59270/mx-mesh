@@ -4,10 +4,13 @@
 mod common;
 
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::path::Path;
 use std::process::{Command, Output};
 
-use common::{empty_dir, hex, rights_text, seed, signed, signer, write, ADMIN, PSK};
+use common::empty_dir;
+#[cfg(unix)]
+use common::{hex, rights_text, seed, signed, signer, write, ADMIN, PSK};
 
 fn mx_node(arguments: &[&OsStr]) -> (Output, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_mx-node"))
