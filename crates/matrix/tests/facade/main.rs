@@ -15,6 +15,7 @@ mod metrics;
 mod node;
 mod pas;
 mod rafale;
+mod registre;
 mod restart;
 mod retrait;
 mod session;

@@ -230,7 +230,10 @@ impl<
     }
 
     fn repeat_must_wait(&self, link: LinkId) -> bool {
-        self.registry_syncs.contains_key(&link)
+        // Un envoi cadencé du registre laisse la file libre entre deux opérations.
+        self.registry_syncs
+            .get(&link)
+            .is_some_and(|sync| !sync.is_paced())
             || self
                 .schedulers
                 .get(&link)

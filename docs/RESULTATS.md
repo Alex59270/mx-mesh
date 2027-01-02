@@ -16,6 +16,47 @@ sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile :
 Aucune de ces passes ne reçoit ni ne redonne une écriture retirée : pour la réception, voir `#521`,
 R1 et R3, mesurées avant cet assemblage.
 
+## Registre reçu par un nœud de classe 0 (#704, D-278, 2027-01-02)
+
+Délais **simulés** (`mx-sim`, petit nœud de classe 0, cadence de 15 par seconde, reconnaissance à
+un tiers de jeton). Registre de 50 et 200 opérations : 50 et 250 kbit/s et 1 Mbit/s, 0 et 10 % de
+pertes, 1 et 4 voisins, graines 101 à 110 (240 passes par cas). Registre de 32 opérations : 50 et
+250 kbit/s et 1 Mbit/s, sans perte, un seul voisin, graines 101 à 120 (60 passes par cas).
+« Reçu » : passes où le nœud finit par tenir tout le registre ; « avant » : sans #704.
+
+| cas | avant : reçu | après : reçu | après : médiane | après : p99 | après : pire |
+|---|---:|---:|---:|---:|---:|
+| une révocation manquante, 50 et 200 | 146/240 | 240/240 | 130 s | 340 s | 430 s |
+| une révocation manquante, 32 | 52/60 | 60/60 | 0,2 s | 280 s | 280 s |
+| nœud neuf, 50 et 200 | 67/240 | 240/240 | 320 s | 760 s | 1 120 s |
+| nœud neuf, 32 | 20/60 | 60/60 | 220 s | 310 s | 310 s |
+
+La révocation manquante de 50 et 200 opérations, par cas (mêmes passes, 60 par ligne) : 94 passes
+sur 240 en moins de 10 s. Les cas lents attendent un renvoi ; le nombre de voisins, la taille du
+registre et le débit comptent.
+
+| voisins | opérations | médiane | 9e décile | pire | reçue en moins de 10 s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 50 | 0,4 s | 280 s | 310 s | 49/60 |
+| 1 | 200 | 160 s | 280 s | 430 s | 28/60 |
+| 4 | 50 | 130 s | 130 s | 250 s | 11/60 |
+| 4 | 200 | 150 s | 150 s | 270 s | 6/60 |
+
+Avec un seul voisin et 200 opérations, le débit sépare les passes : 20/20 en moins de 10 s à
+50 kbit/s (médiane 2,7 s), 4/20 à 250 kbit/s et à 1 Mbit/s (médiane 280 s).
+
+Une alerte `Flash` écrite pendant un envoi n'attend pas sa fin (simulé) : au plus 1,2 s pendant
+l'amorçage à pleine vitesse, et 100 ms pendant un envoi cadencé (`registry_class0`, 6 alertes,
+1 Mbit/s, 200 opérations).
+
+Flash et pile **mesurées** (même machine, même dossier des sources ; Renode, pas de carte ; cas
+`8x20`, `12x20`, `20x12` de graine 1).
+
+| classe 0 | `main` | reconnaissance | et cadence |
+|---|---:|---:|---:|
+| Flash du moteur (o, plafond 450 000) | 436 448 | 439 696 | 440 332 |
+| pic de pile (o, plafond 24 576) | 22 628 | 22 708 | 22 740 |
+
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)
 
 ### Verdict

@@ -32,7 +32,7 @@ pub(crate) fn choisis(pas: &[Pas], gardes: &[usize]) -> Vec<Pas> {
 
 /// Joue la graine ; en cas d'échec, rend la suite réduite (indices des pas gardés).
 pub(crate) fn cherche(graine: u64, contourne: Contourne) -> Option<(Vec<usize>, Echec)> {
-    let (r, pas) = cas(graine, contourne);
+    let (r, pas) = cas(graine);
     let echec = joue(&r, &pas, contourne).err()?;
     let gardes = reduit((0..pas.len()).collect(), |g| {
         joue(&r, &choisis(&pas, g), contourne).is_err_and(|e| e.propriete == echec.propriete)
@@ -54,7 +54,7 @@ pub(crate) fn message(
     gardes: &[usize],
     echec: &Echec,
 ) -> String {
-    let (r, pas) = cas(graine, contourne);
+    let (r, pas) = cas(graine);
     let liste = gardes.iter().map(ToString::to_string).collect::<Vec<_>>();
     let sans = contourne.variable();
     format!(

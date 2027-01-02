@@ -166,6 +166,12 @@ impl RegistryLink {
         self.queued.push(QueuedBody::of(body));
     }
 
+    /// Vrai si l'envoi de `_mx` qui vient d'être accordé répète un renvoi du même écart : l'écart
+    /// dure, et l'envoi part cadencé.
+    pub(super) fn repeats_resend(&self) -> bool {
+        self.sends >= 2
+    }
+
     pub(super) fn holds_queued(&self) -> bool {
         !self.queued.is_empty()
     }

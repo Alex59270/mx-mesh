@@ -4,44 +4,34 @@ use mx_transport_sim::{Random, SplitMix64};
 
 /// Entités écrites au plus, dans chaque classe.
 pub(crate) const ENTITES: u8 = 12;
-/// Au-delà de ce nombre d'opérations de registre, un nœud à seau de vérifications peut ne
-/// jamais les recevoir toutes (#704).
-const REGISTRE_MAX_AVEC_SEAU: u64 = 16;
-
 /// Défauts ouverts que la recherche contourne ; un `false` rend le défaut visible. Chaque champ
 /// part avec la correction de son ticket.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Contourne {
     pub d668: bool,
-    pub d704: bool,
 }
 
 impl Contourne {
-    pub(crate) const TOUT: Self = Self {
-        d668: true,
-        d704: true,
-    };
+    pub(crate) const TOUT: Self = Self { d668: true };
 
     /// Lit `MX_CHASSE_SANS`, liste des tickets à ne plus contourner.
     pub(crate) fn lu(sans: &str) -> Self {
         let sans: Vec<&str> = sans.split(',').filter(|t| !t.is_empty()).collect();
         assert!(
-            sans.iter().all(|t| ["668", "704"].contains(t)),
-            "MX_CHASSE_SANS : tickets connus 668 et 704, lu {sans:?}"
+            sans.iter().all(|t| *t == "668"),
+            "MX_CHASSE_SANS : ticket connu 668, lu {sans:?}"
         );
         Self {
             d668: !sans.contains(&"668"),
-            d704: !sans.contains(&"704"),
         }
     }
 
     /// La variable qui redonne ce réglage dans une commande, vide si tout est contourné.
     pub(crate) fn variable(self) -> &'static str {
-        match (self.d668, self.d704) {
-            (true, true) => "",
-            (false, true) => "MX_CHASSE_SANS=668 ",
-            (true, false) => "MX_CHASSE_SANS=704 ",
-            (false, false) => "MX_CHASSE_SANS=668,704 ",
+        if self.d668 {
+            ""
+        } else {
+            "MX_CHASSE_SANS=668 "
         }
     }
 }
@@ -113,8 +103,6 @@ pub(crate) struct Reglage {
     pub feuille: bool,
     /// Clés enrôlées avant la levée des liens.
     pub registre: u16,
-    /// Contournement de #704 : aucun nœud n'a de seau de vérifications.
-    pub sans_seau: bool,
     /// Avant le jugement, une coupure muette et les liens levés gardés tels quels ; sinon tout
     /// lien à pertes est coupé puis relevé sans pertes.
     pub muette: bool,
@@ -146,10 +134,8 @@ impl Source {
     }
 }
 
-/// Réglages et pas de `graine`. `contourne.d704` écarte le défaut ouvert #704 : au-delà de
-/// [`REGISTRE_MAX_AVEC_SEAU`] opérations de registre, aucun nœud n'a de seau, réglage par défaut
-/// compris. Cela cache tout défaut qui demande à la fois un seau et un grand registre.
-pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
+/// Réglages et pas de `graine`.
+pub(crate) fn cas(graine: u64) -> (Reglage, Vec<Pas>) {
     let mut s = Source(SplitMix64::new(graine));
     let noeuds = 2 + s.petit(3);
     let debit = s.parmi(&[0, 9_600, 50_000, 250_000, 1_000_000]);
@@ -173,7 +159,6 @@ pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
         rafale: s.parmi(&[None, Some((3, 33)), Some((3, 33)), Some((256, 10_000))]),
         feuille: s.tire(3) == 0,
         registre: s.parmi(&[0, 2, 8, 8, 16, 50, 200]),
-        sans_seau: false,
         muette: false,
         liens,
         decalage_ms: vec![0; noeuds.into()],
@@ -241,18 +226,6 @@ pub(crate) fn cas(graine: u64, contourne: Contourne) -> (Reglage, Vec<Pas>) {
             }
         })
         .collect::<Vec<_>>();
-    // Enrôlements initiaux des nœuds, clés enrôlées d'avance, puis pas.
-    let registre = u64::from(noeuds - 1)
-        + u64::from(r.registre)
-        + pas
-            .iter()
-            .map(|p| match p {
-                Pas::Enrole { combien } => u64::from(*combien),
-                Pas::Revoque { .. } => 1,
-                _ => 0,
-            })
-            .sum::<u64>();
-    r.sans_seau = contourne.d704 && registre > REGISTRE_MAX_AVEC_SEAU;
     // Tiré en dernier : réglages et pas n'en dépendent pas.
     r.muette = s.tire(2) == 0;
     (r, pas)

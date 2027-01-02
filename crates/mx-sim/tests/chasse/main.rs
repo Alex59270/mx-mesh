@@ -2,8 +2,8 @@
 //!
 //! En CI, des graines fixes, nommées par les essais. Plus longtemps, à la main :
 //! `MX_CHASSE_SECONDES=600 cargo test --release -p mx-sim --test chasse longue -- --nocapture`
-//! (`MX_CHASSE_DEPART` : première graine). `MX_CHASSE_SANS=668,704` rend visibles les
-//! défauts ouverts nommés.
+//! (`MX_CHASSE_DEPART` : première graine). `MX_CHASSE_SANS=668` rend visible le
+//! défaut ouvert nommé.
 //!
 //! Limite : sur cinq anciens défauts remis dans le code, un prototype de cette recherche n'en
 //! retrouvait qu'un, et elle ne voit pas ce qui ralentit sans bloquer dans le temps laissé.
@@ -62,7 +62,7 @@ fn retrouve(ticket: &str, graine: u64, propriete: Propriete) {
     let sans = Contourne::lu(ticket);
     let (gardes, echec) = cherche(graine, sans).expect("le défaut est retrouvé");
     assert_eq!(echec.propriete, propriete, "{}", echec.detail);
-    let (r, pas) = cas(graine, sans);
+    let (r, pas) = cas(graine);
     assert!(gardes.len() <= pas.len());
     let rejoue = joue(&r, &choisis(&pas, &gardes), sans).map(|_| ());
     assert_eq!(rejoue.map_err(|e| e.propriete), Err(propriete));
@@ -74,16 +74,11 @@ fn la_propriete_1_retrouve_668() {
     retrouve("668", 8_082, Propriete::Silence);
 }
 
-#[test]
-fn la_propriete_2_retrouve_704() {
-    retrouve("704", 0, Propriete::Arrivee);
-}
-
 /// Graines qui échouaient quand le receveur ne gardait plus une écriture retirée (#521).
 #[test]
 fn graines_de_521() {
     for graine in [1_137, 14_907, 21_903] {
-        let (r, pas) = cas(graine, Contourne::TOUT);
+        let (r, pas) = cas(graine);
         if let Err(echec) = joue(&r, &pas, Contourne::TOUT) {
             panic!("graine {graine} : {}", echec.detail);
         }
@@ -94,7 +89,7 @@ fn graines_de_521() {
 fn le_meme_tirage_donne_deux_fois_la_meme_trace() {
     for graine in 0..20 {
         let trace = || {
-            let (r, pas) = cas(graine, Contourne::TOUT);
+            let (r, pas) = cas(graine);
             joue(&r, &pas, Contourne::TOUT).map_err(|e| e.detail)
         };
         assert_eq!(trace(), trace(), "graine {graine}");
@@ -133,7 +128,7 @@ fn rejoue() {
     let Some(graine) = variable::<u64>("MX_CHASSE_GRAINE") else {
         return;
     };
-    let (r, pas) = cas(graine, contourne());
+    let (r, pas) = cas(graine);
     let gardes: Vec<usize> = match std::env::var("MX_CHASSE_PAS") {
         Ok(liste) => liste
             .split(',')

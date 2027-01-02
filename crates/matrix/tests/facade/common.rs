@@ -38,7 +38,7 @@ pub(crate) fn neighbor(seed: u8) -> NodeId {
     NodeId(key(seed).0)
 }
 
-fn admin() -> Ed25519Signer {
+pub(crate) fn admin() -> Ed25519Signer {
     signer(0xad)
 }
 

@@ -246,6 +246,12 @@ type admis dans le `Store`. Construite par `VerifiedOp::assume_verified`, réser
 signatures hors `_mx` ; ce que contrôle `xtask` (D-025, D-035, D-041, D-217).
 _À éviter_ : `SignedOp` (type supprimé, D-041), opération signée
 
+**Reconnaissance** :
+Réception d'une opération `_mx` déjà appliquée, retrouvée dans le journal à son `OpId` sans
+vérifier de signature ; la copie reçue n'est ni gardée ni relayée. Elle coûte un tiers de jeton
+de vérification du lien, un jeton entier si un accusé de garde est à signer (D-278, #704).
+_À éviter_ : doublon (se dit aussi d'une opération revérifiée)
+
 **Opération en attente** :
 Opération dont au moins un parent ou une référence manque au nœud ; elle attend avant
 d'entrer dans le journal. Reçue en forme compressée, elle n'est pas encore vérifiée (D-116,

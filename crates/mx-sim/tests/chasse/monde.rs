@@ -52,14 +52,6 @@ fn erreur(e: impl std::fmt::Display) -> Echec {
 }
 
 fn config(r: &Reglage, noeud: u8) -> EngineConfig {
-    let mut c = reglage_moteur(r, noeud);
-    if r.sans_seau {
-        c.admission.verif_budget = None;
-    }
-    c
-}
-
-fn reglage_moteur(r: &Reglage, noeud: u8) -> EngineConfig {
     if !r.contraint(noeud) {
         return EngineConfig::default();
     }
