@@ -340,7 +340,12 @@ mx-node run <configuration>                    lance le nœud (Linux seulement)
 mx-node run <configuration> --json             de même, en mode texte (Linux seulement)
 mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
                                                montre l'exclusion d'une machine ; `--sign` l'écrit
+mx-node --version                              affiche la version et le commit du programme
 ```
+
+`--version` rend une ligne, comme `mx-node 0.0.1 (commit 0a18481403ef)`. Le commit est celui que
+donne la variable `MX_COMMIT` à la compilation ; sans elle, la ligne dit « commit inconnu : compilé à
+la main ».
 
 `check` lit la clé partagée, mais ne prend aucune époque et n'ouvre ni socket ni journal.
 

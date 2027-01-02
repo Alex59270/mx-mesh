@@ -265,6 +265,24 @@ fn a_refusal_goes_to_the_error_output_with_code_1() {
 }
 
 #[test]
+fn version_is_one_line_on_standard_output_with_the_package_version() {
+    let (output, stdout, stderr) = mx_node(&["--version".as_ref()]);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let start = concat!("mx-node ", env!("CARGO_PKG_VERSION"), " (commit ");
+    assert!(stdout.starts_with(start), "{stdout}");
+    assert_eq!(stderr, "");
+}
+
+#[test]
+fn version_followed_by_an_argument_prints_the_usage_with_code_2() {
+    let (output, stdout, stderr) = mx_node(&["--version".as_ref(), "x".as_ref()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("mx-node --version"), "{stderr}");
+}
+
+#[test]
 fn an_unknown_command_prints_the_usage_with_code_2() {
     for arguments in [&["autre"][..], &[], &["check"], &["autre", "x"]] {
         let arguments: Vec<&std::ffi::OsStr> = arguments.iter().map(AsRef::as_ref).collect();
