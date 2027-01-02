@@ -2,7 +2,7 @@
 //! ailleurs.
 
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 
@@ -94,6 +94,7 @@ impl Entropy for Random {
 fn urandom(dest: &mut [u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
+        use std::io::Read;
         std::fs::File::open("/dev/urandom")?.read_exact(dest)
     }
     #[cfg(not(unix))]

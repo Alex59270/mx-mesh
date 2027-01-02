@@ -498,6 +498,10 @@ impl Config {
     }
 
     /// Vrai quand le nœud mène les sessions de ses liens, en `noise`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "lu par `start` seulement")
+    )]
     pub(crate) fn runs_sessions(&self) -> bool {
         matches!(self.mode, Mode::Noise { .. })
     }

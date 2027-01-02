@@ -5,24 +5,19 @@ mod common;
 #[path = "common/noise.rs"]
 mod mode_noise;
 
-use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 
 use common::{hex, key, seed, trial, write, NODE_A, NODE_B, PSK};
 use matrix::mx_core::NodeId;
-use mode_noise::{to_noise, AEAD_LINES, NOISE_LINES};
+use mode_noise::{AEAD_LINES, NOISE_LINES};
 use mx_crypto_link::LinkBudget;
-use mx_node::{Config, ConfigError, EpochFileError, FileError, LinkRank, LinkSettingError};
+use mx_node::{Config, ConfigError, FileError, LinkRank, LinkSettingError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
     let dir = trial().join("a");
     let text = std::fs::read_to_string(dir.join("node.toml")).expect("configuration");
     (dir, text)
-}
-
-fn socket() -> UdpSocket {
-    UdpSocket::bind("127.0.0.1:0").expect("port")
 }
 
 fn changed(text: &str, from: &str, to: &str) -> String {
@@ -142,14 +137,20 @@ fn noise_takes_25_bytes_from_the_datagram() {
     );
 }
 
+// `noise` tire son aléa de `/dev/urandom`.
+#[cfg(unix)]
 #[test]
 fn noise_has_no_epoch_file_and_a_left_one_does_not_matter() {
+    let socket = || std::net::UdpSocket::bind("127.0.0.1:0").expect("port");
     let dir = trial().join("a");
     let file = dir.join("node.toml");
-    to_noise(&file);
+    mode_noise::to_noise(&file);
     std::fs::remove_file(dir.join("link.key")).expect("clé partagée");
     let config = Config::from_file(&file).expect("accepté");
-    assert_eq!(config.reset_epoch(), Err(EpochFileError::NoEpochFile));
+    assert_eq!(
+        config.reset_epoch(),
+        Err(mx_node::EpochFileError::NoEpochFile)
+    );
     let link = config
         .open_link_on(socket(), &mut Vec::new())
         .expect("lien");
