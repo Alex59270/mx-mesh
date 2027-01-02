@@ -25,11 +25,12 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+[ -z "$SORTIE" ] || echo "$SORTIE"
 [ -z "$REPONSE" ] || [ "${SUR:-$noeud}" != "$noeud" ] || { echo "$REPONSE" >&2; exit 2; }
 """
 
 
-def lancer(*arguments, reponse="", etiquette="", sur=""):
+def lancer(*arguments, reponse="", etiquette="", sur="", sortie=""):
     with tempfile.TemporaryDirectory() as dossier:
         faux = pathlib.Path(dossier, "docker")
         faux.write_text(FAUX_DOCKER)
@@ -37,7 +38,7 @@ def lancer(*arguments, reponse="", etiquette="", sur=""):
         journal = pathlib.Path(dossier, "journal")
         journal.touch()
         env = dict(os.environ, PATH=f"{dossier}:{os.environ['PATH']}", JOURNAL=str(journal))
-        env.update(REPONSE=reponse, ETIQUETTE=etiquette, SUR=sur, vue="")
+        env.update(REPONSE=reponse, ETIQUETTE=etiquette, SUR=sur, SORTIE=sortie, vue="")
         fait = subprocess.run(
             ["sh", str(LIENS), *arguments], env=env, capture_output=True, text=True
         )
