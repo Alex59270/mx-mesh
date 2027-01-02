@@ -182,11 +182,11 @@ fn les_actions_sont_officielles_et_fixees_les_durees_bornees_et_rien_n_est_garde
     }
     assert!(used >= 4, "{used}");
     for name in jobs() {
-        assert!(
-            job(&name).contains("\n    timeout-minutes: ")
-                || job(&name).starts_with("    timeout-minutes: "),
-            "{name}"
-        );
+        let body = job(&name);
+        let bounded = body
+            .lines()
+            .any(|line| line.starts_with("    timeout-minutes: "));
+        assert!(bounded, "{name}");
     }
     assert!(!text.to_lowercase().contains("cache"));
     assert!(!text.contains("continue-on-error"));

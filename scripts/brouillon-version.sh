@@ -27,7 +27,7 @@ for arch in x86_64 aarch64; do
     file=mx-node-$version-$arch-unknown-linux-gnu.tar.gz
     { [ -f "$folder/$file" ] &&
         (cd "$folder" && sha256sum --status --strict -c SHA256SUMS) &&
-        grep "  $file\$" "$folder/SHA256SUMS" >>"$work/SHA256SUMS"; } ||
+        grep "[ *]$file\$" "$folder/SHA256SUMS" >>"$work/SHA256SUMS"; } ||
         { echo "brouillon : paquet $arch absent ou différent de sa somme" >&2; exit 1; }
     cp "$folder/$file" "$work/$file"
 done
