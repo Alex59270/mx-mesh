@@ -40,6 +40,7 @@ mod recalc_budget;
 mod receive;
 mod reconcile;
 mod registry;
+mod registry_known;
 mod registry_propagation;
 mod relay;
 mod republication;

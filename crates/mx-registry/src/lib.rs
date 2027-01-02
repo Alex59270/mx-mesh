@@ -756,6 +756,55 @@ impl Registry {
         change
     }
 
+    /// Vrai si [`apply`](Self::apply) de `update` ne changerait rien : le registre a déjà ce
+    /// qu'elle porte.
+    #[must_use]
+    pub fn holds(&self, update: &RegistryUpdate) -> bool {
+        match &update.0 {
+            UpdateKind::Enrolment {
+                target,
+                author,
+                hlc,
+                expires_at,
+            } => self
+                .enrolments
+                .get(target)
+                .is_some_and(|held| held.contains(&(*author, *hlc, *expires_at))),
+            UpdateKind::Revocation {
+                target,
+                author,
+                op_hlc,
+                horizon,
+            } => self
+                .revocations
+                .get(target)
+                .is_some_and(|held| held.contains(&(*author, *op_hlc, *horizon))),
+            UpdateKind::AclGrant {
+                target,
+                author,
+                hlc,
+                prefix,
+            } => self
+                .acl_grants
+                .get(target)
+                .and_then(|grants| grants.get(prefix.as_str()))
+                .is_some_and(|held| held.contains(&(*author, *hlc))),
+            UpdateKind::AclRetraction {
+                target,
+                author,
+                op_hlc,
+                horizon,
+                prefix,
+            } => self
+                .acl_retractions
+                .get(&AclRetractionKey {
+                    target: *target,
+                    prefix: prefix.clone(),
+                })
+                .is_some_and(|held| held.contains(&(*author, *op_hlc, *horizon))),
+        }
+    }
+
     fn candidates_for(&self, update: &RegistryUpdate) -> BTreeSet<PublicKey> {
         let mut candidates = BTreeSet::new();
         match &update.0 {
