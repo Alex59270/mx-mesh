@@ -6674,6 +6674,35 @@ ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts d
 de la réception et du redonner, `#694` étant déjà dans la base. L'essai entier avec cette passe
 n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous 24 576 o.
 
+## Délai entre deux programmes, mode texte de `mx-node` (#714)
+
+`sh scripts/mesures-714.sh` : deux `mx-node run --json` (`--release`) sur **une seule machine**,
+lien UDP chiffré en boucle locale. Un passage est le temps entre l'écriture d'une demande sur
+l'entrée de `a` et la lecture de la ligne `data` sur la sortie de `b`, pour une `obs` de nom neuf.
+Les passages sont espacés de 100 à 200 ms au hasard, toutes les `flash` puis toutes les `routine`.
+
+**Attendu, écrit avant la mesure** (calculé) : 20 à 40 ms en `flash` ; jusqu'à 100 ms de plus en
+`routine`.
+
+**Rien n'est mesuré entre deux machines** : ni réseau, ni radio, ni perte.
+
+**Mesuré** le 2027-01-01, Linux x86_64, 8 cœurs, branche de #714 avant la reprise de `main`
+(arbre de `4c62b07d`). La machine **n'était pas au repos** : d'autres travaux y tournaient. Les deux
+passages faits sont donnés, 200 écritures par priorité, toutes arrivées : le tableau réunit ces
+deux sorties du script, avec le rang du passage et la charge.
+
+| passage | charge sur 1 min, avant et après | priorité | médiane (ms) | p99 (ms) | maximum (ms) |
+|---|---|---|---:|---:|---:|
+| 1, juste après la compilation | 7,2 et 4,3 | `flash` | 24,7 | 94,5 | 123,0 |
+| 1 | 7,2 et 4,3 | `routine` | 29,1 | 40,7 | 41,5 |
+| 2 | 5,3 et 4,4 | `flash` | 23,1 | 44,5 | 120,6 |
+| 2 | 5,3 et 4,4 | `routine` | 27,4 | 40,1 | 40,6 |
+
+- Médianes : `flash` dans l'attendu ; `routine` 4 ms de plus seulement, sous la borne de 100 ms.
+- La queue de `flash` est plus longue que celle de `routine` dans les deux passages. **Supposé**,
+  non vérifié : la validation sur disque qu'une `obs` `flash` demande à chaque tour (D-259).
+- Deux passages sur une machine chargée : des ordres de grandeur, pas des garanties.
+
 ## Tris de `core` hors de l'image de classe 0 (#715)
 
 **Mesuré**, même machine et même dossier des sources avant (`ed74e35f`) et après. Flash :

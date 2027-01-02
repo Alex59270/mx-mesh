@@ -111,13 +111,62 @@ pas exigé. La section `[cot]` reste exigée, pour sa seule `cell`, que la ligne
 {"v":1,"op":"write","id":"p1","entity":"/t1/c1/obs/pos/a","text":"48.85,2.35"}
 ```
 
+### Les lignes (version 1)
+
+Chaque ligne, dans les deux sens, porte `"v":1`. Une demande a les champs `op` (`write`), `id`
+(1 à 64 caractères, rendu dans la réponse), `entity` (classe `obs` ou `state`), `priority` (`flash`,
+`immediate` ou `routine`, par défaut) et un seul de `text` ou `hex` (chiffres `0-9a-f`). Elle fait
+16 384 octets au plus et finit par `\n` : `\r\n`, un champ inconnu ou en double sont refusés.
+Le contenu, lui, doit tenir avec la signature dans une trame du lien. Avec `frame_bytes = 1200`,
+qu'écrit `create` : 1 100 octets passent pour une `obs` et 1 207 sont refusés (`too_large`) ; un
+`state` réécrit en accepte un peu moins (1 079 octets mesurés).
+
+| `type` en sortie | Autres champs | Dit |
+|---|---|---|
+| `ready` | `node`, `theatre`, `cell` | le nœud est lancé ; `node` est sa clé publique |
+| `written` | `id`, `durable` | écriture acceptée ici |
+| `refused` | `id`, `reason`, `message` | écriture non faite : `name`, `class`, `access`, `too_large`, `unsupported`, `clock`, `storage`, `stopping`, `internal` |
+| `error` | `line`, `id` (ou `null`), `reason`, `message` | ligne non comprise : `malformed`, `too_long`, `version` ; le nœud continue |
+| `data` | `entity`, `hlc`, `time_ms`, `text` ou `hex` ; au besoin `priority`, `author`, `replay` | valeur d'un nom ; `priority` et `author` pour une `obs` seulement |
+| `retracted` | `entity` | la valeur de ce nom est retirée (révocation) |
+| `blocked` | `entity`, `author` | écriture à refaire (`docs/INTEGRATION.md` §11) |
+| `lost` | `count` | tant de lignes abandonnées, faute de lecture |
+
+La sortie standard ne porte que ces lignes ; les messages vont sur la sortie d'erreur.
+
+### Écrire un programme
+
+[`examples/echange.py`](examples/echange.py), en Python sans paquet à installer, est le même sur
+chaque nœud. Après `create` (« Créer les clés d'un essai ») et `cargo build --release -p mx-node`,
+dans deux terminaux :
+
+```sh
+python3 crates/mx-node/examples/echange.py target/release/mx-node essai/a/node.toml
+python3 crates/mx-node/examples/echange.py target/release/mx-node essai/b/node.toml
+```
+
+- **Lire la sortie dans un fil à part.** Après 256 réponses non lues, le nœud ne lit plus l'entrée :
+  un programme qui écrit sans lire finit par se bloquer, pas le nœud.
+- **Ses propres écritures reviennent** en `data`.
+- **À la relance, tout est redonné**, une ligne par nom, avec `replay` : reconnaître une valeur déjà
+  vue par `entity` et `hlc`. Après un arrêt brutal, une `obs` non `flash` des 30 dernières secondes
+  peut manquer au journal : elle ne revient que si un voisin la rend, sans `replay`.
+- **Sans réponse avant une coupure**, refaire l'écriture sous le même nom. Pour un `state`, la
+  reprise est plus récente : elle remplace aussi ce qu'un autre nœud a écrit sous ce nom entre-temps.
+- **`blocked` ne porte pas l'`op`** : le programme ne peut pas reconnaître un avis déjà vu, que le
+  nœud redit après un redémarrage.
+- **Le journal ne se vide pas** : un nom neuf par alerte le fait grandir sans borne, sur disque et en
+  mémoire (L-35 de `docs/LIMITES.md`). Avec beaucoup de noms, le démarrage prend aussi de la
+  mémoire.
+
 Limites :
 
 - La fin de l'entrée, comme Ctrl+C et `SIGTERM`, arrête le nœud. Une sortie fermée par le programme
   aussi, mais seulement à la prochaine ligne à écrire.
 - **Garder l'entrée ouverte.** Une écriture suivie aussitôt de la fin de l'entrée, avant que le lien
   soit ouvert (environ 1 s après `ready`), ne part pas tout de suite, alerte `flash` comprise,
-  malgré `written` et `durable:true` : elle part à la relance.
+  malgré `written` et `durable:true` : elle part à la relance. De même, une alerte perdue ne repart,
+  3 s puis 8 s après (D-272), que si le nœud tourne encore.
 - À la fin de l'entrée, tout ce qui a été envoyé avant elle est fait. Au `SIGTERM` ou à Ctrl+C, les
   lignes encore dans le tube, et celle lue pendant l'arrêt, restent sans réponse : les refaire sous
   le même nom. Après une panne du stockage, les demandes prises sont refusées `storage` ; les lignes
@@ -414,9 +463,9 @@ Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cet
 retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
 
 En venant d'une version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée
-en l'omettant seulement du fichier. La signer avec une copie des droits où elle figure encore (sans
-son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les lignes au
-fichier des droits de chaque nœud et le relancer.
+en l'omettant seulement du fichier. Signer la révocation avec une copie des droits où elle figure
+encore (sans son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les
+lignes au fichier des droits de chaque nœud et le relancer.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -450,7 +499,7 @@ Une fois la machine exclue à la date demandée :
 
 Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
 nœud ne défait pas l'exclusion. `mx-node` n'affiche pas les exclusions reçues : dans le doute sur un
-nœud, lui ajouter aussi les lignes.
+nœud, lui ajouter aussi les lignes et le relancer.
 
 Pour retirer un seul droit sans exclure la machine : un **retrait** signé
 (`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis

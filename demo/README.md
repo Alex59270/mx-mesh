@@ -9,8 +9,10 @@ objet posé sur un serveur TAK doit arriver chez l'autre en passant par les nœu
 Cette démonstration tourne sur une seule machine, avec des liens simulés. Elle ne prouve rien sur
 une vraie radio, la portée, la batterie, le nombre d'appareils ou des horloges mal réglées.
 
-Seules les positions passent. **mx ne transmet ni alerte, ni évacuation, ni dessin : ne pas compter
-sur lui pour l'urgence.** mx garde la dernière position de chaque objet, pas son trajet.
+Avec un serveur TAK, seules les positions passent : **ni alerte, ni évacuation, ni dessin ; ne pas
+compter sur mx pour l'urgence.** Le mode texte de `mx-node`, hors de cette démonstration, porte des
+écritures d'un programme, alertes comprises, sans garantir leur arrivée. mx garde la dernière
+position de chaque objet, pas son trajet.
 
 Les cinq nœuds partagent une même clé d'essai pour leurs liens. Les coupures sont posées par le
 noyau de la machine (`netem`) sur des liens virtuels. Aucune
