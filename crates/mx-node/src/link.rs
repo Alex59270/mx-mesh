@@ -6,10 +6,10 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 
 use matrix::mx_core::{Millis, NodeId};
-use matrix::ports::{Destination, Frame, Transport, TransportError};
+use matrix::ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
 use mx_crypto_link::{
-    AeadPskLink, ExternalLink, KeyId, LinkBudget, LinkPeers, OpenError, PacedTransport, Psk,
-    ReleasedBytes,
+    AeadPskLink, ExternalLink, HandshakeError, KeyId, LinkBudget, LinkPeers, OpenError,
+    PacedTransport, Psk, ReleasedBytes,
 };
 use mx_store_redb::{RedbOpenError, RedbStore};
 use mx_transport_udp::UdpTransport;
@@ -150,7 +150,34 @@ impl PacedTransport for Kind {
     }
 }
 
-/// Les liens vers les voisins, à donner à [`Config::assemble`], tels quels ou enveloppés.
+/// Ni la clé partagée ni `external` n'ont de session : le lien est ouvert d'office, et rien n'est
+/// mené, fermé ni annoncé.
+impl SessionTransport for Kind {
+    type Error = HandshakeError;
+
+    fn is_up(&self, _peer: &NodeId) -> bool {
+        true
+    }
+
+    fn poll(&mut self, _now: Millis) -> Result<(), HandshakeError> {
+        Ok(())
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        None
+    }
+
+    fn more_to_read(&self) -> bool {
+        false
+    }
+
+    fn close(&mut self, _peer: &NodeId) {}
+
+    fn reopen(&mut self, _peer: &NodeId) {}
+}
+
+/// Les liens vers les voisins, à donner à [`Config::assemble`] ou à
+/// [`Config::assemble_session`], tels quels ou enveloppés.
 ///
 /// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
 /// qui le porte, avant d'en ouvrir un autre.
@@ -200,6 +227,35 @@ impl Transport for Link {
 
     fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
         self.links.poll_released(now)
+    }
+}
+
+/// Avec un lien par voisin : une file et une borne de lecture par voisin.
+impl SessionTransport for Link {
+    type Error = HandshakeError;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        self.links.is_up(peer)
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<(), HandshakeError> {
+        self.links.poll(now)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        self.links.poll_event()
+    }
+
+    fn more_to_read(&self) -> bool {
+        self.links.more_to_read()
+    }
+
+    fn close(&mut self, peer: &NodeId) {
+        self.links.close(peer);
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        self.links.reopen(peer);
     }
 }
 

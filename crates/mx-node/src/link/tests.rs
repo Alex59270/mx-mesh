@@ -488,3 +488,25 @@ mod announcements {
         );
     }
 }
+
+#[test]
+fn a_link_without_a_session_is_up_for_its_neighbors_and_closing_it_does_nothing() {
+    for external in [false, true] {
+        let (node, neighbors) = (Node::new(external), Neighbors::new());
+        let mut link = neighbors.open(&node).expect("liens");
+        let neighbor = neighbors.addresses[0].neighbor;
+        assert!(!link.is_up(&NodeId([9; 32])));
+        link.close(&neighbor);
+        assert!(link.is_up(&neighbor));
+        assert_eq!(link.poll(Millis(0)), Ok(()));
+        assert_eq!(link.poll_event(), None);
+        assert!(!link.more_to_read());
+        link.reopen(&neighbor);
+        let to = Destination::Peer(neighbor);
+        assert_eq!(
+            link.send(&to, Frame { bytes: vec![7] }),
+            Ok(()),
+            "{external}"
+        );
+    }
+}

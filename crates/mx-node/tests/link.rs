@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use common::{hex, key, pem, seed, trial, write, NODE_A, NODE_B, PSK};
 use matrix::mx_core::{Millis, NodeId, UnixMillis};
-use matrix::ports::{Destination, Frame, Transport, TransportError};
+use matrix::ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
 use matrix::{HostTime, Notice};
 use mx_adapter_cot::{ConnectionId, CotObservation, CotStream};
-use mx_crypto_link::{LinkBudget, PacedTransport};
+use mx_crypto_link::{HandshakeError, LinkBudget, PacedTransport};
 use mx_node::{Assembled, Config, EpochFileError, Link, LinkError};
 use mx_store_redb::RedbStore;
 use ports::free_port;
@@ -37,6 +37,34 @@ impl Transport for Shared {
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         self.0.borrow_mut().poll_recv()
+    }
+}
+
+impl SessionTransport for Shared {
+    type Error = HandshakeError;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        self.0.borrow().is_up(peer)
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<(), HandshakeError> {
+        self.0.borrow_mut().poll(now)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        self.0.borrow_mut().poll_event()
+    }
+
+    fn more_to_read(&self) -> bool {
+        self.0.borrow().more_to_read()
+    }
+
+    fn close(&mut self, peer: &NodeId) {
+        self.0.borrow_mut().close(peer);
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        self.0.borrow_mut().reopen(peer);
     }
 }
 
@@ -100,14 +128,28 @@ fn config(dir: &Path) -> Config {
 }
 
 fn start(dir: &Path, socket: UdpSocket) -> Running {
+    start_by(dir, socket, Entry::Plain)
+}
+
+/// L'entrée par laquelle le nœud est assemblé.
+#[derive(Clone, Copy)]
+enum Entry {
+    Plain,
+    Session,
+}
+
+fn start_by(dir: &Path, socket: UdpSocket, entry: Entry) -> Running {
     let config = config(dir);
     let link = config.open_link_on(socket, &mut io::sink()).expect("lien");
     let store = config.open_journal(&link).expect("journal");
     let link = Shared(Rc::new(RefCell::new(link)));
     let neighbors = config.neighbors();
-    let assembled = config
-        .assemble(link.clone(), store, neighbors, clock as _)
-        .expect("assemblage");
+    let transport = link.clone();
+    let assembled = match entry {
+        Entry::Plain => config.assemble(transport, store, neighbors, clock as _),
+        Entry::Session => config.assemble_session(transport, store, neighbors, clock as _),
+    }
+    .expect("assemblage");
     Running { assembled, link }
 }
 
@@ -187,6 +229,23 @@ fn two_nodes_made_by_the_command_exchange_cot_writes_over_udp_and_after_a_restar
     let counters = b.link.0.borrow().counters(node_a()).expect("voisin");
     let encrypted = counters.encrypted.expect("lien chiffré");
     assert_eq!((encrypted.replayed, encrypted.unauthenticated), (0, 0));
+}
+
+#[test]
+fn a_shared_key_node_assembled_by_the_session_entry_exchanges_writes_as_by_assemble() {
+    let (essai, first, second) = connected();
+    let (dir_a, dir_b) = (essai.join("a"), essai.join("b"));
+    let listen = address(&first);
+    let mut a = start_by(&dir_a, first, Entry::Session);
+    let mut b = start(&dir_b, second);
+    assert!(carries(&mut a, &mut b, "de-a"));
+    assert!(carries(&mut b, &mut a, "de-b"));
+
+    drop(a);
+    let socket = UdpSocket::bind(listen).expect("même port");
+    let mut a = start_by(&dir_a, socket, Entry::Session);
+    assert!(carries(&mut a, &mut b, "apres-a"));
+    assert!(carries(&mut b, &mut a, "apres-b"));
 }
 
 #[test]
