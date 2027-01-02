@@ -10,7 +10,7 @@ use crate::engine::RetryLimit;
 
 /// Cadence d'un envoi répété du registre, que la vérification d'un nœud de classe 0 suit.
 const PACED_BURST: u32 = 3;
-const PACED_PER_SECOND: u32 = 30;
+const PACED_PER_SECOND: u32 = 15;
 
 /// Élément retenu sur un lien tant que l'empreinte du voisin n'est pas connue.
 #[derive(Debug)]

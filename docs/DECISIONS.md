@@ -7074,24 +7074,35 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 
 ## D-278 : un renvoi répété du registre part au rythme d'un nœud de classe 0
 
-- **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#704`) ; amende D-195 et D-200
+- **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#704`) ; amende D-195 et D-200 ;
+  cadence ramenée à 15 par seconde le 2027-01-02, choix de l'utilisateur
 - **Contexte** : un nœud de classe 0 vérifie 3 signatures d'emblée puis 33 par seconde, et garde 16
   trames en attente. Un registre de quelques dizaines d'opérations envoyé d'un trait déborde cette
   file, et ce sont toujours les mêmes opérations qui tombent : elles n'arrivaient jamais (simulé).
 - **Décision** : les envois de `_mx` de sortie d'amorçage et le premier renvoi d'un écart partent à
-  pleine vitesse. À partir du deuxième renvoi du même écart, les opérations sont mises en file à 30
+  pleine vitesse. À partir du deuxième renvoi du même écart, les opérations sont mises en file à 15
   par seconde, rafale de 3, sans réglage public ; `next_deadline` annonce la suite. L'espacement
   entre envois ne change pas et se compte toujours depuis la sortie de file du précédent. Pendant
   un envoi cadencé, le renvoi d'une alerte `Flash` (D-272) ne l'attend pas, et aucune
-  réconciliation ne s'ouvre sur ce lien : l'envoi dure le nombre d'opérations divisé par 30, en
+  réconciliation ne s'ouvre sur ce lien : l'envoi dure le nombre d'opérations divisé par 15, en
   secondes.
 - **Alternatives écartées** : cadencer dès le premier envoi (une alerte `Flash` écrite pendant
   l'amorçage attend la fin de l'envoi, jusqu'à 6,7 s pour 200 opérations, et 400 opérations entre
-  nœuds ordinaires à 10 Mbit/s passent de 0,1 s à 6 s, simulé) ; cadencer dès le premier renvoi
-  (médiane d'un nœud neuf ramenée à environ 1 min sans perte et avec un voisin, 160 s sur la
-  série complète ; un premier renvoi sur un écart ordinaire serait ralenti).
-- **Conséquences** : un nœud neuf de classe 0 reçoit tout le registre, mais en 3 à 4 minutes de
-  médiane et 22 minutes au pire (simulé) : il attend surtout le premier renvoi, déclenché par sa
-  propre empreinte, qu'il n'émet qu'à sa `sync_period` de 120 s.
+  nœuds ordinaires à 10 Mbit/s passent de 0,1 s à 6 s) ; cadencer dès le premier renvoi (médiane
+  d'un nœud neuf ramenée à environ 1 min sans perte et avec un voisin, 160 s sur la série
+  complète ; un premier renvoi sur un écart ordinaire serait ralenti). Ces deux essais ont été
+  simulés à 30 par seconde, la reconnaissance à un seizième de jeton.
+- **Cadence et prix d'une reconnaissance** (simulé ; 50 et 200 opérations, graines 101 à 110,
+  240 passes par cas) : la reconnaissance d'une opération coûte un tiers de jeton et l'envoi part à
+  15 par seconde (nœud neuf : médiane 320 s, pire 1 120 s ; 240/240, comme la révocation
+  manquante). Écartés : un tiers et 30 par seconde (nœud neuf 180/240, révocation 195/240, échecs à
+  4 voisins) ; un quart de jeton et 20 par seconde (médiane 310 s, pire 880 s, 240/240, mais moins
+  de marge sur le coût mesuré) ; un quart et 30 par seconde (à 4 voisins seulement, 120 passes :
+  médiane 4 365 s, pire 15 600 s, 120/120).
+- **Conséquences** : un nœud neuf de classe 0 reçoit tout le registre, mais en 320 s de médiane
+  (220 s pour 32 opérations) et 1 120 s au pire (simulé) : il attend surtout le premier renvoi,
+  déclenché par sa propre empreinte, qu'il n'émet qu'à sa `sync_period` de 120 s. À 4 voisins, une
+  révocation manquante prend 130 s de médiane, contre 1,3 s avec un seul : il paie la
+  reconnaissance de la copie de chaque voisin.
 - **On y revient si** : ce délai gêne un déploiement, ou si un voisin plus lent que la classe 0
   doit recevoir le registre.

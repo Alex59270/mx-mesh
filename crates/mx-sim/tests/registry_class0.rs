@@ -166,6 +166,39 @@ fn a_new_class_0_node_gets_a_registry_of_two_hundred_operations() {
     }
 }
 
+/// Quatre voisins envoient chacun leur copie au nœud neuf, qui paie la reconnaissance de chacune.
+#[test]
+fn a_new_class_0_node_with_four_neighbors_gets_a_registry_of_two_hundred_operations() {
+    let (keys, _) = keys(101, 200);
+    let five =
+        SimulationSetup::new(101, 5, 1).with_node_engine_config(SMALL, EngineConfig::class_0());
+    let mut sim = Simulation::from_setup(five)
+        .expect("simulation")
+        .with_periodic_reconciliation();
+    let neighbors = 2..5;
+    for neighbor in neighbors.clone() {
+        sim.connect(ADMIN, neighbor, link(5)).expect("lien");
+    }
+    let mut now = 1_000;
+    for key in &keys {
+        sim.enrol(ADMIN, key).expect("enrôlement");
+        now += 10;
+        sim.run_until(at(now)).expect("avance");
+    }
+    now += 1_000;
+    sim.run_until(at(now)).expect("avance");
+    let want = registry_ops(&sim, ADMIN);
+
+    let rate = profile(Some(1_000_000));
+    for neighbor in [ADMIN].into_iter().chain(neighbors) {
+        sim.connect_with_profiles(neighbor, SMALL, link(20), rate.clone(), rate.clone())
+            .expect("lien");
+    }
+
+    let after = arrival(&mut sim, now, want);
+    assert!(after.is_some_and(|after| after <= 400_000), "{after:?}");
+}
+
 #[test]
 fn a_flash_written_while_the_registry_is_paced_does_not_wait_for_it() {
     let (keys, _) = keys(101, 200);
@@ -197,7 +230,7 @@ fn a_flash_written_while_the_registry_is_paced_does_not_wait_for_it() {
         let after = step * 100;
         sim.run_until(at(now + after)).expect("avance");
         let registry = registry_ops(&sim, SMALL);
-        // Au plus 30 par seconde, au-delà de l'amorçage : un envoi cadencé est en cours.
+        // Au plus 15 par seconde, au-delà de l'amorçage : un envoi cadencé est en cours.
         let pacing = after > 100_000 && registry > held && registry - held <= 4;
         held = registry;
         if pacing {

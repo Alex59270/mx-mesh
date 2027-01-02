@@ -328,7 +328,7 @@ rustflags = [
   `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que le
   précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par `LinkReady`.
   L'envoi d'amorçage et le premier renvoi d'un écart partent à pleine vitesse ; à partir du deuxième
-  renvoi du même écart, les opérations sont mises en file à 30 par seconde, rafale de 3, et
+  renvoi du même écart, les opérations sont mises en file à 15 par seconde, rafale de 3, et
   `next_deadline` annonce la suite : un voisin de classe 0, qui vérifie 33 signatures par seconde,
   finit par tout recevoir. À la réception, une opération `_mx` déjà appliquée est reconnue à son
   `OpId` sans vérifier de signature, au prix d'un tiers de jeton de vérification du lien ; la copie

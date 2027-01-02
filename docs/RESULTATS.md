@@ -16,27 +16,34 @@ sources (la Flash en dépend). Flash : `mesure-taille-classe0.sh`. Pile :
 Aucune de ces passes ne reçoit ni ne redonne une écriture retirée : pour la réception, voir `#521`,
 R1 et R3, mesurées avant cet assemblage.
 
-## Registre reçu par un nœud de classe 0 (#704, D-278, 2027-01-01)
+## Registre reçu par un nœud de classe 0 (#704, D-278, 2027-01-02)
 
-Délais **simulés** (`mx-sim`, petit nœud de classe 0, registre de 50 et 200 opérations, 50 et
-250 kbit/s et 1 Mbit/s, 0 et 10 % de pertes, 1 et 4 voisins, 10 graines ; 32 opérations, 20
-graines). « Reçu » : passes où le nœud finit par tenir tout le registre.
+Délais **simulés** (`mx-sim`, petit nœud de classe 0, cadence de 15 par seconde, reconnaissance à
+un tiers de jeton). Registre de 50 et 200 opérations : 50 et 250 kbit/s et 1 Mbit/s, 0 et 10 % de
+pertes, 1 et 4 voisins, graines 101 à 110 (240 passes par cas). Registre de 32 opérations : 50 et
+250 kbit/s et 1 Mbit/s, sans perte, un seul voisin, graines 101 à 120 (60 passes par cas).
+« Reçu » : passes où le nœud finit par tenir tout le registre ; « avant » : sans #704.
 
 | cas | avant : reçu | après : reçu | après : médiane | après : p99 | après : pire |
 |---|---:|---:|---:|---:|---:|
-| une révocation manquante, 50 et 200 | 146/240 | 240/240 | 0,8 s | 190 s | 280 s |
-| une révocation manquante, 32 | 52/60 | 60/60 | 0,2 s | 0,9 s | 0,9 s |
-| nœud neuf, 50 et 200 | 67/240 | 240/240 | 240 s | 700 s | 1 300 s |
-| nœud neuf, 32 | 20/60 | 60/60 | 160 s | 160 s | 160 s |
+| une révocation manquante, 50 et 200 | 146/240 | 240/240 | 130 s | 340 s | 430 s |
+| une révocation manquante, 32 | 52/60 | 60/60 | 0,2 s | 280 s | 280 s |
+| nœud neuf, 50 et 200 | 67/240 | 240/240 | 320 s | 760 s | 1 120 s |
+| nœud neuf, 32 | 20/60 | 60/60 | 220 s | 310 s | 310 s |
 
-Une alerte `Flash` écrite pendant l'envoi n'attend pas sa fin : au plus 1,1 s dans ces cas.
+La médiane d'une révocation manquante tient au nombre de voisins : environ 1,3 s avec un seul,
+130 s avec quatre.
+
+Une alerte `Flash` écrite pendant un envoi n'attend pas sa fin (simulé) : au plus 1,2 s pendant
+l'amorçage à pleine vitesse, et 100 ms pendant un envoi cadencé (`registry_class0`, 6 alertes,
+1 Mbit/s, 200 opérations).
 
 Flash et pile **mesurées** (même machine, même dossier des sources ; Renode, pas de carte ; cas
 `8x20`, `12x20`, `20x12` de graine 1).
 
 | classe 0 | `main` | reconnaissance | et cadence |
 |---|---:|---:|---:|
-| Flash du moteur (o, plafond 450 000) | 436 448 | 439 372 | 440 016 |
+| Flash du moteur (o, plafond 450 000) | 436 448 | 439 696 | 440 332 |
 | pic de pile (o, plafond 24 576) | 22 628 | 22 708 | 22 740 |
 
 ## Tranche 1 : surcoût du format v1 en forme canonique (D-033, D-037)

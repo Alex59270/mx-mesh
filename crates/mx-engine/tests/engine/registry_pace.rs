@@ -178,15 +178,15 @@ impl Node {
 }
 
 #[test]
-fn a_second_resend_leaves_three_at_once_then_thirty_a_second() {
+fn a_second_resend_leaves_three_at_once_then_fifteen_a_second() {
     let mut node = node(13, |_| {});
 
     assert_eq!(node.second_resend(), 3);
-    assert_eq!(node.due(), Some(2 * PERIOD + 34));
-    assert_eq!(node.tick(2 * PERIOD + 33), 0, "pas avant le jeton");
+    assert_eq!(node.due(), Some(2 * PERIOD + 67));
+    assert_eq!(node.tick(2 * PERIOD + 66), 0, "pas avant le jeton");
     let end = node.finish(3);
 
-    assert_eq!(end, 2 * PERIOD + 334, "dix opérations à 30 par seconde");
+    assert_eq!(end, 2 * PERIOD + 667, "dix opérations à 15 par seconde");
     assert_eq!(node.due(), None, "plus rien à annoncer");
 }
 
@@ -261,7 +261,7 @@ fn the_paced_deadline_follows_a_jump_of_the_wall_clock() {
         })
         .expect("Tick");
 
-    assert_eq!(node.due(), Some(2 * PERIOD + jump + 33));
+    assert_eq!(node.due(), Some(2 * PERIOD + jump + 66));
 }
 
 #[test]
