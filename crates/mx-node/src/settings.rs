@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use matrix::mx_core::NodeId;
-use mx_crypto_link::{KeyId, LinkBudget, Reason, AEAD_OVERHEAD};
+use mx_crypto_link::{KeyId, LinkBudget, Reason, AEAD_OVERHEAD, NOISE_OVERHEAD};
 use mx_transport_udp::DEFAULT_PAYLOAD;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
@@ -77,13 +77,12 @@ pub(crate) struct LinkSection {
 #[non_exhaustive]
 pub enum LinkSettingError {
     #[error(
-        "`transport.encryption.mode` absent : choisir \"aead_psk\" (clé partagée) ou \
-         \"external\" (chiffrement assuré ailleurs, avec `reason`)"
+        "`transport.encryption.mode` absent : choisir \"noise\" (session chiffrée, clé de lien \
+         neuve à chaque démarrage), \"aead_psk\" (clé partagée) ou \"external\" (chiffrement \
+         assuré ailleurs, avec `reason`)"
     )]
     NoMode,
-    #[error("`transport.encryption.mode` : \"noise\" n'est pas encore proposé par `mx-node`")]
-    NoiseNotShipped,
-    #[error("`transport.encryption.mode` inconnu : \"aead_psk\" ou \"external\"")]
+    #[error("`transport.encryption.mode` inconnu : \"noise\", \"aead_psk\" ou \"external\"")]
     UnknownMode,
     #[error("réglage `{0}` manquant")]
     Missing(&'static str),
@@ -132,6 +131,7 @@ pub enum LinkSettingError {
 /// Mode de chiffrement choisi.
 #[derive(Debug)]
 pub(crate) enum Choice {
+    Noise,
     AeadPsk {
         key_file: PathBuf,
         key_id: KeyId,
@@ -146,6 +146,7 @@ impl Choice {
     /// Octets d'une trame mx sur un lien ouvert dans ce mode.
     pub(crate) fn budget(&self) -> usize {
         match self {
+            Self::Noise => DEFAULT_PAYLOAD - NOISE_OVERHEAD.0,
             Self::AeadPsk { .. } => DEFAULT_PAYLOAD - AEAD_OVERHEAD.0,
             Self::External { .. } => DEFAULT_PAYLOAD,
         }
@@ -164,6 +165,14 @@ const KEY_ID: &str = "transport.encryption.key_id";
 const EPOCH_FILE: &str = "transport.encryption.epoch_file";
 const REASON: &str = "transport.encryption.reason";
 
+/// Refuse le premier des réglages donnés.
+fn without(settings: &[(bool, &'static str)]) -> Result<(), LinkSettingError> {
+    match settings.iter().find(|(given, _)| *given) {
+        Some((_, field)) => Err(LinkSettingError::Foreign(field)),
+        None => Ok(()),
+    }
+}
+
 fn required<T>(value: Option<T>, field: &'static str) -> Result<T, LinkSettingError> {
     value.ok_or(LinkSettingError::Missing(field))
 }
@@ -172,11 +181,17 @@ pub(crate) fn choice(transport: TransportSection) -> Result<Choice, LinkSettingE
     let section = transport.encryption.unwrap_or_default();
     match section.mode.as_deref() {
         None => Err(LinkSettingError::NoMode),
-        Some("noise") => Err(LinkSettingError::NoiseNotShipped),
+        Some("noise") => {
+            without(&[
+                (section.key_file.is_some(), KEY_FILE),
+                (section.key_id.is_some(), KEY_ID),
+                (section.epoch_file.is_some(), EPOCH_FILE),
+                (section.reason.is_some(), REASON),
+            ])?;
+            Ok(Choice::Noise)
+        }
         Some("aead_psk") => {
-            if section.reason.is_some() {
-                return Err(LinkSettingError::Foreign(REASON));
-            }
+            without(&[(section.reason.is_some(), REASON)])?;
             let key_id = required(section.key_id, KEY_ID)?;
             Ok(Choice::AeadPsk {
                 key_file: required(section.key_file, KEY_FILE)?,
@@ -185,14 +200,11 @@ pub(crate) fn choice(transport: TransportSection) -> Result<Choice, LinkSettingE
             })
         }
         Some("external") => {
-            let foreign = [
+            without(&[
                 (section.key_file.is_some(), KEY_FILE),
                 (section.key_id.is_some(), KEY_ID),
                 (section.epoch_file.is_some(), EPOCH_FILE),
-            ];
-            if let Some((_, field)) = foreign.into_iter().find(|(given, _)| *given) {
-                return Err(LinkSettingError::Foreign(field));
-            }
+            ])?;
             let reason = required(section.reason, REASON)?;
             Ok(Choice::External {
                 reason: Reason::parse(&reason).map_err(|_| LinkSettingError::BlankReason)?,

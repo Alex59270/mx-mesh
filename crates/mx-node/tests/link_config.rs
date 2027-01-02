@@ -2,19 +2,27 @@
 
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
+#[path = "common/noise.rs"]
+mod mode_noise;
 
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 
 use common::{hex, key, seed, trial, write, NODE_A, NODE_B, PSK};
 use matrix::mx_core::NodeId;
+use mode_noise::{to_noise, AEAD_LINES, NOISE_LINES};
 use mx_crypto_link::LinkBudget;
-use mx_node::{Config, ConfigError, FileError, LinkRank, LinkSettingError};
+use mx_node::{Config, ConfigError, EpochFileError, FileError, LinkRank, LinkSettingError};
 
 /// Dossier du nœud `a` d'un essai neuf, et le texte de sa configuration.
 fn node_a() -> (PathBuf, String) {
     let dir = trial().join("a");
     let text = std::fs::read_to_string(dir.join("node.toml")).expect("configuration");
     (dir, text)
+}
+
+fn socket() -> UdpSocket {
+    UdpSocket::bind("127.0.0.1:0").expect("port")
 }
 
 fn changed(text: &str, from: &str, to: &str) -> String {
@@ -67,11 +75,7 @@ fn the_choice_of_encryption_is_mandatory() {
     for (from, to, expected) in [
         (ENCRYPTION, "", LinkSettingError::NoMode),
         ("mode = \"aead_psk\"\n", "", LinkSettingError::NoMode),
-        (
-            "\"aead_psk\"",
-            "\"noise\"",
-            LinkSettingError::NoiseNotShipped,
-        ),
+        ("\"aead_psk\"", "\"NOISE\"", LinkSettingError::UnknownMode),
         ("\"aead_psk\"", "\"aes\"", LinkSettingError::UnknownMode),
         (
             "\"aead_psk\"",
@@ -82,8 +86,86 @@ fn the_choice_of_encryption_is_mandatory() {
         let refused = refused_setting(&dir, &changed(&text, from, to));
         assert_eq!(refused, expected, "{to}");
     }
-    let shown = LinkSettingError::NoMode.to_string();
-    assert!(shown.contains("aead_psk") && shown.contains("external"));
+    for refused in [LinkSettingError::NoMode, LinkSettingError::UnknownMode] {
+        let shown = refused.to_string();
+        for mode in ["noise", "aead_psk", "external"] {
+            assert!(shown.contains(mode), "{mode} : {shown}");
+        }
+    }
+}
+
+fn noise(text: &str) -> String {
+    changed(text, AEAD_LINES, NOISE_LINES)
+}
+
+#[test]
+fn noise_alone_is_accepted_and_every_other_setting_is_refused_by_name() {
+    let (dir, text) = node_a();
+    let config = Config::from_toml(&noise(&text), &dir).expect("accepté");
+    assert_eq!(config.encryption(), "noise");
+    for line in [
+        "key_file = \"k\"",
+        "key_id = 1",
+        "epoch_file = \"e\"",
+        "reason = \"VPN\"",
+    ] {
+        let text = changed(
+            &noise(&text),
+            NOISE_LINES,
+            &format!("{NOISE_LINES}{line}\n"),
+        );
+        let name = line.split(' ').next().expect("nom");
+        let refused = refused_setting(&dir, &text).to_string();
+        assert!(
+            refused.contains(name) && refused.contains("sans objet"),
+            "{refused}"
+        );
+    }
+}
+
+/// Le budget du mode `noise` est celui du datagramme moins les 25 octets du lien.
+#[test]
+fn noise_takes_25_bytes_from_the_datagram() {
+    let (dir, text) = node_a();
+    let at = |bytes: usize| {
+        changed(
+            &noise(&text),
+            "frame_bytes = 1200",
+            &format!("frame_bytes = {bytes}"),
+        )
+    };
+    Config::from_toml(&at(1_207), &dir).expect("accepté");
+    let budget = LinkBudget(1_207);
+    assert_eq!(
+        refused_setting(&dir, &at(1_208)),
+        LinkSettingError::FrameBytes { budget }
+    );
+}
+
+#[test]
+fn noise_has_no_epoch_file_and_a_left_one_does_not_matter() {
+    let dir = trial().join("a");
+    let file = dir.join("node.toml");
+    to_noise(&file);
+    std::fs::remove_file(dir.join("link.key")).expect("clé partagée");
+    let config = Config::from_file(&file).expect("accepté");
+    assert_eq!(config.reset_epoch(), Err(EpochFileError::NoEpochFile));
+    let link = config
+        .open_link_on(socket(), &mut Vec::new())
+        .expect("lien");
+    drop(config.open_journal(&link).expect("journal"));
+    for name in ["link.epoch", "link.epoch.lock", "link.epoch.new"] {
+        assert!(!dir.join(name).exists(), "{name}");
+    }
+    write(&dir.join("link.epoch"), b"reste d'un essai");
+    let config = Config::from_file(&file).expect("accepté");
+    let mut warnings = Vec::new();
+    drop(config.open_link_on(socket(), &mut warnings).expect("lien"));
+    assert_eq!(warnings, b"");
+    assert_eq!(
+        std::fs::read(dir.join("link.epoch")).expect("époque"),
+        b"reste d'un essai"
+    );
 }
 
 #[test]

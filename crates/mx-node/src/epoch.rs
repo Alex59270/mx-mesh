@@ -45,7 +45,7 @@ pub enum EpochFileError {
     Healthy { path: PathBuf },
     #[error("ni fichier d'époque {path:?} ni journal : rien à reprendre, le démarrage le crée")]
     NothingToRecover { path: PathBuf },
-    #[error("mode \"external\" : ce nœud n'a pas d'époque")]
+    #[error("modes \"noise\" et \"external\" : ce nœud n'a pas d'époque")]
     NoEpochFile,
 }
 

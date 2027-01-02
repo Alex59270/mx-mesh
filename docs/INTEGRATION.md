@@ -11,8 +11,8 @@
 > lien, sans chiffrement) ou `ZenohTransport` (`mx-transport-zenoh`, une session par lien). Le
 > chiffrement de lien (§9) et le journal sur disque (`mx-store-redb`, §10) sont aussi des crates à
 > part, que l'hôte assemble. Le mode de chiffrement `noise` s'emploie avec la façade `matrix` par
-> `NodeBuilder::session_transport` (§9), **et une révocation ne ferme pas encore le lien du voisin
-> révoqué** ; `mx-node` ne l'offre pas encore (`#676`). Le mode B et les fonctionnalités Cargo du §2
+> `NodeBuilder::session_transport` (§9) et avec `mx-node`, **et une révocation ne ferme pas encore
+> le lien du voisin révoqué**. Le mode B et les fonctionnalités Cargo du §2
 > ne sont pas encore livrés.
 
 Pour voir deux nœuds s'échanger des données avant de lire la suite :
@@ -1777,7 +1777,7 @@ moteur que quand sa session de lien l'est ; ce qui est écrit avant part à l'ou
   vous qui le partage (`Rc<RefCell<NoiseLink<…>>>`) et implémente `SessionTransport`, dont vous
   gardez une poignée. Elle transmet toutes les méthodes de `Transport`, `poll_released` comprise, et
   de `SessionTransport` (le `poll_event` du port, et non celui de `NoiseLink`).
-- `mx-node` n'offre pas encore le mode `noise`.
+- `mx-node` offre le mode `noise` (`mode = "noise"`) ; voir son mode d'emploi.
 
 À chaque tour de boucle :
 

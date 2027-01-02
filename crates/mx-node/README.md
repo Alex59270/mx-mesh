@@ -558,11 +558,11 @@ refusée.
 | `journal` | fichier du journal, dans un dossier existant ; ni créé ni lu par `check`. Ne pas créer de fichier vide à sa place |
 | `rights` | fichier des droits ; le nœud doit y être enrôlé et, sans `--json`, pouvoir écrire sous `<cell>/obs/cot` |
 | `matrix.node.identity` | clé du nœud |
-| `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
+| `matrix.transport.frame_bytes` | octets par trame, de 200 au budget du lien : 1207 en `noise` et en `aead_psk`, 1232 en `external`. Sans lui, ce budget |
 | `matrix.transport.resend_min_ms` | plus court délai avant le renvoi d'une requête de réconciliation, de 100 à 120 000 ms. Sans lui, 500 |
 | `matrix.transport.resend_max_backoff` | plafond de l'attente doublée, en multiple du délai mesuré, de 1 à 1 000. Sans lui, 4 |
 | `cot.cell` | cellule des objets CoT ; le théâtre vient du fichier des droits |
-| `transport.encryption.mode` | `aead_psk` ou `external`, sans défaut. `noise` est refusé : pas encore proposé par `mx-node` |
+| `transport.encryption.mode` | `noise`, `aead_psk` ou `external`, sans défaut. `noise` ne prend aucun autre réglage (ci-dessous) |
 | `transport.encryption.key_file` | `aead_psk` : la clé partagée, la même sur tous les nœuds reliés |
 | `transport.encryption.key_id` | `aead_psk` : numéro de cette clé, de 0 à 15, le même sur tous |
 | `transport.encryption.epoch_file` | `aead_psk` : fichier d'époque, propre à ce nœud, dans un dossier existant ; son nom ne sert à rien d'autre (ci-dessous) |
@@ -577,6 +577,13 @@ refusée.
 | `tak.certificate`, `tak.key` | identité du client (mTLS), les deux ou aucun ; clé non chiffrée |
 | `tak.presentation` | nom envoyé au serveur à la connexion, facultatif |
 | `tak.publish` | envoie les objets de mx au serveur ; exige `presentation`. Faux par défaut |
+
+**`mode = "noise"`** ouvre avec chaque voisin une session chiffrée, sous une clé de lien tirée à
+chaque démarrage et gardée en mémoire : ni fichier de clé ni époque, et rien à copier d'une machine
+à l'autre. Le voisin est reconnu à `link.neighbor`, et les deux bouts d'un lien doivent être en
+`noise`. Ce mode n'est essayé ni sur radio ni sur petite carte, et **une révocation ne ferme pas
+encore la session du voisin révoqué**. Les lignes d'état ne disent pas encore si la session est
+ouverte, et leur conseil sur `link.key` ne vaut pas en `noise`.
 
 `[transport.encryption]` est une table de `mx-node`, distincte de `[matrix.transport]` : elle ne
 s'écrit pas sous `[matrix]`.

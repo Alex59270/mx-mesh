@@ -13,12 +13,4 @@ exclude_re = [
     'matrix/src/builder\.rs.*replace <impl Transport for Missing>::send -> Result<\(\), mx_ports::TransportError> with Ok\(\(\)\)',
     # Même raison.
     'matrix/src/builder\.rs.*replace <impl Transport for Missing>::poll_recv -> Option<\(NodeId, Frame\)> with None',
-    # Les liens de `mx-node` sont tous sans session de lien (`Kind` : aucun événement, rien à
-    # fermer) : ces trois corps ne changent rien d'observable. À retirer avec la
-    # première variante à session de lien.
-    'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::poll_event -> Option<\(NodeId, LinkChange\)> with None',
-    # Même raison.
-    'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::close with \(\)',
-    # Même raison.
-    'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::reopen with \(\)',
 ]
