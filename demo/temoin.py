@@ -68,17 +68,22 @@ class Flux:
         self.reste = b""
 
     def lire(self, octets):
+        return [(uid, position) for uid, position, _ in self.morceaux(octets)]
+
+    def morceaux(self, octets):
+        """Comme `lire`, avec en plus les octets de chaque événement, pour les relayer."""
         *entiers, self.reste = (self.reste + octets).split(self.FIN)
         if len(self.reste) > 1 << 20:
             raise ValueError("événement de plus de 1 Mio")
         vus = []
         for morceau in entiers:
-            event = ET.fromstring(morceau[morceau.index(b"<event") :] + self.FIN)
+            brut = morceau[morceau.index(b"<event") :] + self.FIN
+            event = ET.fromstring(brut)
             point = event.find("point")
             if event.get("type", "").startswith("t-") or point is None:
                 continue
             position = Position(point.get("lat"), point.get("lon"), event.get("time"))
-            vus.append((event.get("uid"), position))
+            vus.append((event.get("uid"), position, brut))
         return vus
 
 
@@ -125,7 +130,7 @@ def client(dossier, nom):
     return contexte(dossier, serveur=False).wrap_socket(brut, server_hostname=nom)
 
 
-def recevoir(liaison, duree, fini=lambda vu: False):
+def recevoir(liaison, duree, fini=lambda vu: False, ferme=lambda: None):
     """Lit pendant `duree` secondes au plus, ou jusqu'à ce que `fini(vu)` soit vrai."""
     flux, vu, limite = Flux(), {}, time.monotonic() + duree
     while (reste := limite - time.monotonic()) > 0 and not fini(vu):
@@ -135,6 +140,7 @@ def recevoir(liaison, duree, fini=lambda vu: False):
         except TimeoutError:
             break
         if not octets:
+            ferme()
             break
         for uid, position in flux.lire(octets):
             if uid not in vu or instant(position.heure) >= instant(vu[uid].heure):
@@ -199,6 +205,25 @@ def main(commande, *args):
         for ligne in lignes:
             print(f"nœud {noeud} : {ligne}")
         sys.exit(1 if lignes else 0)
+    elif commande in ("guetter", "manquants"):
+        # guetter DUREE attendu… : l'heure (s depuis 1970) du premier accord, ou « jamais ».
+        # manquants TEMOIN attendu… : « nombre latitude_du_repère », d'une lecture neuve.
+        attendu, _ = arguments_attendus(args[1:])
+        guet = commande == "guetter"
+        duree = float(args[0]) if guet else 3
+        fini = (lambda vu: not ecarts(attendu, vu)) if guet else (lambda vu: False)
+        with client(dossier, nom) as liaison:
+            # Une lecture écourtée ne conclut ni « jamais » ni un nombre de manquants.
+            ferme = lambda: sys.exit("connexion fermée par le serveur : rien de mesuré")
+            vu = recevoir(liaison, duree, fini, ferme)
+        accord = not ecarts(attendu, vu)
+        if guet:
+            print(f"{time.time():.1f}" if accord else "jamais")
+        elif args[0] not in vu:
+            # L'objet posé avant la coupure prouve que la lecture a lu quelque chose.
+            sys.exit(f"{args[0]} absent de la lecture : rien de mesuré")
+        else:
+            print(len(ecarts(attendu, vu)), vu["repere"].lat if "repere" in vu else "absent")
     elif commande == "attendre":
         # attendre UID LAT DUREE : secondes entre l'heure de l'objet et sa réception.
         uid, lat, duree = args[0], float(args[1]), float(args[2])

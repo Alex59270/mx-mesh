@@ -1,6 +1,7 @@
 #!/bin/sh
 # Démonstration à cinq nœuds : sh demo/demo.sh, sans argument pour l'usage.
 set -eu
+APPELANT=$PWD
 cd "$(dirname "$0")"
 
 PROJET=mx-demo
@@ -9,7 +10,10 @@ SERVICES="a b c d e $SERVEURS"
 # Secondes laissées à chaque serveur pour écouter après son démarrage.
 ATTENTE=60
 
-dc() { docker compose -p "$PROJET" -f compose.yml "$@"; }
+# MX_DEMO_CAS : S1 ou S2, les montages sans mx de la comparaison ; vide : la chaîne mx.
+dc() {
+    docker compose -p "$PROJET" -f compose.yml ${MX_DEMO_CAS:+-f "compose-$MX_DEMO_CAS.yml"} "$@"
+}
 dans() {
     service=$1
     shift
@@ -24,7 +28,7 @@ restes() {
 usage() {
     echo "usage : sh demo/demo.sh lancer | verifier [secondes] | mesurer [passages] | arreter" >&2
     echo "        sh demo/demo.sh coupure lien|noeud|partage|pertes [secondes] [délai] | scenario" >&2
-    echo "        sh demo/demo.sh mesurer-retour [passages] [cas]" >&2
+    echo "        sh demo/demo.sh mesurer-retour [passages] [cas] | comparaison [passages] [fichier]" >&2
     exit 2
 }
 
@@ -182,9 +186,20 @@ remettre() {
     # Ni un second signal ni un lecteur disparu (`| tee`, `| head`) ne doivent laisser un lien coupé.
     trap '' INT TERM HUP PIPE
     [ -z "${dormeur:-}" ] || kill "$dormeur" 2>/dev/null || :
+    [ -z "${releveur:-}" ] || kill "$releveur" 2>/dev/null || :
     if [ -n "${tmp:-}" ]; then
         [ $code -eq 0 ] || cat "$tmp/sortie" >&2 2>/dev/null || :
         rm -rf "$tmp"
+    fi
+    if [ -n "${a_arreter:-}" ]; then
+        [ $code -eq 0 ] || echo "ÉCHEC : passage abandonné (code $code), aucun tableau" >&2 || :
+        echo "arrêt et effacement en cours : patienter" >&2 || :
+        arret=$(setsid -w sh demo.sh arreter 2>&1) || {
+            echo "$arret" >&2
+            echo "ATTENTION : il reste peut-être des conteneurs : sh demo/demo.sh arreter" >&2
+            exit 1
+        }
+        return
     fi
     [ -z "${a_retablir:-}" ] && return
     echo "remise en état des liens en cours, quelques secondes : patienter" >&2 || :
@@ -271,6 +286,156 @@ mesurer_retour() {
     resume "retour-${2:-lien}"
 }
 
+# poser_un SITE UID LON : un objet à une latitude neuve ; écrit « uid=lat,lon,heure ».
+poser_un() { dans "taky-$1" poser "$2" "$(latitude)" "$3"; }
+
+# jusqu_a SECONDES : depuis la coupure (`t0`).
+jusqu_a() {
+    reste=$((t0 + $1 - $(date +%s)))
+    [ $reste -le 0 ] || pause $reste
+}
+
+# compter INSTANT_APRES_RETOUR ATTENDU… : couples (site, objet) faux ; repère lu sur chaque site.
+compter() {
+    jusqu_a $((duree + $1))
+    shift
+    lu_a=$(dans taky-a manquants avant-a "$@")
+    lu_d=$(dans taky-d manquants avant-d "$@")
+    manquants=$((${lu_a% *} + ${lu_d% *}))
+}
+
+# Octets passés et émis, du lien coupé puis de tous les liens entre nœuds (le même, sans mx).
+compteurs() {
+    lu=$(sh liens.sh octets cd)
+    passes_cd=${lu% *} emis_cd=${lu#* }
+    [ -n "${MX_DEMO_CAS:-}" ] || lu=$(sh liens.sh octets ab bc cd de)
+    passes_tous=${lu% *} emis_tous=${lu#* }
+}
+
+# Une ligne « charge mémoire_disponible_Mio » toutes les 10 s.
+relever() {
+    while :; do
+        echo "$(cut -d' ' -f1 /proc/loadavg) $(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)"
+        sleep 10
+    done
+}
+
+# passage_compare CAS TOUR DUREE : une pile neuve, la coupure, une ligne dans $fichier.
+passage_compare() {
+    cas_mesure=$1
+    duree=$3
+    relever >"$tmp/releve" 9>&- &
+    releveur=$!
+    case $cas_mesure in
+    M) export MX_DEMO_CAS= && SERVICES="a b c d e taky-a taky-d temoin-b temoin-c temoin-e" ;;
+    S1) export MX_DEMO_CAS=S1 && SERVICES="taky-a taky-d passerelle-a passerelle-d" ;;
+    S2) export MX_DEMO_CAS=S2 && SERVICES="taky-a taky-d relais" ;;
+    esac
+    a_arreter=1
+    dc up -d $([ "$cas_mesure" = M ] || echo $SERVICES)
+    for s in $SERVICES; do
+        case $s in taky-* | temoin-*) dans "$s" pret $ATTENTE ;; esac
+    done
+    pause 10
+    en_marche
+    avant_a=$(poser_un a avant-a 2.00000)
+    avant_d=$(poser_un d avant-d 3.00000)
+    repere=$(poser_un a repere 4.00000)
+    for site in a d; do
+        vu=$(dans taky-$site guetter 180 "$avant_a" "$avant_d" "$repere")
+        case $vu in
+        '' | jamais) echo "ÉCHEC : $cas_mesure, pas d'accord avant la coupure" >&2 && exit 1 ;;
+        esac
+    done
+    sh liens.sh armer $([ "$cas_mesure" = M ] && echo ab bc de) cd
+    compteurs
+    debut="$passes_cd $passes_tous $emis_cd $emis_tous"
+    sh liens.sh couper cd
+    t0=$(date +%s) coupe_a=$(date +%s.%N)
+    echo "lien c–d coupé"
+    jusqu_a 10
+    a1=$(poser_un a a1 2.10000)
+    d1=$(poser_un d d1 3.10000)
+    jusqu_a 20
+    poser_un a repere 4.10000 >/dev/null
+    jusqu_a 30
+    repere=$(poser_un d repere 4.20000)
+    jusqu_a 40
+    r_a=$(poser_un a r-a 2.20000)
+    r_d=$(poser_un d r-d 3.20000)
+    jusqu_a "$duree"
+    en_marche
+    # La preuve que la coupure a coupé : aucun site n'a l'objet posé sur l'autre.
+    dans taky-a controler a "$a1" '!d1'
+    dans taky-d controler d "$d1" '!a1'
+    for site in a d; do
+        dans taky-$site guetter 180 "$a1" "$d1" "$repere" >"$tmp/guet-$site" &
+        eval "guet_$site=$!"
+    done
+    sh liens.sh retablir cd
+    retour_lien=$(date +%s.%N)
+    coupure_reelle=$(awk -v a="$coupe_a" -v b="$retour_lien" 'BEGIN { printf "%.1f", b - a }')
+    t_retour=$(date +%s)
+    duree=$((t_retour - t0))
+    compter 55 "$a1" "$d1" "$repere" "$r_a" "$r_d"
+    m55=$manquants
+    jusqu_a $((duree + 60))
+    r_a=$(poser_un a r-a 2.30000)
+    r_d=$(poser_un d r-d 3.30000)
+    wait "$guet_a"
+    wait "$guet_d"
+    retour=$(python3 -B bilan.py retour "$retour_lien" "$(cat "$tmp/guet-a")" "$(cat "$tmp/guet-d")")
+    compter 180 "$a1" "$d1" "$repere" "$r_a" "$r_d"
+    compteurs
+    identique=non
+    [ "${lu_a#* }" != "${lu_d#* }" ] || [ "${lu_a#* }" = absent ] || identique=oui
+    # Avec mx, « partout » comprend les trois relais, que leurs témoins notent.
+    if [ "$cas_mesure" = M ]; then
+        for n in b c e; do dans temoin-$n controler $n "$repere" >&2 || identique=non; done
+    fi
+    en_marche
+    kill $releveur
+    releve=$(awk 'NR == 1 { c = $1; m = $2 } $1 > c { c = $1 } $2 < m { m = $2 }
+        END { if (NR) print "charge_max=" c " memoire_min=" m }' "$tmp/releve")
+    set -- "$1" "$2" "$3" $debut
+    echo "commit=$commit cas=$cas_mesure tour=$2 coupure=$3 coupure_reelle=$coupure_reelle m55=$m55" \
+        "m180=$manquants retour=$retour repere=$identique" \
+        "octets=$((passes_cd - $4)) octets_liens=$((passes_tous - $5))" \
+        "emis=$((emis_cd - $6)) emis_liens=$((emis_tous - $7)) $releve" | tee -a "$fichier"
+    sh demo.sh arreter
+    a_arreter=
+}
+
+# comparaison [PASSAGES] [FICHIER] : les trois cas, même coupure par tour, ordre tiré au hasard.
+comparaison() {
+    passages=${1:-5}
+    command -v python3 >/dev/null || { echo "python3 introuvable" >&2; exit 1; }
+    proteger
+    [ -z "$(restes)" ] || { echo "déjà lancée : sh demo/demo.sh arreter" >&2; exit 1; }
+    fichier=${2:-$(mktemp "${TMPDIR:-/tmp}/mx-demo-comparaison.XXXXXX")}
+    case $fichier in /*) ;; *) fichier=$APPELANT/$fichier ;; esac
+    [ ! -s "$fichier" ] || { echo "$fichier n'est pas vide : en choisir un autre" >&2; exit 1; }
+    : >"$fichier"
+    echo "passages écrits dans $fichier"
+    # Le commit sur chaque ligne ; un fichier suivi modifié se voit.
+    commit=$(git rev-parse HEAD)
+    [ -z "$(git status --porcelain --untracked-files=no)" ] || commit=$commit+modifié
+    tmp=$(mktemp -d)
+    dc --profile liens build
+    MX_DEMO_CAS=S1 dc build passerelle-a
+    tour=1
+    while [ $tour -le "$passages" ]; do
+        ordre=$(python3 -B bilan.py ordre)
+        coupe=$((90 + $(od -An -N2 -tu2 /dev/urandom) % 30))
+        for nom in $ordre; do
+            echo "tour $tour, cas $nom, coupure $coupe s"
+            passage_compare "$nom" $tour $coupe
+        done
+        tour=$((tour + 1))
+    done
+    python3 -B bilan.py "$passages" "$fichier"
+}
+
 # un_passage ORIGINE DESTINATION : secondes entre la pose et l'arrivée.
 un_passage() {
     # Attente au hasard avant chaque pose : sans elle, une pose suit l'arrivée précédente et
@@ -337,6 +502,10 @@ coupure)
     [ $# -ge 2 ] || usage
     shift
     coupure "$@"
+    ;;
+comparaison)
+    shift
+    comparaison "$@"
     ;;
 mesurer-retour)
     shift

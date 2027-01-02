@@ -2257,10 +2257,11 @@ impl<
         let mut names_learned = false;
         let mut ack_after = progress.ack_after;
         for (at, item) in items.into_iter().enumerate().skip(progress.done) {
-            // Reconnue, elle ne vérifie rien : ni jeton entier ni place dans la file.
+            // Reconnue, elle ne vérifie rien : ni jeton entier ni place dans la file, sauf si un
+            // accusé est à signer.
             let tried = self.may_recognise(&item, from);
             let known = if tried {
-                self.take_known(&item, from, now, &mut output.actions)?
+                self.take_known(&item, from, now, behind, &mut output.actions)?
             } else {
                 None
             };
@@ -3468,23 +3469,32 @@ impl<
     /// Propose à la garde l'opération reçue sur `origin`, et met en file son accusé s'il en faut
     /// un.
     fn offer_custody(&mut self, meta: &OpMeta, origin: LinkId, now: UnixMillis) {
+        if self.offer_owes_ack(meta, origin, now) {
+            self.queue_custody_ack(meta, origin, now);
+        }
+    }
+
+    /// Propose à la garde l'opération reçue sur `origin`. Vrai si son accusé est dû ; rien n'est
+    /// encore mis en file.
+    fn offer_owes_ack(&mut self, meta: &OpMeta, origin: LinkId, now: UnixMillis) -> bool {
         let Some(from) = self.peers.get(&origin).copied() else {
-            return;
+            return false;
         };
         let foreign = meta.author != self.signer.public_key();
-        if (!self.config.leaf || !foreign)
+        (!self.config.leaf || !foreign)
             && self.custody.take_custody(meta, &from, Millis(now.0))
             && foreign
+    }
+
+    fn queue_custody_ack(&mut self, meta: &OpMeta, origin: LinkId, now: UnixMillis) {
+        let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
+        if let Some((prefixes, priority)) =
+            self.custody
+                .queue_ack(origin, meta.id.prefix(), meta.priority, due)
         {
-            let due = UnixMillis(now.0.saturating_add(self.config.custody_ack_delay.0));
-            if let Some((prefixes, priority)) =
-                self.custody
-                    .queue_ack(origin, meta.id.prefix(), meta.priority, due)
-            {
-                self.enqueue_ack(origin, prefixes, priority);
-                // La trame traitée peut venir d'un autre lien que `origin`.
-                self.relayed.insert(origin);
-            }
+            self.enqueue_ack(origin, prefixes, priority);
+            // La trame traitée peut venir d'un autre lien que `origin`.
+            self.relayed.insert(origin);
         }
     }
 

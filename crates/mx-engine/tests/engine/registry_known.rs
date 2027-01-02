@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use mx_core::{Hlc, Millis, NodeId, OpId, OpMeta, Operation, Priority, UnixMillis};
 use mx_crypto::{compress, compress_proof, compress_short, op_id, seal_batch_proof, Ed25519Signer};
+use mx_custody::{GuardFactor, StaticPolicy};
 use mx_engine::{
-    encode_compressed_frame, encode_envelope_frame, Action, Engine, EngineConfig, Event,
-    FrameBudget, Ingestion, LinkId, Output,
+    decode_frame, encode_compressed_frame, encode_envelope_frame, Action, Engine, EngineConfig,
+    Event, FrameBody, FrameBudget, Ingestion, LinkId, Output, ReleasedBytes,
 };
 use mx_ports::{AllowAll, CustodyPolicy, Frame, Signer, Store};
 use mx_registry::Registry;
@@ -260,7 +261,7 @@ fn deferred(output: &Output) -> bool {
 }
 
 #[test]
-fn a_sixteenth_of_a_token_pays_each_recognition_and_an_empty_share_waits() {
+fn a_third_of_a_token_pays_each_recognition_and_an_empty_share_waits() {
     let op = enrolment(1);
     // Deux jetons par lien : le premier paie la vérification d'origine.
     let mut engine = dry_after(4, &op);
@@ -269,8 +270,7 @@ fn a_sixteenth_of_a_token_pays_each_recognition_and_an_empty_share_waits() {
         .take_while(|_| already(&deliver(&mut engine, A, canonical(&op), 0)))
         .count();
 
-    assert!(passed >= 15, "{passed}");
-    assert!(passed <= 17, "{passed}");
+    assert_eq!(passed, 3);
     assert!(deferred(&deliver(&mut engine, A, canonical(&op), 0)));
     assert!(
         already(&deliver(&mut engine, B, canonical(&op), 0)),
@@ -282,7 +282,7 @@ fn a_sixteenth_of_a_token_pays_each_recognition_and_an_empty_share_waits() {
 fn a_known_operation_passes_ahead_of_a_frame_waiting_for_a_whole_token() {
     let op = enrolment(1);
     let mut engine = dry_after(4, &op);
-    // Sous un jeton entier, au-dessus du seizième.
+    // Sous un jeton entier, au-dessus du tiers.
     assert!(already(&deliver(&mut engine, A, canonical(&op), 0)));
 
     assert!(deferred(&deliver(
@@ -424,4 +424,127 @@ fn a_neighbor_mixing_known_and_false_operations_gets_no_more_verifications() {
 
     assert!(registry_at.is_some_and(|at| at <= 600), "{registry_at:?}");
     assert!(spent <= VERIFS_ALLOWED, "{spent}");
+}
+
+/// Gardien déclaré, non feuille : ses accusés sont réellement signés.
+type GuardianEngine =
+    Engine<MemStore, Ed25519Signer, AllowAll, mx_sched::LinkScheduler, StaticPolicy>;
+
+const GUARDIAN_SEED: [u8; 32] = [0x11; 32];
+
+/// `budget` jetons d'avance et un par seconde, partagés entre `A` et `B`.
+fn guardian(budget: (u32, u32)) -> GuardianEngine {
+    let mut config = EngineConfig::default();
+    config.frame_budget = FrameBudget(400);
+    config.reconcile = false;
+    config.link_credit_frames = None;
+    config.admission.verif_budget = verif_budget(budget.0, budget.1);
+    let guardians = [GUARDIAN_SEED, [0x12; 32], [0x13; 32]].map(|seed| signer(seed).public_key());
+    let policy = StaticPolicy::with_factor(guardians[0], guardians, GuardFactor::new(2))
+        .expect("politique de garde valide");
+    let mut engine = Engine::with_access(
+        MemStore::new(),
+        signer(GUARDIAN_SEED),
+        registry_enrolling(&[]),
+        config,
+        policy,
+        AllowAll,
+    );
+    for link in [A, B] {
+        open_link(&mut engine, link);
+    }
+    engine
+}
+
+/// Reçoit `frame` de `A` puis fait un `Tick` au même instant. Rend les ingestions de la réception
+/// et les accusés émis.
+fn receive_and_tick(
+    engine: &mut GuardianEngine,
+    frame: Frame,
+    millis: u64,
+) -> (Vec<Ingestion>, usize) {
+    let now = host(UnixMillis(T0 + millis));
+    let received = engine
+        .handle(Event::FrameReceived {
+            from: A,
+            peer: NodeId([0; 32]),
+            frame,
+            now,
+        })
+        .expect("réception");
+    let ticked = engine.handle(Event::Tick { now }).expect("Tick");
+    let mut acks = 0;
+    for action in received.actions.iter().chain(&ticked.actions) {
+        if let Action::Send { to, frame } = action {
+            if matches!(decode_frame(frame), Ok(FrameBody::CustodyAck(_))) {
+                acks += 1;
+            }
+            let bytes = ReleasedBytes(frame.bytes.len());
+            engine
+                .handle(Event::LinkReady {
+                    link: *to,
+                    bytes,
+                    now,
+                })
+                .expect("LinkReady");
+        }
+    }
+    (received.ingestions, acks)
+}
+
+/// Rend les signatures et les accusés émis pour quarante réceptions de `copy` après la première,
+/// sans que le temps avance : la part de `A` compte deux jetons.
+fn acks_for_forty_copies(copy: impl Fn(&Operation) -> Frame) -> (u64, usize) {
+    let mut engine = guardian((4, 1));
+    let op = enrolment(1);
+    let (_, mut acks) = receive_and_tick(&mut engine, canonical(&op), 0);
+    for _ in 0..40 {
+        acks += receive_and_tick(&mut engine, copy(&op), 0).1;
+    }
+    (engine.metrics().energy().ed25519_signs, acks)
+}
+
+#[test]
+fn a_replayed_operation_never_buys_more_acks_than_the_share_has_tokens() {
+    let (signs, acks) = acks_for_forty_copies(canonical);
+
+    assert_eq!((signs, acks), (2, 2));
+}
+
+#[test]
+fn a_false_copy_never_buys_more_acks_than_the_share_has_tokens() {
+    let (signs, acks) = acks_for_forty_copies(|op| forge(canonical(op)));
+
+    assert_eq!((signs, acks), (2, 2));
+}
+
+#[test]
+fn a_lost_ack_asked_again_leaves_again() {
+    let mut engine = guardian((4, 1));
+    let op = enrolment(1);
+    assert_eq!(receive_and_tick(&mut engine, canonical(&op), 0).1, 1);
+
+    let (ingestions, acks) = receive_and_tick(&mut engine, canonical(&op), 0);
+
+    assert_eq!(ingestions, [Ingestion::AlreadyPresent(op_id(&op))]);
+    assert_eq!(acks, 1);
+}
+
+#[test]
+fn an_ack_asked_again_without_a_whole_token_waits_for_one() {
+    let mut engine = guardian((4, 1));
+    let op = enrolment(1);
+    receive_and_tick(&mut engine, canonical(&op), 0);
+    receive_and_tick(&mut engine, canonical(&op), 0);
+
+    let (ingestions, acks) = receive_and_tick(&mut engine, canonical(&op), 0);
+
+    assert_eq!(
+        (ingestions.as_slice(), acks),
+        (&[Ingestion::Deferred][..], 0)
+    );
+    // Un jeton par seconde, partagé entre deux liens.
+    let now = host(UnixMillis(T0 + 2_000));
+    let output = engine.handle(Event::Tick { now }).expect("Tick");
+    assert_eq!(output.ingestions, [Ingestion::AlreadyPresent(op_id(&op))]);
 }

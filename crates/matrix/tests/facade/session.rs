@@ -9,32 +9,34 @@ use std::time::{Duration, Instant};
 
 use matrix::mx_core::{Millis, NodeId, Priority};
 use matrix::ports::{
-    Destination, Frame, LinkChange, ReleasedBytes, SessionTransport, Transport, TransportError,
+    Destination, Frame, LinkChange, ReleasedBytes, SessionTransport, Store, Transport,
+    TransportError,
 };
 use matrix::{FrameBudget, Node, NodeBuilder, Notice};
 use mx_crypto_link::{
     Entropy, EntropyError, HandshakeTiming, LinkBudget, LinkKey, NoiseIdentity, NoiseLink,
 };
+use mx_store_mem::MemStore;
 use mx_transport_udp::UdpTransport;
 
 use crate::common::{at, config_for, neighbor, registry, signer, write, Host, Queue, Wire, START};
 
-const A: u8 = 1;
-const B: u8 = 2;
+pub(crate) const A: u8 = 1;
+pub(crate) const B: u8 = 2;
 /// Charge utile d'un datagramme UDP qui passe sans fragmentation.
-const INNER_BUDGET: usize = 1_232;
+pub(crate) const INNER_BUDGET: usize = 1_232;
 /// Lectures d'un pas qui ne rendent pas de trame, sur un lien à session.
 const IDLE_READS: usize = 4;
 
 /// Aléa qui ne se répète pas, et que l'essai peut mettre en panne.
 #[derive(Clone)]
-struct Draws {
+pub(crate) struct Draws {
     next: u64,
     broken: Rc<Cell<bool>>,
 }
 
 impl Draws {
-    fn of(seed: u8) -> Self {
+    pub(crate) fn of(seed: u8) -> Self {
         Self {
             next: u64::from(seed) << 32,
             broken: Rc::default(),
@@ -58,7 +60,7 @@ impl Entropy for Draws {
     }
 }
 
-fn noise<T: Transport>(
+pub(crate) fn noise<T: Transport>(
     inner: T,
     inner_budget: usize,
     me: u8,
@@ -85,18 +87,18 @@ fn builder(me: u8, peer: u8, host: &Host) -> NodeBuilder<Host> {
         .neighbor(neighbor(peer))
 }
 
-type Link = NoiseLink<Wire, Draws>;
+pub(crate) type Link = NoiseLink<Wire, Draws>;
 
-struct Side {
-    node: Node<Host, Link>,
-    host: Host,
+pub(crate) struct Side<L: Transport = Link, S: Store = MemStore> {
+    pub(crate) node: Node<Host, L, S>,
+    pub(crate) host: Host,
     /// Ce que le fil apporte à ce nœud.
-    inbox: Queue,
-    notices: Vec<Notice>,
+    pub(crate) inbox: Queue,
+    pub(crate) notices: Vec<Notice>,
 }
 
 impl Side {
-    fn new(me: u8, peer: u8, wire: Wire, entropy: Draws) -> Self {
+    pub(crate) fn new(me: u8, peer: u8, wire: Wire, entropy: Draws) -> Self {
         let host = Host::default();
         let inbox = wire.inbox.clone();
         let link = noise(wire, INNER_BUDGET, me, peer, entropy);
@@ -111,13 +113,15 @@ impl Side {
             notices: Vec::new(),
         }
     }
+}
 
-    fn step(&mut self, ms: u64) {
+impl<L: Transport, S: Store> Side<L, S> {
+    pub(crate) fn step(&mut self, ms: u64) {
         let notices = self.node.step(at(ms)).expect("pas");
         self.notices.extend(notices);
     }
 
-    fn put(&self, name: &str) {
+    pub(crate) fn put(&self, name: &str) {
         let entity = format!("/t1/c42/obs/track/{name}");
         self.host
             .push(write(&entity, Priority::Flash, name.as_bytes()));
@@ -161,7 +165,7 @@ fn send_failures(notices: &[Notice]) -> usize {
 }
 
 /// Les trames d'un fil qui portent des données, et non un message de poignée de main.
-fn data_frames(queue: &Queue) -> usize {
+pub(crate) fn data_frames(queue: &Queue) -> usize {
     queue
         .borrow()
         .iter()
@@ -467,9 +471,10 @@ fn a_flood_of_handshake_messages_is_read_a_bounded_number_of_times_per_step() {
 }
 
 /// Un fil qui annonce écoulé tout ce qu'on lui remet.
-struct Metered {
-    wire: Wire,
-    drained: usize,
+pub(crate) struct Metered {
+    pub(crate) wire: Wire,
+    pub(crate) peer: u8,
+    pub(crate) drained: usize,
 }
 
 impl Transport for Metered {
@@ -484,7 +489,7 @@ impl Transport for Metered {
 
     fn poll_released(&mut self, _now: Millis) -> Option<(NodeId, ReleasedBytes)> {
         let bytes = std::mem::take(&mut self.drained);
-        (bytes > 0).then_some((neighbor(B), ReleasedBytes(bytes)))
+        (bytes > 0).then_some((neighbor(self.peer), ReleasedBytes(bytes)))
     }
 }
 
@@ -498,6 +503,7 @@ fn the_credit_of_a_frame_the_link_refused_comes_back_at_the_next_step() {
         .session_transport(noise(
             Metered {
                 wire: wa,
+                peer: B,
                 drained: 0,
             },
             INNER_BUDGET,

@@ -11,8 +11,10 @@ use super::{member_of, op_meta, Action, Engine, EngineError, Ingestion, LinkId, 
 use crate::frame::FrameBody;
 use crate::resolver::EngineResolver;
 
-/// Coût d'une reconnaissance, en millièmes de jeton de vérification : un seizième.
-const RECOGNITION_MILLIS: u64 = 62;
+/// Coût d'une reconnaissance, en millièmes de jeton de vérification : un tiers. Elle relit la
+/// trame, le journal et l'admission, qui décompresse la clé visée : le prix reste au-dessus de ce
+/// rapport au coût d'une vérification.
+const RECOGNITION_MILLIS: u64 = 333;
 
 /// La copie du journal d'une opération reçue, jamais la copie reçue, et l'horloge que sa
 /// réception donne.
@@ -66,21 +68,37 @@ impl<
     }
 
     /// Reçoit `item` comme l'opération déjà appliquée qu'il désigne, la part de `from` payée ;
-    /// `None` s'il n'en désigne aucune. Hors ligne : la trame de la réception n'a pas à porter
-    /// l'opération relue.
+    /// `None` s'il n'en désigne aucune, ou si son accusé de garde doit attendre un jeton. Jamais
+    /// intégrée à l'appelant : sa pile n'a pas à porter l'opération relue.
     #[inline(never)]
     pub(super) fn take_known(
         &mut self,
         item: &FrameBody,
         from: LinkId,
         now: UnixMillis,
+        // Vrai si des trames de `from` attendent un jeton devant celle-ci.
+        behind: bool,
         actions: &mut Vec<Action>,
     ) -> Result<Option<Ingestion>, EngineError> {
         let Some(known) = self.recognise(item, now)? else {
             return Ok(None);
         };
-        self.pay_recognition(from);
-        self.accept_known(known, from, now, actions).map(Some)
+        let meta = op_meta(&known.held, known.held.to_envelope().encode().len());
+        let owes_ack = self.offer_owes_ack(&meta, from, now);
+        // Signer un accusé coûte autant qu'une vérification, et attend comme elle.
+        if owes_ack && self.verifs.is_some() && (behind || self.verifs_exhausted(from)) {
+            return Ok(None);
+        }
+        if owes_ack {
+            self.spend_verif(from);
+        } else {
+            self.pay_recognition(from);
+        }
+        let ingestion = self.accept_known(known, now, actions);
+        if owes_ack {
+            self.queue_custody_ack(&meta, from, now);
+        }
+        Ok(Some(ingestion))
     }
 
     /// L'opération du journal que `item` désigne, si le registre l'a déjà appliquée et que son
@@ -116,21 +134,18 @@ impl<
         }))
     }
 
-    /// Ce que la réception d'une opération déjà appliquée change encore : l'horloge, la garde et
-    /// le dictionnaire de noms. Rien n'est relayé ni recalculé.
+    /// Ce que la réception d'une opération déjà appliquée change encore, hors garde : l'horloge
+    /// et le dictionnaire de noms. Rien n'est relayé ni recalculé.
     fn accept_known(
         &mut self,
         known: Known,
-        from: LinkId,
         now: UnixMillis,
         actions: &mut Vec<Action>,
-    ) -> Result<Ingestion, EngineError> {
+    ) -> Ingestion {
         let Known { held, clock } = known;
         self.observe_peer_clock(&held, now, actions);
         self.clock = clock;
-        let meta = op_meta(&held, held.to_envelope().encode().len());
-        self.offer_custody(&meta, from, now);
         self.names.learn(held.op().id(), now);
-        Ok(Ingestion::AlreadyPresent(held.id()))
+        Ingestion::AlreadyPresent(held.id())
     }
 }

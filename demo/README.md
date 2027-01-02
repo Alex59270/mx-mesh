@@ -9,12 +9,14 @@ objet posé sur un serveur TAK doit arriver chez l'autre en passant par les nœu
 Cette démonstration tourne sur une seule machine, avec des liens simulés. Elle ne prouve rien sur
 une vraie radio, la portée, la batterie, le nombre d'appareils ou des horloges mal réglées.
 
-Seules les positions passent. **mx ne transmet ni alerte, ni évacuation, ni dessin : ne pas compter
-sur lui pour l'urgence.** mx garde la dernière position de chaque objet, pas son trajet.
+Avec un serveur TAK, seules les positions passent : **ni alerte, ni évacuation, ni dessin ; ne pas
+compter sur mx pour l'urgence.** Le mode texte de `mx-node`, hors de cette démonstration, porte des
+écritures d'un programme, alertes comprises, sans garantir leur arrivée. mx garde la dernière
+position de chaque objet, pas son trajet.
 
 Les cinq nœuds partagent une même clé d'essai pour leurs liens. Les coupures sont posées par le
-noyau de la machine (`netem`) sur des liens virtuels. Aucune comparaison avec et sans mx, ni
-exclusion d'un nœud, n'est montrée ici.
+noyau de la machine (`netem`) sur des liens virtuels. Aucune
+exclusion d'un nœud n'est montrée ici.
 
 ## Lancer, vérifier, arrêter
 
@@ -147,6 +149,14 @@ une seule machine, cas `lien` (`c–d`), sans perte ni retard ajoutés, commit `
 L'accord est constaté par des rondes de contrôle successives : un temps est surestimé de quelques
 secondes. **Les deux lancements diffèrent nettement** et l'écart n'est pas expliqué : ne pas tirer
 une valeur typique d'un seul. Les cas `noeud`, `partage` et `pertes` ne sont pas chronométrés ici.
+
+## Avec et sans mx
+
+`sh demo/demo.sh comparaison [passages] [fichier]` : [`docs/RESULTATS.md`](../docs/RESULTATS.md).
+La commande demande `git` et un dépôt (le commit est écrit sur chaque ligne).
+`fichier` part du dossier courant et ne doit rien contenir. Code 0 : tableau ; 1 : passage non
+mesuré, aucun tableau ; 4 : charge ou mémoire hors seuil, à refaire. Les octets émis demandent les
+modules `cls_matchall` et `act_gact` du noyau, chargés au besoin comme `sch_netem`.
 
 ## Temps observés
 

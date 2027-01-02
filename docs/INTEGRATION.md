@@ -323,21 +323,22 @@ rustflags = [
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
   feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par `sync_period`, au
   `Tick` ou en réponse à celle du voisin ; `next_deadline` ne l'annonce pas, donc l'hôte doit
-  envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente fait renvoyer
-  les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant l'attente
-  jusqu'à `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que
-  le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par
-  `LinkReady`. L'envoi d'amorçage et le premier renvoi d'un écart partent à pleine vitesse ; à
-  partir du deuxième renvoi du même écart, les opérations sont mises en file à 30 par seconde,
-  rafale de 3, et `next_deadline` annonce la suite : un voisin de classe 0, qui vérifie 33
-  signatures par seconde, finit par tout recevoir (#704). À la réception, une opération `_mx` déjà
-  au journal est reconnue à son `OpId` sans vérifier de signature, au prix d'un seizième de jeton
-  de vérification du lien ; la copie reçue n'est ni gardée ni relayée (#704). Une `sync_period`
-  nulle coupe l'empreinte périodique. Coûts et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni
-  le relais ni l'empreinte ne dépendent de `reconcile`. Un lien dont le budget ne porte pas la
-  trame est passé sans erreur. Un nœud répond à une empreinte au plus une fois par lien et par
-  période, plus une fois quand un envoi du registre vient d'être accordé parce que les registres
-  diffèrent (D-267).
+  envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente fait renvoyer les
+  opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant l'attente jusqu'à
+  `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que le
+  précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par `LinkReady`.
+  L'envoi d'amorçage et le premier renvoi d'un écart partent à pleine vitesse ; à partir du deuxième
+  renvoi du même écart, les opérations sont mises en file à 30 par seconde, rafale de 3, et
+  `next_deadline` annonce la suite : un voisin de classe 0, qui vérifie 33 signatures par seconde,
+  finit par tout recevoir. À la réception, une opération `_mx` déjà appliquée est reconnue à son
+  `OpId` sans vérifier de signature, au prix d'un tiers de jeton de vérification du lien ; la copie
+  reçue n'est ni gardée ni relayée. Un lot complet (`CompressedBatch`) n'est pas reconnu, et un
+  accusé de garde coûte un jeton entier, même pour une opération reconnue (#704). Une `sync_period`
+  nulle coupe l'empreinte périodique. Coûts et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni le
+  relais ni l'empreinte ne dépendent de `reconcile`. Un lien dont le budget ne porte pas la trame
+  est passé sans erreur. Un nœud répond à une empreinte au plus une fois par lien et par période,
+  plus une fois quand un envoi du registre vient d'être accordé parce que les registres diffèrent
+  (D-267).
 - **Renvoi des alertes `Flash`** (D-272) : `Engine::set_link_flash_repeat(link, true)` fait repartir
   sur `link` une opération `Flash` hors `_mx`, écrite par le nœud ou relayée par lui, deux fois au
   plus, 3 s et 8 s après son premier envoi, au temps monotone et sans attendre d'accusé. Coupé par
@@ -665,7 +666,9 @@ nœuds doivent recevoir les opérations de tous les auteurs** : un nœud refuse 
 que son registre ne connaît pas. La clé d'administration n'a rien à faire sur les nœuds : signez
 ailleurs, et transportez les octets de `seal(...)?.encode()`, que le nœud relit par
 `open(Envelope::decode(&octets)?)?`. Une opération donnée au seul `registry` n'est **pas**
-transmise aux voisins : seul ce qui est au journal l'est (§11).
+transmise aux voisins : seul ce qui est au journal l'est (§11). `mx-node` range pour cette raison au
+journal, au démarrage, les opérations de son fichier des droits (`Store::insert`, puis `commit` ;
+D-277).
 
 ### Transport et `NodeId`
 
@@ -728,7 +731,9 @@ let node = NodeBuilder::new(config)
   attend encore dans le lien interne peut alors s'ajouter à un crédit plein.
   `NoiseLink` épuisé se rouvre sans lien neuf, par `SessionTransport::close` puis `reopen` : quand
   `poll_released` sert, comme sous la façade, le compte est gardé et il n'y a rien à annoncer.
-- `next_deadline` n'annonce pas le retour du crédit : appelez `step` à période courte (10 à 100 ms).
+- `next_deadline` n'annonce pas le retour du crédit : appelez aussi `step` à période courte (10 à
+  100 ms). Avec un lien à session, c'est en plus de l'échéance, qui reste à suivre (« Rythme »
+  ci-dessous).
 - À `shutdown`, ce que le crédit retient n'est pas émis, alertes comprises.
 
 `Node` est générique (`Node<A, T, S = MemStore>`) : adaptateur, transport et journal font partie
@@ -1215,6 +1220,10 @@ ancienne »). Le programme `mx-node` (`crates/mx-node/README.md`) fait ce montag
 lien UDP par voisin, chiffré à clé partagée (`aead_psk`) ou protégé ailleurs (`external`), sans code
 à écrire.
 
+Depuis un autre langage, et sans serveur TAK, `mx-node run --json` échange une ligne JSON par
+écriture et par valeur reçue : format, exemple en Python et limites dans `crates/mx-node/README.md`,
+« Mode texte ».
+
 ## 7. Piloter le nœud
 
 **Mode A, votre boucle** :
@@ -1270,12 +1279,15 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   session, les événements et les lectures qui ne rendent pas de trame, un message de poignée de main
   par exemple, sont de plus bornés à 4 par `step` : un pas à période fixe ne suffit pas à les lire,
   suivez `next_deadline`, qui demande un pas immédiat tant qu'il reste à lire.
-- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou appelez `step` au moins toutes les
-  10 ms.** Sinon un voisin prend du retard, puis perd des trames, même sous sa part. Au plus 128
-  trames vont au moteur à tour de rôle par `step`, et 128 de plus quand une file pleine en
-  jetterait. Un pas qui valide le journal dure au moins le temps de cette écriture : l'écart réel
-  `P` entre deux pas ne descend pas sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de
-  `P` secondes, deux bornes s'appliquent à chaque voisin, et la plus basse l'emporte :
+- **Rythme. Suivez l'échéance annoncée par `next_deadline`, ou, sans lien à session, appelez
+  `step` au moins toutes les 10 ms. Avec un lien à session, suivez l'échéance, et appelez en plus
+  `step` à période courte si un crédit est posé (`link_credit`).** Aucun pas à période fixe ne
+  remplace l'échéance sur un lien à session (« Lecture » ci-dessus). Sans cette règle, un voisin
+  prend du retard, puis perd des trames, même sous sa part. Au plus 128 trames vont au moteur à tour
+  de rôle par `step`, et 128 de plus quand une file pleine en jetterait. Un pas qui valide le
+  journal dure au moins le temps de cette écriture : l'écart réel `P` entre deux pas ne descend pas
+  sous lui, quelle que soit la cadence de l'hôte. À un pas fixe de `P` secondes, deux bornes
+  s'appliquent à chaque voisin, et la plus basse l'emporte :
   - le tour de rôle, `128 / (n × P)` trames par seconde, `n` étant le nombre de voisins **qui
     émettent** (25 qui émettent à 50 ms : 102 par seconde) ;
   - la part d'avance, `256 / d` vérifications par pas, `d` étant le nombre de voisins
@@ -1285,8 +1297,7 @@ resté sous sa part peut donc attendre les autres s'il l'épuise un moment. À p
   À 10 ms ou moins, aucune des deux ne passe sous la part d'un voisin. Au-delà, elles baissent en
   proportion : avec 10 voisins qui émettent et des validations de 100 ms à chaque pas, 128 trames
   par seconde et par voisin (calculé). Sur SSD, une validation a une médiane de 5 à 12 ms et
-  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée. Avec un lien à
-  session, seule l'échéance suffit (« Lecture » ci-dessus).
+  dépasse parfois 100 ms (`docs/RESULTATS.md`, `#544`) ; carte SD non mesurée.
 - **Retard.** Une trame, donnée ou de contrôle (réconciliation, demande), attend derrière celles
   du même voisin : 1 000 trames demandent au moins huit pas, environ 75 ms s'il parle seul et que
   rien ne valide le journal ; chaque pas qui valide ajoute la durée de son écriture (8 × 5 à 12 ms

@@ -1537,8 +1537,9 @@ fn history_reads_of_the_sends(cut: u64, revoked_key: bool) -> [usize; 5] {
     ]
 }
 
-/// Ce qui reste lu, l'entité connue : la demande de nom la liste d'elle-même, et la
-/// réconciliation liste chaque entité, dont celle de `_mx` qui porte la révocation.
+/// Ce qui reste lu, l'entité connue : la demande de nom liste d'elle-même celle de `state`, et
+/// l'ouverture du lien lit celle de `_mx` (`start_registry_sync`). La réconciliation ne lit pas
+/// l'entité de `state`.
 const LISTED: [usize; 5] = [0, 1, 0, 0, 1];
 
 #[test]

@@ -3991,7 +3991,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-174 : contrôle d'accès par préfixe (`AccessPolicy`) en 5b : écriture seule, `_mx` *fail-closed* et retrait à horizon
 
 - **Statut** : acceptée (2026-12-21, cadrage de la tranche 5b, choix de l'utilisateur) ; complète
-  D-026, D-028, D-029, D-051, D-130, D-161 et D-162 ; complétée par D-180
+  D-026, D-028, D-029, D-051, D-130, D-161 et D-162 ; complétée par D-180 et D-277
 - **Contexte** : le registre n'offre qu'une autorisation binaire par théâtre (Q-1, R-8, M-6) :
   toute clé enrôlée écrit partout hors `_mx`. Un contrôle de lecture/relais par préfixe casserait
   la garde (T5) et la réconciliation globale (T6) sans apporter de confidentialité avant l'E2E
@@ -4902,7 +4902,7 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 ## D-195 : propagation de `_mx` sur liens stables (relais et empreinte `05` périodique), relais `Flash` réglable par lien
 
 - **Statut** : acceptée (2026-12-26, choix de l'utilisateur) ; amende D-171 ; complète D-181 ;
-  précise D-144 ; amendée par D-200, D-267, D-270, D-272 et D-278
+  précise D-144 ; amendée par D-200, D-267, D-270, D-272 et D-278 ; complétée par D-277
 - **Contexte** : le moteur ne relaie pas à la réception, `mx-sync` exclut `_mx` (D-181) et
   l'empreinte `05` ne part qu'à l'ouverture d'un lien. Deux tests rouges sur `3e15ee8` le
   confirment : sur `A–B–C` à liens stables, `C` ignore une révocation de `A` après 20
@@ -7057,6 +7057,21 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **On y revient si** : un second lien à session ne tient pas dans ces méthodes, ou si l'autre
   machine doit être prévenue d'une fermeture.
 
+## D-277 : `mx-node` range au journal les opérations de son fichier des droits
+
+- **Statut** : acceptée (2027-01-01, choix du mainteneur, `#672`) ; complète D-174 et D-195
+- **Contexte** : données au seul registre, ces opérations n'étaient pas transmises aux voisins ;
+  ajouter un nœud imposait de changer le fichier des droits de tous les autres.
+- **Décision** : au démarrage, `mx-node` range au journal les opérations du fichier des droits qui y
+  manquent, les valide, puis assemble le nœud ; une panne empêche le démarrage. Le moteur les
+  transmet comme toute autre opération.
+- **Alternative écartée** : recopier le même fichier sur tous les nœuds à chaque ajout.
+- **Conséquences** : un nœud neuf se fait connaître par son propre fichier. Effacer une ligne d'un
+  fichier, ou un nœud de ce fichier, ne retire plus aucun droit : seuls un retrait signé du droit ou
+  une révocation de la clé le font, et ils sont définitifs. Des fichiers différents d'un nœud à
+  l'autre s'additionnent.
+- **On y revient si** : un usage demande d'écarter un nœud sans clé d'administration.
+
 ## D-278 : un renvoi répété du registre part au rythme d'un nœud de classe 0
 
 - **Statut** : acceptée (2027-01-01, choix de l'utilisateur, `#704`) ; amende D-195 et D-200
@@ -7066,12 +7081,15 @@ Statuts : **proposée** (en attente de validation), **acceptée**, **remplacée 
 - **Décision** : les envois de `_mx` de sortie d'amorçage et le premier renvoi d'un écart partent à
   pleine vitesse. À partir du deuxième renvoi du même écart, les opérations sont mises en file à 30
   par seconde, rafale de 3, sans réglage public ; `next_deadline` annonce la suite. L'espacement
-  entre envois ne change pas et se compte toujours depuis la sortie de file du précédent.
+  entre envois ne change pas et se compte toujours depuis la sortie de file du précédent. Pendant
+  un envoi cadencé, le renvoi d'une alerte `Flash` (D-272) ne l'attend pas, et aucune
+  réconciliation ne s'ouvre sur ce lien : l'envoi dure le nombre d'opérations divisé par 30, en
+  secondes.
 - **Alternatives écartées** : cadencer dès le premier envoi (une alerte `Flash` écrite pendant
   l'amorçage attend la fin de l'envoi, jusqu'à 6,7 s pour 200 opérations, et 400 opérations entre
   nœuds ordinaires à 10 Mbit/s passent de 0,1 s à 6 s, simulé) ; cadencer dès le premier renvoi
-  (médiane d'un nœud neuf ramenée à environ 1 min, mais un premier renvoi sur un écart ordinaire
-  serait ralenti).
+  (médiane d'un nœud neuf ramenée à environ 1 min sans perte et avec un voisin, 160 s sur la
+  série complète ; un premier renvoi sur un écart ordinaire serait ralenti).
 - **Conséquences** : un nœud neuf de classe 0 reçoit tout le registre, mais en 3 à 4 minutes de
   médiane et 22 minutes au pire (simulé) : il attend surtout le premier renvoi, déclenché par sa
   propre empreinte, qu'il n'émet qu'à sa `sync_period` de 120 s.
