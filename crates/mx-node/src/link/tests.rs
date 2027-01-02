@@ -546,7 +546,7 @@ impl Facing {
                     AeadPskLink::open(Udp::new(udp), peers, *key_id, psk, budget, &mut Late);
                 Some(sealed.expect("chiffré"))
             }
-            Mode::External { .. } => None,
+            Mode::External { .. } | Mode::Noise { .. } => None,
         };
         Self {
             link,
@@ -654,4 +654,280 @@ fn a_neighbor_held_until_the_next_poll_is_then_read_and_the_others_are_not_held(
     facing.link.poll(Millis(1)).expect("poll");
     let expected = (facing.neighbor, Frame { bytes: vec![9] });
     assert_eq!(facing.link.poll_recv(), Some(expected));
+}
+
+/// `noise` tire son aléa de `/dev/urandom`.
+#[cfg(unix)]
+mod noise {
+    use super::*;
+
+    /// Les configurations en `noise` de `a` et de `b`, chacune avec une socket liée, et `a` avec les
+    /// voisins `b` puis `silent`, une socket que rien ne lit.
+    struct Noise {
+        node: Node,
+        a: Config,
+        b: Config,
+        sockets: [UdpSocket; 2],
+        silent: UdpSocket,
+    }
+
+    const SILENT: NodeId = NodeId([9; 32]);
+
+    impl Noise {
+        fn new() -> Self {
+            let node = Node::new(false);
+            let load = |name: &str| {
+                let file = node.essai.join(name).join("node.toml");
+                let text = fs::read_to_string(&file).expect("configuration");
+                let from = "mode = \"aead_psk\"\nkey_file = \"link.key\"\nkey_id = 0\n\
+                            epoch_file = \"link.epoch\"\n";
+                assert!(text.contains(from));
+                fs::write(&file, text.replace(from, "mode = \"noise\"\n")).expect("écriture");
+                Config::from_file(file).expect("configuration")
+            };
+            let (a, b) = (load("a"), load("b"));
+            let bound = || UdpSocket::bind("127.0.0.1:0").expect("socket");
+            Self {
+                node,
+                a,
+                b,
+                sockets: [bound(), bound()],
+                silent: bound(),
+            }
+        }
+
+        fn id(config: &Config) -> NodeId {
+            NodeId(config.public_key().0)
+        }
+
+        fn to(socket: &UdpSocket, neighbor: NodeId) -> Addresses {
+            Addresses {
+                neighbor,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+                remote: socket.local_addr().expect("adresse"),
+            }
+        }
+
+        /// Les liens de `a`, vers `b` et `SILENT`.
+        fn open_a(&self, random: Random) -> Link {
+            let neighbors = [
+                Self::to(&self.sockets[1], Self::id(&self.b)),
+                Self::to(&self.silent, SILENT),
+            ];
+            let sockets = [self.sockets[0].try_clone(), UdpSocket::bind("127.0.0.1:0")];
+            self.a
+                .open_all_with(&neighbors, sockets, &mut Vec::new(), random)
+                .expect("liens de a")
+        }
+
+        fn open_b(&self) -> Link {
+            let neighbors = [Self::to(&self.sockets[0], Self::id(&self.a))];
+            self.b
+                .open_all(&neighbors, [self.sockets[1].try_clone()], &mut Vec::new())
+                .expect("liens de b")
+        }
+    }
+
+    type Turned = (Vec<(NodeId, Frame)>, Vec<(NodeId, LinkChange)>);
+
+    /// Mène `link` d'un tour à l'heure `now` : lecture, sessions. Rend les trames et les événements.
+    fn turn(link: &mut Link, now: u64) -> Turned {
+        let (mut frames, mut events) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            match link.poll_recv() {
+                Some(received) => frames.push(received),
+                None => match link.poll_event() {
+                    Some(event) => events.push(event),
+                    None if link.more_to_read() => {}
+                    None => break,
+                },
+            }
+            while let Some(event) = link.poll_event() {
+                events.push(event);
+            }
+        }
+        link.poll(Millis(now)).expect("sessions");
+        (frames, events)
+    }
+
+    /// Fait tourner les deux bouts jusqu'à ce que `a` ait un événement de `b` et que `b` le tienne
+    /// ouvert. Rend les événements de `a`.
+    fn opened(a: &mut Link, b: &mut Link, peers: [NodeId; 2]) -> Vec<LinkChange> {
+        let mut said = Vec::new();
+        for now in (1..).map(|round| round * 100).take(100) {
+            said.extend(turn(a, now).1.into_iter().map(|(_, change)| change));
+            turn(b, now);
+            if !said.is_empty() && a.is_up(&peers[1]) && b.is_up(&peers[0]) {
+                // La confirmation encore en route.
+                turn(b, now + 1);
+                turn(a, now + 1);
+                return said;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("session non ouverte : {said:?}");
+    }
+
+    fn received(link: &mut Link, now: u64) -> Vec<Frame> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frames = turn(link, now).0;
+            if !frames.is_empty() {
+                return frames.into_iter().map(|(_, frame)| frame).collect();
+            }
+            assert!(Instant::now() < deadline, "rien reçu");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_noise_link_opens_closes_and_reopens_its_session() {
+        let noise = Noise::new();
+        let peers = [Noise::id(&noise.a), Noise::id(&noise.b)];
+        let (mut a, mut b) = (noise.open_a(Random::SYSTEM), noise.open_b());
+        assert!(!a.is_up(&peers[1]));
+        assert_eq!(opened(&mut a, &mut b, peers), [LinkChange::Opened]);
+        let frame = Frame { bytes: vec![7; 3] };
+        a.send(&Destination::Peer(peers[1]), frame.clone())
+            .expect("envoi");
+        assert_eq!(received(&mut b, 100_000), std::slice::from_ref(&frame));
+
+        a.close(&peers[1]);
+        assert!(!a.is_up(&peers[1]));
+        assert_eq!(
+            a.send(&Destination::Peer(peers[1]), frame.clone()),
+            Err(TransportError::Unreachable)
+        );
+        a.reopen(&peers[1]);
+        // `b` tient encore sa session : la demande neuve de `a` la remplace.
+        assert_eq!(opened(&mut a, &mut b, peers), [LinkChange::Opened]);
+        a.send(&Destination::Peer(peers[1]), frame.clone())
+            .expect("envoi");
+        assert_eq!(received(&mut b, 200_000), [frame]);
+    }
+
+    #[test]
+    fn a_closed_noise_link_with_datagrams_waiting_leaves_the_other_whole() {
+        let noise = Noise::new();
+        let peers = [Noise::id(&noise.a), Noise::id(&noise.b)];
+        let (mut a, mut b) = (noise.open_a(Random::SYSTEM), noise.open_b());
+        opened(&mut a, &mut b, peers);
+        let silent = a
+            .links
+            .links()
+            .find_map(|(id, link)| match link {
+                Kind::Noise(link, _) if id == SILENT => Some(link.inner().udp.local_addr()),
+                _ => None,
+            })
+            .expect("lien")
+            .expect("adresse");
+        a.close(&SILENT);
+        for round in 0..100_u8 {
+            for _ in 0..20 {
+                noise.silent.send_to(&[1; 40], silent).expect("envoi");
+            }
+            let frame = Frame { bytes: vec![round] };
+            b.send(&Destination::Peer(peers[0]), frame.clone())
+                .expect("envoi");
+            assert_eq!(received(&mut a, 100_000), [frame], "{round}");
+        }
+        turn(&mut a, 100_001);
+        assert!(!a.more_to_read());
+        let closed = a.counters(SILENT).expect("voisin");
+        assert_eq!(closed.encrypted, Some(mx_crypto_link::LinkStats::default()));
+    }
+
+    static NO_ENTROPY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn switchable(dest: &mut [u8]) -> io::Result<()> {
+        if NO_ENTROPY.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::Other.into());
+        }
+        urandom(dest)
+    }
+
+    #[test]
+    fn without_entropy_the_sessions_say_so_and_open_once_it_is_back() {
+        let noise = Noise::new();
+        let peers = [Noise::id(&noise.a), Noise::id(&noise.b)];
+        let mut a = noise.open_a(Random(switchable));
+        let mut b = noise.open_b();
+        NO_ENTROPY.store(true, Ordering::SeqCst);
+        for now in [100, 200] {
+            assert_eq!(
+                a.poll(Millis(now)),
+                Err(HandshakeError::Entropy(EntropyError))
+            );
+        }
+        assert!(!a.is_up(&peers[1]));
+        NO_ENTROPY.store(false, Ordering::SeqCst);
+        assert_eq!(opened(&mut a, &mut b, peers), [LinkChange::Opened]);
+    }
+
+    #[test]
+    fn without_entropy_at_the_opening_no_link_is_given() {
+        let noise = Noise::new();
+        let neighbors = [Noise::to(&noise.silent, SILENT)];
+        let refused = noise
+            .a
+            .open_all_with(
+                &neighbors,
+                [noise.sockets[0].try_clone()],
+                &mut Vec::new(),
+                Random(|_| Err(io::ErrorKind::Other.into())),
+            )
+            .expect_err("refus");
+        assert_eq!(refused, LinkError::LinkKey(EntropyError));
+    }
+
+    /// L'aléa rend ici toujours le même octet, clé de lien comprise : il ne doit se lire nulle part.
+    #[test]
+    fn neither_the_link_key_nor_the_entropy_shows_in_a_debug_text() {
+        let noise = Noise::new();
+        let mut a = noise.open_a(Random(|dest| {
+            dest.fill(0x5b);
+            Ok(())
+        }));
+        a.poll(Millis(1)).expect("sessions");
+        let identity = fs::read(noise.node.file("identity.key")).expect("identité");
+        let text = format!("{a:?} {:?}", noise.a);
+        for secret in [vec![0x5b_u8; 32], identity] {
+            let listed = format!("{secret:?}");
+            let hex: String = secret.iter().map(|byte| format!("{byte:02x}")).collect();
+            for shown in [&listed[1..24], &hex[..16]] {
+                assert!(!text.contains(shown), "{shown} : {text}");
+            }
+        }
+    }
+
+    /// L'un des deux suffit : l'UDP arrêté sur des datagrammes d'inconnus, ou le lien `noise` arrêté
+    /// après un message de poignée de main.
+    #[test]
+    fn a_noise_link_says_there_is_more_for_either_of_its_two_bounds() {
+        let noise = Noise::new();
+        let (mut a, mut b) = (noise.open_a(Random::SYSTEM), noise.open_b());
+        a.poll(Millis(1)).expect("sessions");
+        b.poll(Millis(1)).expect("sessions");
+        assert_eq!(a.poll_recv(), None);
+        assert!(a.more_to_read(), "message de poignée de main");
+
+        let mut a = noise.open_a(Random::SYSTEM);
+        a.poll(Millis(1)).expect("sessions");
+        while a.poll_recv().is_some() || a.more_to_read() {}
+        let address = noise.sockets[0].local_addr().expect("adresse");
+        let stranger = UdpSocket::bind("127.0.0.1:0").expect("socket");
+        for _ in 0..MAX_READS_PER_POLL {
+            stranger.send_to(&[0], address).expect("datagramme");
+        }
+        assert_eq!(a.poll_recv(), None);
+        assert!(a.more_to_read(), "datagrammes d'inconnus");
+    }
+
+    #[test]
+    fn only_noise_makes_the_node_run_sessions() {
+        assert!(Noise::new().a.runs_sessions());
+        for external in [false, true] {
+            assert!(!Node::new(external).config.runs_sessions(), "{external}");
+        }
+    }
 }

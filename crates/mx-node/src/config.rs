@@ -260,6 +260,10 @@ pub struct Config {
 /// Mode de chiffrement, sa clé lue.
 #[derive(Debug)]
 pub(crate) enum Mode {
+    /// `identity` est relu à l'ouverture des liens, pour signer la clé de lien.
+    Noise {
+        identity: PathBuf,
+    },
     AeadPsk {
         psk: Psk,
         key_id: KeyId,
@@ -417,13 +421,13 @@ impl Config {
         {
             return Err(ConfigError::Journal { path: journal });
         }
-        let mut read = vec![identity, directory.join(&file.rights)];
+        let mut read = vec![identity.clone(), directory.join(&file.rights)];
         read.extend(itself.map(|name| directory.join(name)));
         read.extend(cited(&choice, file.tak.as_ref()).map(|path| directory.join(path)));
-        let mode = mode(choice, directory, public_key)?;
+        let mode = mode(choice, directory, identity, public_key)?;
         let epoch_file = match &mode {
             Mode::AeadPsk { epoch_file, .. } => Some(epoch_file.as_path()),
-            Mode::External { .. } => None,
+            Mode::Noise { .. } | Mode::External { .. } => None,
         };
         keep_apart(&journal, epoch_file, &read)?;
 
@@ -454,10 +458,11 @@ impl Config {
         })
     }
 
-    /// Mode de chiffrement choisi, tel qu'il s'écrit : `aead_psk` ou `external`.
+    /// Mode de chiffrement choisi, tel qu'il s'écrit : `noise`, `aead_psk` ou `external`.
     #[must_use]
     pub fn encryption(&self) -> &'static str {
         match self.mode {
+            Mode::Noise { .. } => "noise",
             Mode::AeadPsk { .. } => "aead_psk",
             Mode::External { .. } => "external",
         }
@@ -492,20 +497,34 @@ impl Config {
         &self.rights
     }
 
+    /// Vrai quand le nœud mène les sessions de ses liens, en `noise`.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "lu par `start` seulement")
+    )]
+    pub(crate) fn runs_sessions(&self) -> bool {
+        matches!(self.mode, Mode::Noise { .. })
+    }
+
     #[must_use]
     pub fn has_tak(&self) -> bool {
         self.tak.is_some()
     }
 }
 
-/// Clé publique de l'identité : 32 octets bruts, ni plus ni moins.
+/// Clé publique de l'identité.
 fn public_key(path: &Path) -> Result<PublicKey, ConfigError> {
+    Ok(signer(path)?.public_key())
+}
+
+/// Le signataire de l'identité : 32 octets bruts, ni plus ni moins.
+pub(crate) fn signer(path: &Path) -> Result<Ed25519Signer, ConfigError> {
     let wrong_length = || ConfigError::IdentityLength {
         path: path.to_owned(),
     };
     let bytes = files::read_secret(path, TEXT_LIMIT)?;
     let seed = <[u8; SEED_BYTES]>::try_from(bytes).map_err(|_| wrong_length())?;
-    Ok(Ed25519Signer::from_seed(seed).public_key())
+    Ok(Ed25519Signer::from_seed(seed))
 }
 
 /// Valeur de `transport.frame_bytes` écrite dans `matrix` ; absente, `budget` y est mis.
@@ -523,8 +542,14 @@ fn frame_bytes(matrix: &mut toml::Table, budget: usize) -> Option<i64> {
 }
 
 /// Lit la clé partagée et juge l'emplacement du fichier d'époque, sans le lire.
-fn mode(choice: Choice, directory: &Path, node: PublicKey) -> Result<Mode, ConfigError> {
+fn mode(
+    choice: Choice,
+    directory: &Path,
+    identity: PathBuf,
+    node: PublicKey,
+) -> Result<Mode, ConfigError> {
     Ok(match choice {
+        Choice::Noise => Mode::Noise { identity },
         Choice::External { reason } => Mode::External { reason },
         Choice::AeadPsk {
             key_file,
@@ -572,7 +597,7 @@ fn names_a_directory(path: &Path) -> bool {
 fn cited<'a>(choice: &'a Choice, tak: Option<&'a TakSection>) -> impl Iterator<Item = &'a PathBuf> {
     let key_file = match choice {
         Choice::AeadPsk { key_file, .. } => Some(key_file),
-        Choice::External { .. } => None,
+        Choice::Noise | Choice::External { .. } => None,
     };
     let tak = tak.map(|tak| {
         [

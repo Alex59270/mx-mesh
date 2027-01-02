@@ -160,12 +160,12 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
 
     let (link, store) = open_node(&settings, config, report)?;
     let (link, sight) = Watched::new(link);
-    let mut assembled = settings.assemble(
-        link,
-        store,
-        neighbors.clone(),
-        wall_time as fn() -> UnixMillis,
-    )?;
+    let clock = wall_time as fn() -> UnixMillis;
+    let mut assembled = if settings.runs_sessions() {
+        settings.assemble_session(link, store, neighbors.clone(), clock)?
+    } else {
+        settings.assemble(link, store, neighbors.clone(), clock)?
+    };
     let client = assembled
         .tak
         .take()
@@ -291,7 +291,11 @@ pub fn start_text(
     let (link, sight) = Watched::new(link);
     let adapter = TextAdapter::new();
     let text = adapter.handle();
-    let mut node = settings.assemble_over(adapter, link, store, neighbors.clone())?;
+    let mut node = if settings.runs_sessions() {
+        settings.assemble_session_over(adapter, link, store, neighbors.clone())?
+    } else {
+        settings.assemble_over(adapter, link, store, neighbors.clone())?
+    };
     let status = Status::new(neighbors[0], sight, || None);
     let others = neighbors.iter().skip(1).copied();
     let mut status = others.fold(status, Status::with_neighbor);

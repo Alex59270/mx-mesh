@@ -73,6 +73,7 @@ enum Topic {
     Write(Discriminant<EngineError>),
     Clock(Discriminant<ClockFault>),
     UnknownPeer,
+    Session,
 }
 
 /// La ligne que dit un avis, et la cause sous laquelle la répéter au plus une fois par
@@ -97,6 +98,13 @@ fn notice_line(
                     paths.config
                 ),
             },
+        ),
+        Notice::SessionPollFailed { error } => (
+            Some(Topic::Session),
+            format!(
+                "sessions de lien non menées : {error} ; le nœud continue et réessaie à chaque \
+                 tour ; vérifier que /dev/urandom se lit"
+            ),
         ),
         // Panne du stockage : l'écriture a pu être enregistrée en partie, et le nœud s'arrête.
         Notice::WriteRejected {
@@ -602,6 +610,16 @@ mod tests {
                 "lien fermé ({}) : plus rien ne part vers le voisin 09090909 ; relancer mx-node",
                 TransportError::Closed
             ))
+        );
+        assert_eq!(
+            line(Notice::SessionPollFailed {
+                error: "aléa indisponible".to_owned()
+            })
+            .as_deref(),
+            Some(
+                "sessions de lien non menées : aléa indisponible ; le nœud continue et réessaie à \
+                 chaque tour ; vérifier que /dev/urandom se lit"
+            )
         );
         assert_eq!(
             line(Notice::UnknownPeer(NodeId([9; 32]))).as_deref(),

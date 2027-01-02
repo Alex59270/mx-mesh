@@ -6,6 +6,8 @@
 mod chain;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
+#[path = "common/noise.rs"]
+mod mode_noise;
 #[path = "common/ports.rs"]
 mod ports;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
@@ -966,4 +968,85 @@ fn the_reset_warning_comes_before_the_rights() {
     let journal = journal_of_a(&dir);
     assert!(journal.store.pending_reset().is_some());
     assert_eq!(registry_operations(&journal), 0);
+}
+
+/// Un essai de trois nœuds `a`, `b`, `c` en chaîne, en mode `noise`, sur des ports libres.
+fn noise_chain() -> (PathBuf, [PathBuf; 3]) {
+    let dir = chain::trial(3);
+    on_free_ports(&[&dir], &chain::NAMES);
+    let files = ["a", "b", "c"].map(|node| dir.join(node).join("node.toml"));
+    for file in &files {
+        mode_noise::to_noise(file);
+    }
+    (dir, files)
+}
+
+fn ready(config: &Path) -> Program {
+    let program = Program::run(config);
+    program.next(r#""type":"ready""#);
+    program
+}
+
+/// `from` écrit `text` sous `entity`, et `to` le lit.
+fn crosses(from: &mut Program, to: &Program, entity: &str, text: &str) {
+    from.send(&write_line(text, entity, "routine", text));
+    from.next(&format!(r#""type":"written","id":"{text}""#));
+    to.next(&format!(r#""text":"{text}""#));
+}
+
+#[test]
+fn in_noise_mode_each_of_two_programs_reads_what_the_other_writes() {
+    let (_, [a, b]) = essai();
+    mode_noise::to_noise(&a);
+    mode_noise::to_noise(&b);
+    let mut writer = ready(&a);
+    let mut reader = ready(&b);
+    crosses(&mut writer, &reader, "state/mode/a", "de-a");
+    crosses(&mut reader, &writer, "state/mode/b", "de-b");
+}
+
+#[test]
+fn in_noise_mode_two_nodes_exchange_beside_a_neighbor_that_is_absent() {
+    let (_, [a, b, _]) = noise_chain();
+    let mut a = ready(&a);
+    let mut b = ready(&b);
+    crosses(&mut a, &b, "state/mode/a", "de-a");
+    crosses(&mut b, &a, "state/mode/b", "de-b");
+}
+
+#[test]
+fn in_noise_mode_a_neighbor_given_a_wrong_key_does_not_stop_the_two_others() {
+    let (_, [a, b, c]) = noise_chain();
+    // `c` attend à la place de `b` une clé qui n'est pas la sienne.
+    change(&c, &common::hex(&key(NODE_B).0), &common::hex(&key(0x99).0));
+    let _wrong = ready(&c);
+    let mut a = ready(&a);
+    let mut b = ready(&b);
+    crosses(&mut a, &b, "state/mode/a", "de-a");
+    crosses(&mut b, &a, "state/mode/b", "de-b");
+}
+
+#[test]
+fn in_noise_mode_a_restarted_node_gets_the_link_back_and_misses_nothing() {
+    let (_, [a, b]) = essai();
+    mode_noise::to_noise(&a);
+    mode_noise::to_noise(&b);
+    let mut writer = ready(&a);
+    let reader = ready(&b);
+    crosses(&mut writer, &reader, "state/mode/a", "avant");
+    reader.signal(Signal::TERM);
+    let (status, said) = reader.end();
+    assert_eq!(status.code(), Some(0), "{said}");
+    for (entity, text) in [("state/mode/x", "pendant-1"), ("state/mode/y", "pendant-2")] {
+        writer.send(&write_line(text, entity, "routine", text));
+        writer.next(&format!(r#""type":"written","id":"{text}""#));
+    }
+    let reader = ready(&b);
+    let mut wanted = vec!["pendant-1", "pendant-2"];
+    while !wanted.is_empty() {
+        let line = reader.next(r#""type":"data""#);
+        wanted.retain(|text| !line.contains(&format!(r#""text":"{text}""#)));
+    }
+    let mut reader = reader;
+    crosses(&mut reader, &writer, "state/mode/b", "apres");
 }
