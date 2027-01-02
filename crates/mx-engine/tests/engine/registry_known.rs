@@ -548,3 +548,25 @@ fn an_ack_asked_again_without_a_whole_token_waits_for_one() {
     let output = engine.handle(Event::Tick { now }).expect("Tick");
     assert_eq!(output.ingestions, [Ingestion::AlreadyPresent(op_id(&op))]);
 }
+
+#[test]
+fn an_ack_does_not_pass_ahead_of_a_frame_waiting_on_its_link() {
+    let mut engine = guardian((4, 1));
+    let op = enrolment(1);
+    receive_and_tick(&mut engine, canonical(&op), 0);
+    receive_and_tick(&mut engine, canonical(&op), 0);
+    let (waiting, _) = receive_and_tick(&mut engine, canonical(&enrolment(3)), 0);
+    assert_eq!(waiting, [Ingestion::Deferred]);
+    // Un jeton est revenu, qu'aucun `Tick` n'a encore donné à la trame en file.
+    let now = host(UnixMillis(T0 + 2_000));
+    let output = engine
+        .handle(Event::FrameReceived {
+            from: A,
+            peer: NodeId([0; 32]),
+            frame: canonical(&op),
+            now,
+        })
+        .expect("réception");
+
+    assert_eq!(output.ingestions, [Ingestion::Deferred]);
+}
