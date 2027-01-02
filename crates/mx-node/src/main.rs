@@ -27,7 +27,8 @@ const USAGE: &str = "usage :
   mx-node run <configuration> --json             de même, en mode texte : un objet JSON par ligne
                                                  sur l'entrée et la sortie standard, sans TAK
   mx-node revoke <droits> <clé d'administration> <clé publique visée> <date UTC> <fichier> [--sign]
-                                                 montre l'exclusion d'une machine ; `--sign` l'écrit";
+                                                 montre l'exclusion d'une machine ; `--sign` l'écrit
+  mx-node --version                              affiche la version et le commit du programme";
 
 /// Ce que la reprise de l'époque demande, et que rien ne contrôle.
 const NEW_KEY: &str = "la clé partagée doit être neuve sur tous les nœuds qui la partagent : \
@@ -109,9 +110,23 @@ fn revocation(arguments: [&OsString; 5]) -> Result<PreparedRevocation, RevokeErr
     prepare_revocation(&request, wall_time())
 }
 
+/// Un commit vide ou non hexadécimal compte comme absent.
+fn version_line(version: &str, commit: Option<&str>) -> String {
+    let commit =
+        commit.filter(|it| !it.is_empty() && it.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    match commit {
+        Some(commit) => format!("mx-node {version} (commit {commit:.12})"),
+        None => format!("mx-node {version} (commit inconnu : compilé à la main)"),
+    }
+}
+
 /// Fait la commande et rend ce qu'il faut afficher, `None` pour une commande inconnue.
 fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
     Ok(match arguments {
+        [command] if command == "--version" => Some(version_line(
+            env!("CARGO_PKG_VERSION"),
+            option_env!("MX_COMMIT"),
+        )),
         [command, directory, theatre, cell] if command == "create" => Some(created(
             Path::new(directory),
             theatre,
@@ -244,6 +259,31 @@ fn main() -> ExitCode {
         Err(error) => {
             let _ = writeln!(std::io::stderr(), "mx-node : {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_line;
+
+    #[test]
+    fn a_known_commit_is_shown_by_its_first_twelve_characters() {
+        let commit = "0a18481403ef62076d6523b7a1dc97592761a58a";
+        assert_eq!(
+            version_line("1.2.3", Some(commit)),
+            "mx-node 1.2.3 (commit 0a18481403ef)"
+        );
+    }
+
+    #[test]
+    fn a_missing_empty_or_non_hexadecimal_commit_is_said_unknown() {
+        for commit in [None, Some(""), Some("main"), Some("0a18481403ef-dirty")] {
+            assert_eq!(
+                version_line("1.2.3", commit),
+                "mx-node 1.2.3 (commit inconnu : compilé à la main)",
+                "{commit:?}"
+            );
         }
     }
 }
