@@ -2,15 +2,22 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "common/chain.rs"]
+mod chain;
 #[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
 mod common;
 #[path = "common/ports.rs"]
 mod ports;
+#[expect(dead_code, reason = "ce binaire ne prend qu'une partie des aides")]
+#[path = "common/program.rs"]
+mod program;
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +33,30 @@ use rustix::process::{kill_process, Pid, Signal};
 
 /// Court, pour que la mutation voie un programme qui ne répond pas comme un échec.
 const LIMIT: Duration = Duration::from_secs(15);
+
+/// Un programme lancé par un fil voisin garde, jusqu'à son `exec`, le verrou d'un journal ouvert
+/// ici : les lancements et les journaux ouverts par les tests s'excluent.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+fn no_spawn() -> MutexGuard<'static, ()> {
+    SPAWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Journal ouvert par un test : le champ `store`, déclaré le premier, est fermé avant que le
+/// verrou des lancements soit rendu.
+struct Journal {
+    store: RedbStore,
+    _no_spawn: MutexGuard<'static, ()>,
+}
+
+fn journal(path: &Path) -> Journal {
+    let no_spawn = no_spawn();
+    let store = RedbStore::open(path, "t1", key(NODE_A)).expect("journal");
+    Journal {
+        store,
+        _no_spawn: no_spawn,
+    }
+}
 
 /// Le programme lancé, tué s'il reste à la fin du test.
 struct Program {
@@ -49,6 +80,7 @@ fn lines_of(from: impl Read + Send + 'static) -> Receiver<String> {
 
 impl Program {
     fn run(config: &Path) -> Self {
+        let no_spawn = no_spawn();
         let mut child = Command::new(env!("CARGO_BIN_EXE_mx-node"))
             .arg("run")
             .arg(config)
@@ -58,6 +90,7 @@ impl Program {
             .stderr(Stdio::piped())
             .spawn()
             .expect("lancement");
+        drop(no_spawn);
         let input = child.stdin.take();
         let output = lines_of(child.stdout.take().expect("sortie"));
         let errors = lines_of(child.stderr.take().expect("erreurs"));
@@ -187,12 +220,9 @@ fn a_flag_given_to_another_command_shows_the_usage() {
         ("reset-epoch", "--autre"),
         ("reset-journal", "--autre"),
     ] {
-        let refused = Command::new(env!("CARGO_BIN_EXE_mx-node"))
-            .args([command, "absent.toml", flag])
-            .stdin(Stdio::null())
-            .output()
-            .expect("lancement");
-        assert_eq!(refused.status.code(), Some(2), "{command} {flag}");
+        let (code, said) =
+            self::command(&[command.as_ref(), "absent.toml".as_ref(), flag.as_ref()]);
+        assert_eq!(code, Some(2), "{command} {flag} : {said}");
     }
 }
 
@@ -300,9 +330,9 @@ fn revoke_in_the_journal(config: &Path) {
     )
     .expect("opération");
     let op = open(seal(&op, &admin).expect("scellement")).expect("ouverture");
-    let mut store = RedbStore::open(&journal, "t1", key(NODE_A)).expect("journal");
-    store.insert(op).expect("insertion");
-    store.commit().expect("validation");
+    let mut journal = self::journal(&journal);
+    journal.store.insert(op).expect("insertion");
+    journal.store.commit().expect("validation");
 }
 
 #[test]
@@ -344,11 +374,16 @@ fn what_one_node_writes_comes_out_of_the_other_and_a_revocation_retracts_it() {
 
 /// Lance une commande qui finit d'elle-même et rend son code, sa sortie et ses erreurs.
 fn command(arguments: &[&std::ffi::OsStr]) -> (Option<i32>, String) {
-    let done = Command::new(env!("CARGO_BIN_EXE_mx-node"))
+    let no_spawn = no_spawn();
+    let child = Command::new(env!("CARGO_BIN_EXE_mx-node"))
         .args(arguments)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("lancement");
+    drop(no_spawn);
+    let done = child.wait_with_output().expect("fin");
     let said = [done.stdout, done.stderr].concat();
     (
         done.status.code(),
@@ -396,4 +431,354 @@ fn reset_epoch_does_not_require_the_right_to_write_cot_objects() {
     let (code, said) = command(&reset);
     assert_eq!(code, Some(0), "{said}");
     assert!(dir.join("a/link.epoch").exists());
+}
+
+/// Met des ports libres à la place de ceux de `create_chain`, les mêmes dans tous les dossiers.
+fn on_free_ports(dirs: &[&Path], nodes: &[&str]) -> Vec<u16> {
+    let ports: Vec<u16> = (0..8).map(|_| free_port()).collect();
+    for dir in dirs {
+        for node in nodes {
+            let path = dir.join(node).join("node.toml");
+            let Ok(mut text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (default, port) in (7400..).zip(&ports) {
+                text = text.replace(&format!(":{default}\""), &format!(":{port}\""));
+            }
+            write(&path, text);
+        }
+    }
+    ports
+}
+
+fn started(dir: &Path, node: &str) -> Program {
+    let program = Program::run(&dir.join(node).join("node.toml"));
+    program.next(r#""type":"ready""#);
+    program
+}
+
+fn stopped(program: Program) {
+    program.signal(Signal::TERM);
+    let (status, said) = program.end();
+    assert_eq!(status.code(), Some(0), "{said}");
+}
+
+/// Écrit un `state` propre à `node` et attend que chaque lecteur le rende. `flash` : seul relayé
+/// aussitôt au-delà du voisin.
+fn read_by(writer: &mut Program, node: &str, readers: &[&Program]) {
+    let entity = format!("state/mode/{node}");
+    writer.send(&write_line(node, &entity, "flash", node));
+    writer.next(&format!(r#""type":"written","id":"{node}""#));
+    for reader in readers {
+        reader.next(&format!(r#""entity":"/t1/c1/{entity}""#));
+    }
+}
+
+/// Le robot neuf `d` n'est connu que de son propre fichier des droits.
+#[test]
+fn a_new_node_with_its_own_complete_file_is_read_by_three_and_reads_them() {
+    let before = chain::trial(3);
+    let after = chain::trial(4);
+    on_free_ports(&[&before, &after], &chain::NAMES);
+    let [mut a, mut b, c] = ["a", "b", "c"].map(|node| started(&before, node));
+    stopped(c);
+    // `c` relancé avec le lien vers `d`, son fichier des droits inchangé.
+    let rights = std::fs::read(before.join("c/rights.toml")).expect("droits");
+    write(
+        &before.join("c/node.toml"),
+        std::fs::read(after.join("c/node.toml")).expect("configuration"),
+    );
+    let mut c = started(&before, "c");
+    let mut d = started(&after, "d");
+    assert_eq!(
+        std::fs::read(before.join("c/rights.toml")).expect("droits"),
+        rights
+    );
+
+    read_by(&mut d, "d", &[&a, &b, &c]);
+    read_by(&mut a, "a", &[&d]);
+    read_by(&mut b, "b", &[&d]);
+    read_by(&mut c, "c", &[&d]);
+}
+
+/// Signe l'exclusion de `node` comme le dit le mode d'emploi, avec `revoke --sign` sur une copie
+/// des droits, et rend le fichier d'exclusion.
+fn exclusion_of(dir: &Path, node: u8) -> PathBuf {
+    let copy = dir.join("admin/rights.toml");
+    write(
+        &copy,
+        std::fs::read(dir.join("a/rights.toml")).expect("droits"),
+    );
+    let admin = dir.join("admin/anchor.key");
+    let exclusion = dir.join("admin/exclusion.toml");
+    let target = common::hex(&key(node).0);
+    let (code, said) = command(&[
+        "revoke".as_ref(),
+        copy.as_os_str(),
+        admin.as_os_str(),
+        target.as_ref(),
+        // Avant toute écriture de l'essai.
+        "2026-01-01T00:00:00Z".as_ref(),
+        exclusion.as_os_str(),
+        "--sign".as_ref(),
+    ]);
+    assert_eq!(code, Some(0), "{said}");
+    exclusion
+}
+
+/// Ajoute les lignes de `exclusion` au fichier des droits du nœud `node`.
+fn add_to_rights(dir: &Path, node: &str, exclusion: &Path) {
+    let file = dir.join(node).join("rights.toml");
+    let table = |file: &Path| {
+        let text = std::fs::read_to_string(file).expect("lecture");
+        toml::from_str::<toml::Table>(&text).expect("TOML")
+    };
+    let mut rights = table(&file);
+    let added = table(exclusion)["operations"]
+        .as_array()
+        .expect("liste")
+        .clone();
+    let operations = rights["operations"].as_array_mut().expect("liste");
+    operations.extend(added);
+    write(&file, rights.to_string());
+}
+
+/// Relais d'un lien : passe au port `to_b` ce qui vient de `from_c` ; tout autre datagramme est
+/// perdu.
+fn one_way(relay: u16, from_c: u16, to_b: u16) {
+    let socket = UdpSocket::bind(("127.0.0.1", relay)).expect("relais");
+    socket
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .expect("délai");
+    thread::spawn(move || {
+        let started = Instant::now();
+        let mut datagram = [0; 2048];
+        while started.elapsed() < 4 * LIMIT {
+            if let Ok((length, from)) = socket.recv_from(&mut datagram) {
+                if from.port() == from_c {
+                    let _ = socket.send_to(&datagram[..length], ("127.0.0.1", to_b));
+                }
+            }
+        }
+    });
+}
+
+/// Chaîne `a`, `b`, `c` où `c` ne reçoit rien : il garde son ancien fichier et n'apprend jamais
+/// sa révocation. `a`, relancé, la porte si `revoked` ; `b` est ensuite relancé avec son fichier
+/// d'avant, puis `c` écrit.
+fn a_write_after_the_relaunch_of_a(revoked: bool) {
+    let dir = chain::trial(3);
+    let ports = on_free_ports(&[&dir], &chain::NAMES);
+    let relay = free_port();
+    let (to_b, from_c) = (ports[2], ports[3]);
+    for (node, remote) in [("b", from_c), ("c", to_b)] {
+        change(
+            &dir.join(node).join("node.toml"),
+            &format!("remote = \"127.0.0.1:{remote}\""),
+            &format!("remote = \"127.0.0.1:{relay}\""),
+        );
+    }
+    one_way(relay, from_c, to_b);
+    let [a, b, mut c] = ["a", "b", "c"].map(|node| started(&dir, node));
+    read_by(&mut c, "c", &[&a, &b]);
+
+    stopped(a);
+    if revoked {
+        add_to_rights(&dir, "a", &exclusion_of(&dir, chain::NODES[2]));
+    }
+    let mut a = started(&dir, "a");
+    if revoked {
+        // `b`, jamais relancé et au fichier inchangé, retire l'écriture postérieure à l'horizon.
+        b.next(r#""type":"retracted""#);
+    }
+    // Le fichier de `b`, resté sans la révocation, ne la défait pas.
+    let rights = std::fs::read(dir.join("b/rights.toml")).expect("droits");
+    stopped(b);
+    let b = started(&dir, "b");
+    assert_eq!(
+        std::fs::read(dir.join("b/rights.toml")).expect("droits"),
+        rights
+    );
+    c.send(&write_line("apres", "state/mode/apres", "flash", "x"));
+    // `c` l'accepte : il ne sait rien de sa révocation.
+    c.next(r#""type":"written","id":"apres""#);
+    if !revoked {
+        b.next("state/mode/apres");
+        return;
+    }
+    // Un repère parti après : quand `b` le rend, il a traité ce que `c` avait envoyé avant, sauf si
+    // le relais l'a doublé, ce que rien n'exclut.
+    a.send(&write_line("repere", "state/mode/repere", "flash", "x"));
+    loop {
+        let line = b.next("");
+        assert!(!line.contains("state/mode/apres"), "{line}");
+        if line.contains("state/mode/repere") {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_revocation_added_to_one_file_reaches_the_others() {
+    a_write_after_the_relaunch_of_a(true);
+}
+
+#[test]
+fn without_the_revocation_the_later_write_is_read() {
+    a_write_after_the_relaunch_of_a(false);
+}
+
+/// `reader` rend le repère que `writer` écrit maintenant sans avoir rendu `absent` avant lui,
+/// sauf si le repère a doublé ce qui était parti plus tôt, ce que rien n'exclut.
+fn not_read_before_a_mark(writer: &mut Program, mark: &str, reader: &Program, absent: &str) {
+    let entity = format!("state/mode/{mark}");
+    writer.send(&write_line(mark, &entity, "flash", "x"));
+    loop {
+        let line = reader.next("");
+        assert!(!line.contains(absent), "{line}");
+        if line.contains(&entity) {
+            break;
+        }
+    }
+}
+
+/// Chaîne `a` à `e`, `c` exclue et ne recevant plus rien : elle reliait seule les deux côtés. Les
+/// lignes ajoutées à `a` ne valent que de son côté ; ajoutées aussi à `d`, plus personne ne lit
+/// `c`.
+#[test]
+fn an_excluded_middle_of_a_chain_needs_the_lines_on_each_side() {
+    let dir = chain::trial(5);
+    let ports = on_free_ports(&[&dir], &chain::NAMES);
+    // Ce que `b` puis `d` envoient à `c` est perdu ; l'autre sens passe.
+    for (neighbour, of_c, of_neighbour) in [("b", 3, 2), ("d", 4, 5)] {
+        let relay = free_port();
+        for (node, remote) in [("c", ports[of_neighbour]), (neighbour, ports[of_c])] {
+            change(
+                &dir.join(node).join("node.toml"),
+                &format!("remote = \"127.0.0.1:{remote}\""),
+                &format!("remote = \"127.0.0.1:{relay}\""),
+            );
+        }
+        one_way(relay, ports[of_c], ports[of_neighbour]);
+    }
+    let [mut a, b, mut c, d, mut e] = chain::NAMES.map(|node| started(&dir, node));
+    let exclusion = exclusion_of(&dir, chain::NODES[2]);
+
+    stopped(a);
+    add_to_rights(&dir, "a", &exclusion);
+    a = started(&dir, "a");
+    c.send(&write_line("un", "state/mode/un", "flash", "x"));
+    c.next(r#""type":"written","id":"un""#);
+    d.next("state/mode/un");
+    e.next("state/mode/un");
+    not_read_before_a_mark(&mut a, "repere-a", &b, "state/mode/un");
+
+    stopped(d);
+    add_to_rights(&dir, "d", &exclusion);
+    let mut d = started(&dir, "d");
+    e.next(r#""type":"retracted""#);
+    c.send(&write_line("deux", "state/mode/deux", "flash", "x"));
+    c.next(r#""type":"written","id":"deux""#);
+    not_read_before_a_mark(&mut a, "repere-b", &b, "state/mode/deux");
+    not_read_before_a_mark(&mut d, "repere-d", &e, "state/mode/deux");
+    not_read_before_a_mark(&mut e, "repere-e", &d, "state/mode/deux");
+}
+
+/// Nombre d'opérations de registre au journal de `a`.
+fn registry_operations(journal: &Journal) -> usize {
+    let keys = journal.store.sync_keys(None, 100).expect("lecture");
+    keys.iter()
+        .filter_map(|key| journal.store.get(&key.id).expect("lecture"))
+        .filter(|op| op.op().id().cell() == "_mx")
+        .count()
+}
+
+fn journal_of_a(dir: &Path) -> Journal {
+    journal(&dir.join("a/journal.redb"))
+}
+
+/// Les trois droits de chacun des deux nœuds d'un essai.
+fn assert_journal_holds_the_rights(dir: &Path) {
+    assert_eq!(registry_operations(&journal_of_a(dir)), 6);
+}
+
+/// `run` sans section `[tak]` : le démarrage commun aux deux modes.
+fn run_once(config: &Path) {
+    let no_spawn = no_spawn();
+    let mut program = program::Program::run(config);
+    drop(no_spawn);
+    program.wait_for("nœud lancé");
+    let ended = program.stop(Signal::TERM);
+    assert_eq!(ended.code, Some(0), "{}", ended.said);
+}
+
+/// Un journal déjà garni, sans les droits, comme en laissait la version d'avant.
+#[test]
+fn rights_are_added_to_a_journal_that_already_holds_data() {
+    let (dir, [a, _]) = essai();
+    // Le premier lancement laisse le fichier d'époque, sans lequel un journal est refusé.
+    run_once(&a);
+    std::fs::remove_file(dir.join("a/journal.redb")).expect("retrait");
+    let (entity, payload) = (
+        "/t1/c1/state/mode/a".parse().expect("nom"),
+        b"avant".to_vec(),
+    );
+    let op = Operation::new(
+        entity,
+        Vec::new(),
+        Hlc::from_raw(wall_time().0 << 16),
+        key(NODE_A),
+        Priority::Routine,
+        payload,
+    )
+    .expect("opération");
+    let op = open(seal(&op, &signer(NODE_A)).expect("scellement")).expect("ouverture");
+    let id = op.id();
+    let mut journal = journal_of_a(&dir);
+    journal.store.insert(op).expect("insertion");
+    journal.store.commit().expect("validation");
+    drop(journal);
+    run_once(&a);
+
+    assert_journal_holds_the_rights(&dir);
+    let journal = journal_of_a(&dir);
+    assert!(journal.store.get(&id).expect("lecture").is_some());
+}
+
+#[test]
+fn the_rights_come_back_after_reset_journal() {
+    let (dir, [a, _]) = essai();
+    run_once(&a);
+    std::fs::write(dir.join("a/journal.redb"), b"abime").expect("journal");
+    let reset = [
+        "reset-journal".as_ref(),
+        a.as_os_str(),
+        "--accept-loss".as_ref(),
+    ];
+    let (code, said) = command(&reset);
+    assert_eq!(code, Some(0), "{said}");
+    run_once(&a);
+    assert_journal_holds_the_rights(&dir);
+}
+
+/// L'avertissement que rien ne peut afficher arrête le démarrage avant que les droits soient
+/// rangés.
+#[test]
+fn the_reset_warning_comes_before_the_rights() {
+    let (dir, [a, _]) = essai();
+    run_once(&a);
+    let path = dir.join("a/journal.redb");
+    std::fs::write(&path, b"abime").expect("écriture");
+    let no_spawn = no_spawn();
+    drop(RedbStore::reset(&path, "t1", key(NODE_A)).expect("remise à zéro"));
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let program = program::Program::with_errors_to(&a, full);
+    drop(no_spawn);
+    assert_eq!(program.end().code, Some(1));
+    let journal = journal_of_a(&dir);
+    assert!(journal.store.pending_reset().is_some());
+    assert_eq!(registry_operations(&journal), 0);
 }
