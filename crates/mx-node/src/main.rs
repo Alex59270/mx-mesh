@@ -1,5 +1,6 @@
-//! `mx-node` : crée un essai de deux à cinq nœuds, affiche un fichier des droits, juge une
-//! configuration, reprend une époque perdue, remet à zéro un journal abîmé, lance un nœud.
+//! `mx-node` : crée un essai de deux à cinq nœuds ou la clé d'une machine, affiche un fichier des
+//! droits, juge une configuration, reprend une époque perdue, remet à zéro un journal abîmé,
+//! lance un nœud.
 #![forbid(unsafe_code)]
 
 use std::error::Error;
@@ -9,7 +10,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use mx_node::{
-    create_chain, prepare_revocation, system_entropy, wall_time, ChainLength, Config,
+    create_chain, init, prepare_revocation, system_entropy, wall_time, ChainLength, Config,
     PreparedRevocation, RevocationRequest, RevokeError, Rights, RESET_LOSSES,
 };
 #[cfg(target_os = "linux")]
@@ -18,6 +19,7 @@ use mx_node::{start, start_text, Report, StartError, SystemHost};
 const USAGE: &str = "usage :
   mx-node create <dossier> <théâtre> <cellule> [nombre]
                                                  crée un essai de 2 à 5 nœuds en chaîne, 2 sans nombre
+  mx-node init <dossier>                         crée la clé de cette machine, qui n'en sort pas
   mx-node rights <fichier des droits>            affiche les droits en clair
   mx-node check <configuration>                  juge la configuration, sans rien connecter
   mx-node check <configuration> --json           de même, comme `run --json` la jugera
@@ -81,6 +83,20 @@ fn created(
     ))
 }
 
+/// Crée la clé de la machine et dit quel fichier copier.
+fn initialized(directory: &Path) -> Result<String, Box<dyn Error>> {
+    let public: String = init(directory, system_entropy)?
+        .0
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(format!(
+        "Clé de cette machine créée sous {directory:?}.\nClé publique : {public}\nCopier \
+         `identity.pub`, jamais `identity.key`, qui ne quitte pas cette machine, puis comparer sur \
+         les deux écrans la clé entière."
+    ))
+}
+
 /// Ce que `check` dit d'une configuration acceptée.
 fn accepted(config: &Config) -> String {
     format!(
@@ -141,6 +157,7 @@ fn run(arguments: &[OsString]) -> Result<Option<String>, Box<dyn Error>> {
                 .ok_or("nombre de nœuds : un entier de 2 à 5 est attendu")?;
             Some(created(Path::new(directory), theatre, cell, length)?)
         }
+        [command, directory] if command == "init" => Some(initialized(Path::new(directory))?),
         [command, file] if command == "rights" => Some(Rights::from_file(file)?.to_string()),
         [command, file] if command == "check" => Some(accepted(&Config::from_file(file)?)),
         [command, file, flag] if command == "check" && flag == "--json" => {

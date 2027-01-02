@@ -13,6 +13,7 @@ mod group;
 #[cfg(target_os = "linux")]
 mod headroom;
 mod hex;
+mod init;
 mod link;
 mod node;
 #[cfg(target_os = "linux")]
@@ -46,6 +47,7 @@ pub use epoch::EpochFileError;
 pub use files::FileError;
 #[cfg(target_os = "linux")]
 pub use headroom::{Bytes, Disk, Headroom, Machine, Memory, SystemMachine};
+pub use init::{init, InitError};
 pub use link::{Link, LinkCounters, LinkError, LinkRank};
 pub use node::{AssembleError, Assembled};
 #[cfg(target_os = "linux")]
