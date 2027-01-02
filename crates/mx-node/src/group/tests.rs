@@ -342,6 +342,7 @@ fn between_two_polls_a_link_is_read_four_times_without_a_frame_then_skipped() {
         ..Mem::default()
     };
     let mut group = group(noisy(), noisy(), healthy);
+    group.poll(Millis(0)).expect("poll");
     for _ in 0..2 {
         assert_eq!(reads_over(&mut group, 40)[..2], [4, 4]);
         assert!(group.more_to_read(), "il reste à lire");
@@ -358,6 +359,7 @@ fn a_full_link_that_gives_no_frame_takes_nothing_from_the_others_and_ends_empty(
     };
     let healthy = holding(C, &[7; 30]);
     let mut group = group(noisy, Mem::default(), healthy);
+    group.poll(Millis(0)).expect("poll");
     let mut frames = 0;
     for _ in 0..3 {
         frames += (0..10).filter(|_| group.poll_recv().is_some()).count();

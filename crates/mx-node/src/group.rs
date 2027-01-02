@@ -6,6 +6,7 @@ use mx_crypto_link::{PacedTransport, ReleasedBytes};
 
 /// Lectures d'un lien, entre deux [`poll`](SessionTransport::poll), qui ne rendent pas de trame
 /// alors qu'il reste à lire. Au-delà, le lien attend le `poll` suivant : borne le travail d'un pas.
+/// Sans effet avant le premier `poll` : un hôte qui n'emploie que [`Transport`] ne l'appelle pas.
 const IDLE_READS_PER_POLL: usize = 4;
 
 /// Les liens d'un nœud, un par voisin.
@@ -19,7 +20,8 @@ const IDLE_READS_PER_POLL: usize = 4;
 #[derive(Debug)]
 pub(crate) struct Group<T> {
     links: Vec<(NodeId, T)>,
-    /// Lectures sans trame de chaque lien depuis le dernier `poll`, au même rang.
+    /// Lectures sans trame de chaque lien depuis le dernier `poll`, au même rang. Vide avant le
+    /// premier.
     idle: Vec<usize>,
     /// Rang du prochain lien lu.
     next: usize,
@@ -34,7 +36,7 @@ pub(crate) struct Group<T> {
 impl<T> Group<T> {
     pub(crate) fn new(links: Vec<(NodeId, T)>) -> Self {
         Self {
-            idle: vec![0; links.len()],
+            idle: Vec::new(),
             links,
             next: 0,
             next_event: 0,
@@ -83,19 +85,23 @@ impl<T: SessionTransport> Transport for Group<T> {
         for _ in 0..self.links.len() {
             let rank = self.next;
             self.next = rank.saturating_add(1) % self.links.len();
-            let (Some((_, link)), Some(idle)) = (self.links.get_mut(rank), self.idle.get_mut(rank))
-            else {
+            let Some((_, link)) = self.links.get_mut(rank) else {
                 continue;
             };
-            if *idle >= IDLE_READS_PER_POLL {
+            let idle = self.idle.get_mut(rank);
+            if idle
+                .as_ref()
+                .is_some_and(|idle| **idle >= IDLE_READS_PER_POLL)
+            {
                 continue;
             }
             let received = link.poll_recv();
             if received.is_some() {
                 return received;
             }
-            // Un lien vide ne coûte rien et reste lu : une trame peut arriver pendant le pas.
-            if link.more_to_read() {
+            // Un lien vide reste lu, au prix d'un appel système : une trame peut arriver pendant
+            // le pas.
+            if let Some(idle) = idle.filter(|_| link.more_to_read()) {
                 *idle = idle.saturating_add(1);
             }
         }
@@ -111,7 +117,8 @@ impl<T: SessionTransport> SessionTransport for Group<T> {
     }
 
     fn poll(&mut self, now: Millis) -> Result<(), T::Error> {
-        self.idle.fill(0);
+        self.idle.clear();
+        self.idle.resize(self.links.len(), 0);
         // Pas de `?` : la panne d'un lien n'arrête pas les suivants.
         let mut first = Ok(());
         for (_, link) in &mut self.links {

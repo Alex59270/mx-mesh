@@ -13,14 +13,12 @@ exclude_re = [
     'matrix/src/builder\.rs.*replace <impl Transport for Missing>::send -> Result<\(\), mx_ports::TransportError> with Ok\(\(\)\)',
     # Même raison.
     'matrix/src/builder\.rs.*replace <impl Transport for Missing>::poll_recv -> Option<\(NodeId, Frame\)> with None',
-    # Les liens de `mx-node` sont tous sans session (`Kind` : `poll` sans effet, aucun événement,
-    # rien à lire de plus, rien à fermer) : ces cinq corps ne changent rien d'observable. À retirer
-    # avec la première variante à session.
+    # Les liens de `mx-node` sont tous sans session de lien (`Kind` : `poll` sans effet, aucun
+    # événement, rien à fermer) : ces quatre corps ne changent rien d'observable. À retirer avec la
+    # première variante à session de lien.
     'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::poll -> Result<\(\), HandshakeError> with Ok\(\(\)\)',
     # Même raison.
     'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::poll_event -> Option<\(NodeId, LinkChange\)> with None',
-    # Même raison.
-    'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::more_to_read -> bool with false',
     # Même raison.
     'mx-node/src/link\.rs.*replace <impl SessionTransport for Link>::close with \(\)',
     # Même raison.

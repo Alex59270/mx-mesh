@@ -394,7 +394,7 @@ fn the_budget_of_the_links_is_the_smallest_one() {
         .zip([900, 700, 800])
         .map(|((neighbor, udp, _), budget)| {
             let link = ExternalLink::new(udp, reason.clone(), LinkBudget(budget)).expect("lien");
-            (neighbor, Kind::External(Box::new(link)))
+            (neighbor, Kind::External(Box::new(link), false))
         })
         .collect();
     let link = Link {
@@ -451,7 +451,7 @@ mod announcements {
         let remote: SocketAddr = "127.0.0.1:9".parse().expect("adresse");
         let udp = UdpTransport::from_socket(socket, remote, neighbor).expect("lien");
         let rate = NonZeroU64::new(8_000_000).expect("débit");
-        Udp(udp.with_rate(BitsPerSecond(rate)))
+        Udp::new(udp.with_rate(BitsPerSecond(rate)))
     }
 
     #[test]
@@ -469,8 +469,8 @@ mod announcements {
         let external = ExternalLink::new(udp(A), reason, budget).expect("external");
         let mut link = Link {
             links: Group::new(vec![
-                (B, Kind::Encrypted(Box::new(encrypted))),
-                (A, Kind::External(Box::new(external))),
+                (B, Kind::Encrypted(Box::new(encrypted), false)),
+                (A, Kind::External(Box::new(external), false)),
             ]),
             _epochs: None,
         };
@@ -509,4 +509,149 @@ fn a_link_without_a_session_is_up_for_its_neighbors_and_closing_it_does_nothing(
             "{external}"
         );
     }
+}
+
+/// Lien du nœud et son premier voisin, qui chiffre comme lui hors `external`.
+struct Facing {
+    link: Link,
+    node: SocketAddr,
+    neighbor: NodeId,
+    socket: UdpSocket,
+    sealed: Option<AeadPskLink<Udp>>,
+    _node: Node,
+    neighbors: Neighbors,
+}
+
+impl Facing {
+    fn new(external: bool) -> Self {
+        let (node, neighbors) = (Node::new(external), Neighbors::new());
+        let mut link = neighbors.open(&node).expect("liens");
+        let neighbor = neighbors.addresses[0].neighbor;
+        let socket = neighbors.sockets[0].try_clone().expect("socket");
+        let hello = Frame { bytes: vec![0] };
+        link.send(&Destination::Peer(neighbor), hello)
+            .expect("envoi");
+        let (_, address) = socket.recv_from(&mut [0; 64]).expect("adresse");
+        let sealed = match &node.config.mode {
+            Mode::AeadPsk { psk, key_id, .. } => {
+                let local = NodeId(node.config.public_key().0);
+                let udp = socket.try_clone().expect("socket");
+                let udp = UdpTransport::from_socket(udp, address, local).expect("lien");
+                let peers = LinkPeers {
+                    local: neighbor,
+                    neighbor: local,
+                };
+                let budget = LinkBudget(1_232);
+                let sealed =
+                    AeadPskLink::open(Udp::new(udp), peers, *key_id, psk, budget, &mut Late);
+                Some(sealed.expect("chiffré"))
+            }
+            Mode::External { .. } => None,
+        };
+        Self {
+            link,
+            node: address,
+            neighbor,
+            socket,
+            sealed,
+            _node: node,
+            neighbors,
+        }
+    }
+
+    /// 64 datagrammes que le lien écarte, venus du voisin ou d'un étranger, puis sa trame.
+    fn flood(&mut self, from_neighbor: bool) {
+        let stranger = UdpSocket::bind("127.0.0.1:0").expect("socket");
+        let from = if from_neighbor {
+            &self.socket
+        } else {
+            &stranger
+        };
+        for _ in 0..64 {
+            from.send_to(&[0], self.node).expect("datagramme");
+        }
+        match &mut self.sealed {
+            Some(link) => {
+                let to = Destination::Peer(NodeId(self._node.config.public_key().0));
+                link.send(&to, Frame { bytes: vec![9] }).expect("envoi");
+            }
+            None => {
+                self.socket.send_to(&[9], self.node).expect("envoi");
+            }
+        }
+    }
+
+    /// La lecture s'arrête à la borne, le dit, puis rend la trame.
+    fn read_past_the_bound(&mut self) {
+        assert_eq!(self.link.poll_recv(), None);
+        assert!(self.link.more_to_read(), "arrêtée à la borne");
+        let expected = (self.neighbor, Frame { bytes: vec![9] });
+        assert_eq!(self.link.poll_recv(), Some(expected));
+        assert!(!self.link.more_to_read());
+    }
+}
+
+struct Late;
+
+impl mx_crypto_link::EpochStore for Late {
+    fn next_epoch(&mut self) -> Result<mx_crypto_link::Epoch, mx_crypto_link::EpochError> {
+        Ok(mx_crypto_link::Epoch(1))
+    }
+}
+
+#[test]
+fn a_read_stopped_by_datagrams_from_a_stranger_says_there_is_more() {
+    for external in [false, true] {
+        let mut facing = Facing::new(external);
+        facing.flood(false);
+        facing.read_past_the_bound();
+    }
+}
+
+#[test]
+fn a_read_stopped_by_refused_frames_of_the_neighbor_says_there_is_more() {
+    let mut facing = Facing::new(false);
+    facing.flood(true);
+    facing.read_past_the_bound();
+}
+
+/// Sans session, `poll` n'est jamais appelé : la borne par `poll` ne retient rien.
+#[test]
+fn a_link_that_is_never_polled_keeps_being_read_past_the_bound() {
+    let mut facing = Facing::new(true);
+    for _ in 0..6 {
+        facing.flood(false);
+        facing.read_past_the_bound();
+    }
+}
+
+#[test]
+fn a_neighbor_held_until_the_next_poll_is_then_read_and_the_others_are_not_held() {
+    let mut facing = Facing::new(true);
+    facing.link.poll(Millis(0)).expect("poll");
+    for _ in 0..3 {
+        facing.flood(false);
+        facing.read_past_the_bound();
+    }
+    // Quatrième borne depuis `poll` : la trame du voisin attend, un autre voisin est lu.
+    facing.flood(false);
+    assert_eq!(facing.link.poll_recv(), None);
+    assert!(facing.link.more_to_read());
+    let other = &facing.neighbors.sockets[1];
+    let to = Destination::Peer(facing.neighbors.addresses[1].neighbor);
+    facing
+        .link
+        .send(&to, Frame { bytes: vec![0] })
+        .expect("envoi");
+    let (_, address) = other.recv_from(&mut [0; 64]).expect("adresse");
+    other.send_to(&[8], address).expect("envoi");
+    let expected = (
+        facing.neighbors.addresses[1].neighbor,
+        Frame { bytes: vec![8] },
+    );
+    assert_eq!(facing.link.poll_recv(), Some(expected));
+    assert_eq!(facing.link.poll_recv(), None, "retenu");
+    facing.link.poll(Millis(1)).expect("poll");
+    let expected = (facing.neighbor, Frame { bytes: vec![9] });
+    assert_eq!(facing.link.poll_recv(), Some(expected));
 }
