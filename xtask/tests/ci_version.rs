@@ -1,9 +1,8 @@
-//! `version.yml` et ses scripts : ce qui fabrique les paquets sur une étiquette, sans rien publier.
-//! Les scripts sont lancés dans des dépôts jetables, avec un faux `gh`.
+//! `version.yml` et ses scripts, lancés dans des dépôts jetables avec un faux `gh`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -77,36 +76,22 @@ fn le_declenchement_est_une_etiquette_de_version_ou_une_pr_qui_touche_la_fabrica
         on.starts_with("  push:\n    tags: ['v[0-9]*']\n  pull_request:\n    paths:\n"),
         "{on}"
     );
-    for path in [
-        ".github/workflows/version.yml",
-        "scripts/paquet.sh",
-        "scripts/verifier-paquet.sh",
-        "scripts/compiler-paquet.sh",
-        "scripts/commit-des-sources.sh",
-        "scripts/version-du-depot.sh",
-        "scripts/verifier-version.sh",
-        "scripts/verifier-etiquette.sh",
-        "scripts/verifier-glibc.sh",
-        "scripts/essayer-linux.sh",
-        "scripts/brouillon-version.sh",
-        "xtask/src/licences.rs",
-    ] {
+    let paths = ".github/workflows/version.yml xtask/src/licences.rs scripts/paquet.sh \
+        scripts/verifier-paquet.sh scripts/compiler-paquet.sh scripts/commit-des-sources.sh \
+        scripts/version-du-depot.sh scripts/verifier-version.sh scripts/verifier-etiquette.sh \
+        scripts/verifier-glibc.sh scripts/essayer-linux.sh scripts/brouillon-version.sh";
+    for path in paths.split_whitespace() {
         assert!(has_line(on, &format!("- {path}")), "{path}");
         assert!(repository().join(path).is_file(), "{path}");
     }
-    for other in [
-        "branches:",
-        "workflow_dispatch",
-        "schedule:",
-        "release:",
-        "pull_request_target",
-    ] {
+    let others = "branches: workflow_dispatch schedule: release: pull_request_target";
+    for other in others.split_whitespace() {
         assert!(!text.contains(other), "{other}");
     }
 }
 
 #[test]
-fn le_brouillon_n_existe_que_sur_etiquette_et_rien_ne_publie() {
+fn le_brouillon_n_existe_que_sur_etiquette_seul_il_ecrit_et_rien_ne_publie() {
     assert_eq!(jobs(), ["paquet", "brouillon"]);
     let draft = job("brouillon");
     assert!(has_line(&draft, &format!("if: {ON_TAG}")), "{draft}");
@@ -120,18 +105,14 @@ fn le_brouillon_n_existe_que_sur_etiquette_et_rien_ne_publie() {
     ] {
         assert!(!everything.contains(publishing), "{publishing}");
     }
-    assert!(!workflow().contains("gh release"));
-}
-
-#[test]
-fn seul_le_brouillon_peut_ecrire_et_il_ne_lance_que_son_script() {
+    // Lui seul peut écrire, et il ne lance que son script.
     let text = workflow();
+    assert!(!text.contains("gh release"));
     assert!(
         text.contains("\npermissions:\n  contents: read\n"),
         "{text}"
     );
     assert_eq!(text.matches("write").count(), 1, "{text}");
-    let draft = job("brouillon");
     assert!(
         draft.contains("    permissions:\n      contents: write\n"),
         "{draft}"
@@ -150,7 +131,7 @@ fn seul_le_brouillon_peut_ecrire_et_il_ne_lance_que_son_script() {
 }
 
 #[test]
-fn une_pr_ne_depose_aucun_fichier() {
+fn une_pr_ne_depose_rien_les_actions_sont_fixees_et_les_durees_bornees() {
     let uploads: Vec<String> = jobs()
         .iter()
         .flat_map(|name| steps(&job(name)))
@@ -162,10 +143,7 @@ fn une_pr_ne_depose_aucun_fichier() {
         assert!(has_line(&step, "retention-days: 1"), "{step}");
         assert!(has_line(&step, "if-no-files-found: error"), "{step}");
     }
-}
-
-#[test]
-fn les_actions_sont_officielles_et_fixees_les_durees_bornees_et_rien_n_est_garde() {
+    // Les actions sont officielles et fixées, les durées bornées, et rien n'est gardé.
     let text = workflow();
     let mut used = 0;
     for line in text.lines().filter(|line| line.contains("uses:")) {
@@ -248,19 +226,14 @@ case "$1" in
 esac
 "#;
 
-struct Outcome {
-    code: Option<i32>,
-    stderr: String,
-}
-
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("répertoire");
     fs::write(path, content).expect("écriture");
 }
 
-fn bash(root: &Path, command: &str, args: &[&str]) -> Outcome {
-    let output = Command::new("bash")
+fn bash(root: &Path, command: &str, args: &[&str]) -> Output {
+    Command::new("bash")
         .current_dir(root)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env_remove("GIT_DIR")
@@ -271,16 +244,21 @@ fn bash(root: &Path, command: &str, args: &[&str]) -> Outcome {
         .arg(command)
         .args(args)
         .output()
-        .expect("lancement de bash");
-    Outcome {
-        code: output.status.code(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
+        .expect("lancement de bash")
+}
+
+fn errors(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 fn succeed(root: &Path, command: &str) {
     let outcome = bash(root, command, &[]);
-    assert_eq!(outcome.code, Some(0), "{command} : {}", outcome.stderr);
+    assert_eq!(
+        outcome.status.code(),
+        Some(0),
+        "{command} : {}",
+        errors(&outcome)
+    );
 }
 
 /// Arbre jetable en version 9.8.7, avec les scripts réels.
@@ -289,19 +267,11 @@ fn tree(name: &str) -> PathBuf {
     if root.exists() {
         fs::remove_dir_all(&root).expect("nettoyage");
     }
-    for script in [
-        "brouillon-version.sh",
-        "commit-des-sources.sh",
-        "paquet.sh",
-        "verifier-etiquette.sh",
-        "verifier-version.sh",
-        "version-du-depot.sh",
-    ] {
-        write(
-            &root,
-            &format!("scripts/{script}"),
-            &read(&format!("scripts/{script}")),
-        );
+    let scripts = "brouillon-version commit-des-sources paquet verifier-etiquette \
+        verifier-version version-du-depot";
+    for script in scripts.split_whitespace() {
+        let path = format!("scripts/{script}.sh");
+        write(&root, &path, &read(&path));
     }
     write(
         &root,
@@ -330,21 +300,21 @@ fn l_etiquette_doit_dire_la_version_et_etre_dans_main() {
     succeed(&root, "git update-ref refs/remotes/origin/main HEAD");
     let check = r#"sh scripts/verifier-etiquette.sh "$0""#;
     let accepted = bash(&root, check, &["v9.8.7"]);
-    assert_eq!(accepted.code, Some(0), "{}", accepted.stderr);
+    assert_eq!(accepted.status.code(), Some(0), "{}", errors(&accepted));
     for tag in ["v9.8.6", "v9.8.7-alpha.1", "9.8.7", "v9.8"] {
         let refused = bash(&root, check, &[tag]);
-        assert_eq!(refused.code, Some(1), "{tag}");
+        assert_eq!(refused.status.code(), Some(1), "{tag}");
         assert!(
-            refused.stderr.contains("9.8.7"),
+            errors(&refused).contains("9.8.7"),
             "{tag} : {}",
-            refused.stderr
+            errors(&refused)
         );
     }
     // Un commit qui n'est que sur une branche.
     succeed(&root, &format!("{COMMIT} --allow-empty -m hors"));
     let outside = bash(&root, check, &["v9.8.7"]);
-    assert_eq!(outside.code, Some(1), "{}", outside.stderr);
-    assert!(outside.stderr.contains("main"), "{}", outside.stderr);
+    assert_eq!(outside.status.code(), Some(1), "{}", errors(&outside));
+    assert!(errors(&outside).contains("main"), "{}", errors(&outside));
 }
 
 /// Les deux paquets tels que le travail du brouillon les reçoit.
@@ -369,7 +339,7 @@ fn draft_tree(name: &str) -> PathBuf {
     root
 }
 
-fn draft(root: &Path) -> Outcome {
+fn draft(root: &Path) -> Output {
     bash(
         root,
         r#"PATH="$PWD/bin:$PATH"; export PATH; sh scripts/brouillon-version.sh v9.8.7 paquets"#,
@@ -385,7 +355,7 @@ fn calls(root: &Path) -> String {
 fn le_brouillon_depose_les_deux_paquets_et_leurs_sommes() {
     let root = draft_tree("brouillon");
     let outcome = draft(&root);
-    assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
+    assert_eq!(outcome.status.code(), Some(0), "{}", errors(&outcome));
     let calls = calls(&root);
     let created = calls
         .lines()
@@ -418,32 +388,29 @@ fn le_brouillon_depose_les_deux_paquets_et_leurs_sommes() {
 
 fn no_draft(root: &Path, named: &str) {
     let outcome = draft(root);
-    assert_eq!(outcome.code, Some(1), "{named} : {}", outcome.stderr);
-    assert!(
-        outcome.stderr.contains(named),
+    assert_eq!(
+        outcome.status.code(),
+        Some(1),
         "{named} : {}",
-        outcome.stderr
+        errors(&outcome)
+    );
+    assert!(
+        errors(&outcome).contains(named),
+        "{named} : {}",
+        errors(&outcome)
     );
     assert!(!calls(root).contains("release create"), "{}", calls(root));
 }
 
 #[test]
-fn une_version_qui_existe_deja_meme_en_brouillon_fait_refuser() {
+fn pas_de_brouillon_si_la_version_existe_ou_si_un_paquet_n_est_pas_bon() {
     let root = draft_tree("existe");
     write(&root, "etat/versions", "v9.8.6\nv9.8.7\n");
     no_draft(&root, "existe déjà");
     assert!(calls(&root).contains("api --paginate repos/{owner}/{repo}/releases"));
-}
-
-#[test]
-fn une_liste_des_versions_illisible_fait_refuser() {
     let root = draft_tree("liste");
     write(&root, "etat/code-api", "1");
     no_draft(&root, "liste des versions");
-}
-
-#[test]
-fn un_paquet_absent_ou_abime_fait_refuser() {
     let root = draft_tree("abime");
     write(
         &root,
@@ -489,14 +456,14 @@ fn le_programme_livre_doit_dire_le_commit_du_lisezmoi() {
     let head = String::from_utf8(head.stdout).expect("UTF-8");
     let short = &head[..12];
     let accepted = program(short, "9.8.7");
-    assert_eq!(accepted.code, Some(0), "{}", accepted.stderr);
+    assert_eq!(accepted.status.code(), Some(0), "{}", errors(&accepted));
     for (commit, version) in [
         ("0123456789ab", "9.8.7"),
         (short, "9.8.6"),
         ("inconnu", "9.8.7"),
     ] {
         let refused = program(commit, version);
-        assert_eq!(refused.code, Some(1), "{commit} {version}");
-        assert!(refused.stderr.contains(short), "{}", refused.stderr);
+        assert_eq!(refused.status.code(), Some(1), "{commit} {version}");
+        assert!(errors(&refused).contains(short), "{}", errors(&refused));
     }
 }

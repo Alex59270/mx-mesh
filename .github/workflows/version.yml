@@ -1,6 +1,5 @@
-# Paquets de `mx-node` à télécharger. Une étiquette de version, posée par le mainteneur, les fait
-# et les dépose dans un brouillon qu'il publie lui-même. Une pull request qui touche leur
-# fabrication les fait et les contrôle, sans rien déposer.
+# Paquets de `mx-node`. Une étiquette du mainteneur les dépose dans un brouillon qu'il publie
+# lui-même ; une pull request qui touche leur fabrication les contrôle, sans rien déposer.
 name: version
 on:
   push:
