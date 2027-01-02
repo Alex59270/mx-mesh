@@ -38,7 +38,6 @@ pub(super) struct RegistryLink {
     resend_from: Option<UnixMillis>,
     // Envois de `_mx` depuis le début de l'écart, comptés jusqu'à `CLOSE_SENDS`.
     sends: u8,
-
     // Attente avant le prochain envoi de `_mx` ; `None` tant qu'aucun écart ne persiste.
     wait: Option<Millis>,
     // Opérations d'envois complets de `_mx` que la file du lien n'a pas encore rendues.
@@ -167,8 +166,8 @@ impl RegistryLink {
         self.queued.push(QueuedBody::of(body));
     }
 
-    /// Vrai si l'envoi de `_mx` qui vient d'être accordé répète un renvoi du même écart : le
-    /// voisin n'a pas tout retenu à pleine vitesse.
+    /// Vrai si l'envoi de `_mx` qui vient d'être accordé répète un renvoi du même écart : l'écart
+    /// dure, et l'envoi part cadencé.
     pub(super) fn repeats_resend(&self) -> bool {
         self.sends >= 2
     }

@@ -172,3 +172,19 @@ impl RegistrySync {
         self.held
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PACED_BURST, PACED_PER_SECOND};
+    use crate::AdmissionConfig;
+
+    #[test]
+    fn the_paced_send_stays_within_what_a_class_0_node_verifies() {
+        let budget = AdmissionConfig::class_0()
+            .verif_budget
+            .expect("la classe 0 a un seau");
+
+        assert!(PACED_BURST <= budget.burst.get());
+        assert!(PACED_PER_SECOND <= budget.per_second.get());
+    }
+}
