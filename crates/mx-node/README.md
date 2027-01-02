@@ -18,8 +18,9 @@ ou lignes JSON, jusqu'à un arrêt demandé.
   rattrape la date fausse ou, nœud arrêté, mettre de côté le seul journal en gardant le fichier
   d'époque : les objets que les autres nœuds n'ont pas sont alors perdus, et les révocations
   oubliées (L-33 de `docs/LIMITES.md`).
-- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud au fichier des
-  droits d'un essai : le recréer avec le bon nombre.
+- **Cinq nœuds au plus avec `create`, en chaîne.** Aucune commande n'ajoute un nœud à un essai :
+  en créer un autre avec le bon nombre, dans un dossier neuf, et repartir de ses clés, de ses
+  droits et de journaux neufs. Des droits signés autrement s'ajoutent par un fichier (« Droits »).
 - **Au-delà d'un voisin direct, c'est lent.** Une position peut mettre jusqu'à 90 s pour traverser la
   chaîne de cinq (calculé, sans perte). Essayé en boucle locale au temps simulé, pas sur cinq
   machines.
@@ -76,9 +77,11 @@ autre programme), une ligne `ATTENTION` le dit une fois : joindre un voisin avan
 est tenue pour lue dès qu'elle est écrite : avec la sortie d'erreur vers `/dev/null`, personne ne la
 verra.
 
-**Lien sain mais rien n'arrive** : comparer les droits (`sha256sum rights.toml` sur chaque nœud), le
-théâtre et l'heure ; puis `link.key`, `key_id` et `link.neighbor`. Un refus chez le receveur reste
-invisible (#607).
+**Lien sain mais rien n'arrive** : vérifier que le receveur a l'enrôlement et le droit de l'auteur,
+par son fichier des droits ou reçus d'un voisin, sans révocation ni retrait qui les vise (des
+fichiers différents d'un nœud à l'autre sont normaux ; `mx-node rights` n'affiche que le fichier,
+pas ce que le journal a reçu), le théâtre et l'heure ; puis `link.key`, `key_id` et
+`link.neighbor`. Un refus chez le receveur reste invisible (#607).
 
 **Journal perdu** : s'il manque alors que le fichier d'époque est là (`aead_psk`), un journal neuf
 est créé, et une ligne `ATTENTION` le dit. En `external`, rien ne permet de le voir.
@@ -108,13 +111,62 @@ pas exigé. La section `[cot]` reste exigée, pour sa seule `cell`, que la ligne
 {"v":1,"op":"write","id":"p1","entity":"/t1/c1/obs/pos/a","text":"48.85,2.35"}
 ```
 
+### Les lignes (version 1)
+
+Chaque ligne, dans les deux sens, porte `"v":1`. Une demande a les champs `op` (`write`), `id`
+(1 à 64 caractères, rendu dans la réponse), `entity` (classe `obs` ou `state`), `priority` (`flash`,
+`immediate` ou `routine`, par défaut) et un seul de `text` ou `hex` (chiffres `0-9a-f`). Elle fait
+16 384 octets au plus et finit par `\n` : `\r\n`, un champ inconnu ou en double sont refusés.
+Le contenu, lui, doit tenir avec la signature dans une trame du lien. Avec `frame_bytes = 1200`,
+qu'écrit `create` : 1 100 octets passent pour une `obs` et 1 207 sont refusés (`too_large`) ; un
+`state` réécrit en accepte un peu moins (1 079 octets mesurés).
+
+| `type` en sortie | Autres champs | Dit |
+|---|---|---|
+| `ready` | `node`, `theatre`, `cell` | le nœud est lancé ; `node` est sa clé publique |
+| `written` | `id`, `durable` | écriture acceptée ici |
+| `refused` | `id`, `reason`, `message` | écriture non faite : `name`, `class`, `access`, `too_large`, `unsupported`, `clock`, `storage`, `stopping`, `internal` |
+| `error` | `line`, `id` (ou `null`), `reason`, `message` | ligne non comprise : `malformed`, `too_long`, `version` ; le nœud continue |
+| `data` | `entity`, `hlc`, `time_ms`, `text` ou `hex` ; au besoin `priority`, `author`, `replay` | valeur d'un nom ; `priority` et `author` pour une `obs` seulement |
+| `retracted` | `entity` | la valeur de ce nom est retirée (révocation) |
+| `blocked` | `entity`, `author` | écriture à refaire (`docs/INTEGRATION.md` §11) |
+| `lost` | `count` | tant de lignes abandonnées, faute de lecture |
+
+La sortie standard ne porte que ces lignes ; les messages vont sur la sortie d'erreur.
+
+### Écrire un programme
+
+[`examples/echange.py`](examples/echange.py), en Python sans paquet à installer, est le même sur
+chaque nœud. Après `create` (« Créer les clés d'un essai ») et `cargo build --release -p mx-node`,
+dans deux terminaux :
+
+```sh
+python3 crates/mx-node/examples/echange.py target/release/mx-node essai/a/node.toml
+python3 crates/mx-node/examples/echange.py target/release/mx-node essai/b/node.toml
+```
+
+- **Lire la sortie dans un fil à part.** Après 256 réponses non lues, le nœud ne lit plus l'entrée :
+  un programme qui écrit sans lire finit par se bloquer, pas le nœud.
+- **Ses propres écritures reviennent** en `data`.
+- **À la relance, tout est redonné**, une ligne par nom, avec `replay` : reconnaître une valeur déjà
+  vue par `entity` et `hlc`. Après un arrêt brutal, une `obs` non `flash` des 30 dernières secondes
+  peut manquer au journal : elle ne revient que si un voisin la rend, sans `replay`.
+- **Sans réponse avant une coupure**, refaire l'écriture sous le même nom. Pour un `state`, la
+  reprise est plus récente : elle remplace aussi ce qu'un autre nœud a écrit sous ce nom entre-temps.
+- **`blocked` ne porte pas l'`op`** : le programme ne peut pas reconnaître un avis déjà vu, que le
+  nœud redit après un redémarrage.
+- **Le journal ne se vide pas** : un nom neuf par alerte le fait grandir sans borne, sur disque et en
+  mémoire (L-35 de `docs/LIMITES.md`). Avec beaucoup de noms, le démarrage prend aussi de la
+  mémoire.
+
 Limites :
 
 - La fin de l'entrée, comme Ctrl+C et `SIGTERM`, arrête le nœud. Une sortie fermée par le programme
   aussi, mais seulement à la prochaine ligne à écrire.
 - **Garder l'entrée ouverte.** Une écriture suivie aussitôt de la fin de l'entrée, avant que le lien
   soit ouvert (environ 1 s après `ready`), ne part pas tout de suite, alerte `flash` comprise,
-  malgré `written` et `durable:true` : elle part à la relance.
+  malgré `written` et `durable:true` : elle part à la relance. De même, une alerte perdue ne repart,
+  3 s puis 8 s après (D-272), que si le nœud tourne encore.
 - À la fin de l'entrée, tout ce qui a été envoyé avant elle est fait. Au `SIGTERM` ou à Ctrl+C, les
   lignes encore dans le tube, et celle lue pendant l'arrêt, restent sans réponse : les refaire sous
   le même nom. Après une panne du stockage, les demandes prises sont refusées `storage` ; les lignes
@@ -238,7 +290,7 @@ cause, et par voisin pour un envoi en échec, avec le nombre de fois.
 
 | Ligne | Que faire |
 |---|---|
-| « écriture refusée (nom) » | comparer les droits (`sha256sum rights.toml`), le théâtre, l'heure |
+| « écriture refusée (nom) » | vérifier le droit de ce nœud sur ce nom (`mx-node rights` sur son fichier ; une révocation ou un retrait reçu d'un voisin ne s'y voit pas), le théâtre, l'heure |
 | « écriture non confirmée (nom) » | le nœud s'arrête : vérifier la place libre et les droits du dossier du journal |
 | « observations récemment écrites ici ou reçues » | panne du journal : des observations récentes, même affichées ou envoyées, peuvent y manquer ; hors celles nommées par « écriture non confirmée », les autres ne sont pas nommées |
 | « horloge suspecte » | corriger l'heure (« Heure ») |
@@ -385,17 +437,35 @@ en double, aucune opération, une opération illisible, mal signée ou refusée 
 de 1 Mio.
 
 `check` ne juge que le nœud de la configuration : un fichier sans l'enrôlement ou le droit d'un
-autre nœud est accepté, et les écritures de celui-ci sont alors refusées.
+autre nœud est accepté, et les écritures de celui-ci sont alors refusées tant que ces opérations
+ne sont pas arrivées par un voisin.
 
-Ces droits ne vont pas dans le journal : ils ne sont **pas transmis aux voisins**. Tous les nœuds
-reçoivent le même fichier.
+Au démarrage, `run` range au journal les opérations du fichier qu'il n'a pas, et le nœud les
+**transmet à ses voisins** (D-277) ; un journal déjà garni les reçoit en plus de ses données. Une
+machine neuve se fait ainsi connaître sans toucher au fichier des droits des autres : il reste à
+déclarer le lien chez son voisin et à relancer celui-ci. Les propres droits de la machine neuve
+suffisent dans son fichier : ses voisins lui transmettent ceux qu'ils ont au journal. Un fichier
+réduit ne limite donc pas ce qu'elle lit. Exception : un voisin d'une version antérieure n'a pas
+ses droits au journal, et la machine neuve ne voit alors pas ce que les autres écrivent ; lui
+donner dans ce cas un fichier complet.
+
+Une opération mise au journal **ne s'annule plus** en l'effaçant du fichier, et peut déjà être chez
+les voisins (« Exclure une machine perdue »).
 
 `create` donne à chaque nœud le droit sur `<cellule>/obs` et `<cellule>/state`. Un fichier de
-droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Le même
-fichier est à donner à tous les nœuds : un voisin dont le fichier n'a pas ce droit écarte le
-`state` reçu sans le dire.
+droits déjà créé n'est pas modifié : il n'a pas le second, et un `state` y est refusé. Un voisin
+qui n'a pas encore reçu ce droit, ni par son fichier ni par le réseau, écarte le `state` reçu sans
+le dire.
 
 ## Exclure une machine perdue
+
+Retirer une machine, ou une ligne, d'un fichier des droits **n'écarte pas** cette machine et ne
+retire **aucun droit** : les nœuds les gardent au journal et se les transmettent.
+
+En venant d'une version antérieure, avant la mise à jour, révoquer toute machine qu'on avait écartée
+en l'omettant seulement du fichier. Signer la révocation avec une copie des droits où elle figure
+encore (sans son enrôlement, `revoke` refuse de signer), puis, sous l'ancienne version, ajouter les
+lignes au fichier des droits de chaque nœud et le relancer.
 
 À faire hors des nœuds, là où est la clé d'administration, avec une copie du fichier des droits.
 La date est la dernière dont les écritures de la machine restent acceptées : prendre celle du
@@ -413,20 +483,34 @@ dans le registre des droits. **Lire l'effet**, puis relancer la même commande a
 Si la machine n'est pas exclue, ou si la date demandée n'est pas retenue, donner `exclusion.toml` à
 un autre administrateur, qui lance la même commande avec sa clé, la même clé visée et exactement la
 même date. `--sign` réécrit `exclusion.toml` en entier : ses commentaires sont perdus, et un
-`exclusion.toml.new` déjà présent est remplacé.
+`exclusion.toml.new` déjà présent est remplacé. Quand une seule signature ne suffit pas :
+`docs/INTEGRATION.md` §11, « Qui signe ».
 
-Une fois la machine exclue à la date demandée, ajouter les lignes `operations` de `exclusion.toml` à
-celles du fichier des droits de **chaque** nœud, puis relancer chaque nœud : un nœud en marche ne
-lit pas le fichier. Compléter d'abord la copie des droits donnée à `revoke` avec ces lignes, et
-lancer toute exclusion suivante avec cette copie complétée : sans elles, la commande ne voit pas les
-exclusions précédentes et peut annoncer une exclusion qui ne tiendra pas.
+Une fois la machine exclue à la date demandée :
+
+1. compléter d'abord la copie des droits donnée à `revoke` avec les lignes `operations` de
+   `exclusion.toml`, et lancer toute exclusion suivante avec cette copie complétée : sans elles, la
+   commande ne voit pas les exclusions précédentes et peut annoncer une exclusion qui ne tiendra
+   pas ;
+2. ajouter ces lignes au fichier des droits d'**un seul** nœud en service, puis relancer ce nœud :
+   un nœud en marche ne lit pas le fichier. Il les range au journal et les transmet aux autres, qui
+   n'ont ni à être relancés ni à changer de fichier (D-277). Si la machine exclue reliait seule deux
+   parties du réseau, comme au milieu d'une chaîne, faire de même sur un nœud de chaque côté.
+
+Un nœud coupé des autres ne l'apprend qu'à son retour. Un fichier resté sans ces lignes sur un autre
+nœud ne défait pas l'exclusion. `mx-node` n'affiche pas les exclusions reçues : dans le doute sur un
+nœud, lui ajouter aussi les lignes et le relancer.
+
+Pour retirer un seul droit sans exclure la machine : un **retrait** signé
+(`mx_registry::acl_retraction`), qu'aucune commande de `mx-node` ne signe encore, ajouté et transmis
+de la même façon. Révocation et retrait sont **définitifs** : un octroi plus récent ne rétablit pas
+un droit retiré pour le même couple clé et préfixe.
 
 Ce que l'exclusion ne fait pas :
 
 - la machine **reçoit toujours** tant que son lien et la clé partagée ne changent pas ;
 - qui détient sa clé peut dater ses écritures d'avant l'exclusion ;
-- elle se présente comme une « révocation garantie hors partition simultanée » : un nœud coupé des
-  autres ne l'applique qu'après l'avoir reçue, ou après relance avec les lignes.
+- elle se présente comme une « révocation garantie hors partition simultanée ».
 
 ## Configuration
 

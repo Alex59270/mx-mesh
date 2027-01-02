@@ -35,5 +35,5 @@ RUN tar -xzf /tmp/taky.tar.gz -C /tmp \
 RUN useradd --uid 10001 --create-home mx \
     && install -d -o mx -m 0700 /vol /vol/serveur /vol/a /vol/b /vol/c /vol/d /vol/e \
         /vol/srv-a /vol/srv-b /vol/srv-c /vol/srv-d /vol/srv-e
-COPY demo/preparer.sh demo/temoin.py /demo/
+COPY demo/preparer.sh demo/temoin.py demo/passerelle.py /demo/
 USER mx

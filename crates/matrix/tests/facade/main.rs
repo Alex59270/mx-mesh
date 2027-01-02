@@ -18,5 +18,6 @@ mod rafale;
 mod restart;
 mod retrait;
 mod session;
+mod session_bout_en_bout;
 mod shutdown;
 mod tour;

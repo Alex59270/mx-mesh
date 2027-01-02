@@ -1069,7 +1069,8 @@ fn a_rejected_write_and_a_failed_send_are_shown() {
     assert_eq!(rejected.len(), 1, "{report}");
     assert!(
         rejected[0].ends_with(
-            " ; comparer le fichier des droits des nœuds (`sha256sum`), le théâtre et l'heure"
+            " ; vérifier le droit de ce nœud (son fichier des droits, et une révocation ou un retrait \
+             reçu d'un voisin), le théâtre et l'heure"
         ),
         "{report}"
     );
