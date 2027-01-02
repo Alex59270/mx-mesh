@@ -132,12 +132,7 @@ pub fn create_chain(
 ) -> Result<&'static [&'static str], CreateError> {
     refuse_occupied(directory)?;
     EntityArea::new(theatre, cell)?;
-    let mut seed = || {
-        entropy().map_err(|error| match error.kind() {
-            io::ErrorKind::Unsupported => CreateError::Unsupported,
-            kind => CreateError::Entropy { kind },
-        })
-    };
+    let mut seed = || entropy().map_err(|error| unread(&error));
     let admin_seed = seed()?;
     let names = NAMES.get(..length.0).unwrap_or(&NAMES);
     let seeds = names
@@ -194,14 +189,21 @@ pub fn create_chain(
     Ok(names)
 }
 
-fn unwritten(path: &Path, error: &io::Error) -> CreateError {
+pub(crate) fn unread(error: &io::Error) -> CreateError {
+    match error.kind() {
+        io::ErrorKind::Unsupported => CreateError::Unsupported,
+        kind => CreateError::Entropy { kind },
+    }
+}
+
+pub(crate) fn unwritten(path: &Path, error: &io::Error) -> CreateError {
     CreateError::Write {
         path: path.to_owned(),
         kind: error.kind(),
     }
 }
 
-fn refuse_occupied(directory: &Path) -> Result<(), CreateError> {
+pub(crate) fn refuse_occupied(directory: &Path) -> Result<(), CreateError> {
     match std::fs::read_dir(directory) {
         Ok(mut entries) => match entries.next() {
             Some(_) => Err(CreateError::NotEmpty {

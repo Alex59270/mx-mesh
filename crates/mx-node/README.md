@@ -1,9 +1,9 @@
 # mx-node
 
 Programme d'un nœud mx relié à un serveur TAK ou, en mode texte, à un programme. Il lit un fichier
-de configuration, le juge avec les clés et les droits qu'il désigne, crée les fichiers d'un essai de
-deux à cinq nœuds en chaîne et, sous Linux, lance le nœud : un lien par voisin, journal, serveur TAK
-ou lignes JSON, jusqu'à un arrêt demandé.
+de configuration, le juge avec les clés et les droits qu'il désigne, crée la clé d'une machine ou les
+fichiers d'un essai de deux à cinq nœuds en chaîne et, sous Linux, lance le nœud : un lien par
+voisin, journal, serveur TAK ou lignes JSON, jusqu'à un arrêt demandé.
 
 ## Limites, à lire avant de s'en servir
 
@@ -331,6 +331,7 @@ dit donc pas que le nœud a de quoi continuer.
 
 ```text
 mx-node create <dossier> <théâtre> <cellule> [nombre]  crée un essai de 2 à 5 nœuds en chaîne
+mx-node init <dossier>                         crée la clé de cette machine, qui n'en sort pas
 mx-node rights <fichier des droits>            affiche les droits en clair
 mx-node check <configuration>                  juge la configuration, sans rien connecter
 mx-node check <configuration> --json           de même, comme `run --json` la jugera
@@ -390,6 +391,25 @@ Copier chaque dossier en gardant les droits d'accès (`scp -rp`, `rsync -a`), si
 La clé d'administration signe les droits : qui la détient peut tout ouvrir. Aucun nœud ne la lit ;
 la ranger ailleurs, hors ligne.
 
+## Créer la clé d'une machine
+
+Sous Linux ou un autre Unix (ailleurs, la commande refuse), sur la machine qui emploiera la clé :
+
+```sh
+mx-node init machine
+```
+
+```text
+machine/identity.key  la clé secrète : elle ne quitte pas la machine
+machine/identity.pub  la clé publique, à copier : 64 chiffres hexadécimaux et une fin de ligne
+```
+
+La commande affiche la clé publique entière. Après la copie d'`identity.pub`, comparer la clé
+entière sur les deux écrans : un fichier remplacé en route se voit ainsi. Le dossier doit être vide
+ou absent : rien n'est écrasé. Si la commande échoue en écrivant, recommencer dans un dossier neuf.
+
+`init` n'écrit ni configuration, ni droits, ni clé partagée.
+
 ## Les fichiers
 
 Les clés ne doivent être lisibles que par leur propriétaire (mode 0600 ou 0400) : sous Unix, une
@@ -415,6 +435,7 @@ sont pas contrôlés.
 | Fichier | Format |
 |---|---|
 | `identity.key` | 32 octets bruts : la graine Ed25519 du nœud |
+| `identity.pub` | écrit par `init` : la clé publique, 64 chiffres hexadécimaux et une fin de ligne |
 | `anchor.key` | 32 octets bruts : la graine Ed25519 d'administration |
 | `link.key` | 32 octets bruts : la clé partagée des liens |
 | `link.epoch` | une ligne, `mx-epoch 1 <n> <contrôle>` et une fin de ligne (ci-dessous) |
