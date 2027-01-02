@@ -31,8 +31,19 @@ pertes, 1 et 4 voisins, graines 101 à 110 (240 passes par cas). Registre de 32 
 | nœud neuf, 50 et 200 | 67/240 | 240/240 | 320 s | 760 s | 1 120 s |
 | nœud neuf, 32 | 20/60 | 60/60 | 220 s | 310 s | 310 s |
 
-La médiane d'une révocation manquante tient au nombre de voisins : environ 1,3 s avec un seul,
-130 s avec quatre.
+La révocation manquante de 50 et 200 opérations, par cas (mêmes passes, 60 par ligne) : 94 passes
+sur 240 en moins de 10 s. Les cas lents attendent un renvoi ; le nombre de voisins, la taille du
+registre et le débit comptent.
+
+| voisins | opérations | médiane | 9e décile | pire | reçue en moins de 10 s |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 50 | 0,4 s | 280 s | 310 s | 49/60 |
+| 1 | 200 | 160 s | 280 s | 430 s | 28/60 |
+| 4 | 50 | 130 s | 130 s | 250 s | 11/60 |
+| 4 | 200 | 150 s | 150 s | 270 s | 6/60 |
+
+Avec un seul voisin et 200 opérations, le débit sépare les passes : 20/20 en moins de 10 s à
+50 kbit/s (médiane 2,7 s), 4/20 à 250 kbit/s et à 1 Mbit/s (médiane 280 s).
 
 Une alerte `Flash` écrite pendant un envoi n'attend pas sa fin (simulé) : au plus 1,2 s pendant
 l'amorçage à pleine vitesse, et 100 ms pendant un envoi cadencé (`registry_class0`, 6 alertes,
