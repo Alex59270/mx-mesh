@@ -70,7 +70,8 @@ pub enum LinkError {
 struct Udp {
     udp: UdpTransport,
     /// Lectures arrêtées à [`MAX_READS_PER_POLL`] datagrammes écartés : le lien UDP ne le dit pas,
-    /// ses compteurs si.
+    /// ses compteurs si. Des erreurs de réception sans fin en sont : `more_to_read` reste alors
+    /// vrai et l'hôte tourne sans pause.
     stops: u64,
 }
 

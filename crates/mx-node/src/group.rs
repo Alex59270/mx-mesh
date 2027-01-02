@@ -20,9 +20,9 @@ const IDLE_READS_PER_POLL: usize = 4;
 #[derive(Debug)]
 pub(crate) struct Group<T> {
     links: Vec<(NodeId, T)>,
-    /// Lectures sans trame de chaque lien depuis le dernier `poll`, au même rang. Vide avant le
-    /// premier.
-    idle: Vec<usize>,
+    /// Lectures sans trame de chaque lien depuis le dernier `poll`, au même rang. `None` avant le
+    /// premier : la borne ne vaut pas encore.
+    idle: Option<Vec<usize>>,
     /// Rang du prochain lien lu.
     next: usize,
     /// Rang du prochain lien dont l'événement est retiré.
@@ -36,7 +36,7 @@ pub(crate) struct Group<T> {
 impl<T> Group<T> {
     pub(crate) fn new(links: Vec<(NodeId, T)>) -> Self {
         Self {
-            idle: Vec::new(),
+            idle: None,
             links,
             next: 0,
             next_event: 0,
@@ -88,7 +88,7 @@ impl<T: SessionTransport> Transport for Group<T> {
             let Some((_, link)) = self.links.get_mut(rank) else {
                 continue;
             };
-            let idle = self.idle.get_mut(rank);
+            let idle = self.idle.as_mut().and_then(|idle| idle.get_mut(rank));
             if idle
                 .as_ref()
                 .is_some_and(|idle| **idle >= IDLE_READS_PER_POLL)
@@ -117,8 +117,9 @@ impl<T: SessionTransport> SessionTransport for Group<T> {
     }
 
     fn poll(&mut self, now: Millis) -> Result<(), T::Error> {
-        self.idle.clear();
-        self.idle.resize(self.links.len(), 0);
+        let idle = self.idle.get_or_insert_with(Vec::new);
+        idle.clear();
+        idle.resize(self.links.len(), 0);
         // Pas de `?` : la panne d'un lien n'arrête pas les suivants.
         let mut first = Ok(());
         for (_, link) in &mut self.links {

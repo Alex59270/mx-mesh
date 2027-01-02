@@ -377,6 +377,7 @@ fn an_empty_link_and_a_link_that_gives_frames_are_never_skipped() {
         ..Mem::default()
     };
     let mut group = group(busy, Mem::default(), Mem::default());
+    group.poll(Millis(0)).expect("poll");
     let reads = reads_over(&mut group, 40);
     assert!(reads.iter().all(|&count| count >= 13), "{reads:?}");
 }
