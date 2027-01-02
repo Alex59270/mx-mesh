@@ -1,4 +1,4 @@
-//! `paquet.sh`, `verifier-paquet.sh` et `verifier-glibc.sh`, lancés dans des arbres jetables.
+//! Les scripts du paquet, lancés dans des dépôts jetables.
 //! Les archives refusées sont écrites ici octet par octet : `tar` ne fabrique pas partout un lien
 //! ou un chemin sortant.
 
@@ -8,10 +8,15 @@ use std::process::Command;
 
 const TARGET: &str = "x86_64-unknown-linux-gnu";
 const NAME: &str = "mx-node-9.8.7-x86_64-unknown-linux-gnu";
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+/// Un SHA qui n'est celui d'aucun commit des dépôts jetables.
+const ELSEWHERE: &str = "0123456789abcdef0123456789abcdef01234567";
 
 const FAKE_OBJDUMP: &str = r#"#!/usr/bin/env sh
 cat "$2"
+"#;
+
+const FAKE_DOCKER: &str = r#"#!/usr/bin/env sh
+echo "$*" >> etat/appels
 "#;
 
 struct Outcome {
@@ -27,12 +32,18 @@ fn write(dir: &Path, path: &str, content: impl AsRef<[u8]>) {
 }
 
 /// Arbre qui contient les scripts, la version 9.8.7, un faux programme et de faux textes.
-fn tree(name: &str) -> PathBuf {
+fn files(name: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("paquet-{name}"));
     if root.exists() {
         fs::remove_dir_all(&root).expect("nettoyage");
     }
-    for script in ["paquet.sh", "verifier-paquet.sh", "verifier-glibc.sh"] {
+    for script in [
+        "commit-des-sources.sh",
+        "compiler-paquet.sh",
+        "paquet.sh",
+        "verifier-paquet.sh",
+        "verifier-glibc.sh",
+    ] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../scripts")
             .join(script);
@@ -48,7 +59,26 @@ fn tree(name: &str) -> PathBuf {
     write(&root, "tiers.txt", "licences des tiers\n");
     write(&root, "mx-node", "programme\n");
     write(&root, "bin/objdump", FAKE_OBJDUMP);
+    write(&root, "bin/docker", FAKE_DOCKER);
+    write(&root, ".gitignore", "/etat/\n/un/\n/deux/\n");
+    write(&root, "etat/appels", "");
+    succeed(&root, "chmod +x bin/*");
     root
+}
+
+/// Le même arbre, enregistré dans un dépôt git propre.
+fn tree(name: &str) -> PathBuf {
+    let root = files(name);
+    succeed(
+        &root,
+        "git init -q && git add -A && GIT_COMMITTER_DATE='1600000000 +0000' \
+         git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q -m base",
+    );
+    root
+}
+
+fn head(root: &Path) -> String {
+    succeed(root, "git rev-parse HEAD").trim().to_owned()
 }
 
 fn bash(root: &Path, command: &str, args: &[&str]) -> Outcome {
@@ -56,7 +86,9 @@ fn bash(root: &Path, command: &str, args: &[&str]) -> Outcome {
         .current_dir(root)
         // Sous Windows, un `PATH` donné fait chercher `bash` dans `PATH`, donc pas celui de WSL.
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("MX_COMMIT", COMMIT)
+        .env_remove("MX_COMMIT")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .env("SOURCE_DATE_EPOCH", "1700000000")
         .arg("-c")
         .arg(command)
@@ -93,6 +125,7 @@ struct Entry {
     mode: u32,
     kind: u8,
     link: &'static str,
+    owner: (u32, u32),
     data: Vec<u8>,
 }
 
@@ -102,6 +135,7 @@ fn file(name: &str, mode: u32, data: &str) -> Entry {
         mode,
         kind: b'0',
         link: "",
+        owner: (0, 0),
         data: data.as_bytes().to_vec(),
     }
 }
@@ -109,7 +143,7 @@ fn file(name: &str, mode: u32, data: &str) -> Entry {
 /// Les quatre fichiers d'un paquet conforme.
 fn conforming() -> Vec<Entry> {
     vec![
-        file("LICENSE", 0o644, "licence\n"),
+        file("LICENSE", 0o644, "licence du depot\n"),
         file("LICENCES-TIERS.txt", 0o644, "tiers\n"),
         file("LISEZMOI", 0o644, "notice\n"),
         file("mx-node", 0o755, "programme\n"),
@@ -121,8 +155,8 @@ fn header(entry: &Entry) -> [u8; 512] {
     let mut put = |at: usize, bytes: &[u8]| block[at..at + bytes.len()].copy_from_slice(bytes);
     put(0, entry.name.as_bytes());
     put(100, format!("{:07o}", entry.mode).as_bytes());
-    put(108, b"0000000");
-    put(116, b"0000000");
+    put(108, format!("{:07o}", entry.owner.0).as_bytes());
+    put(116, format!("{:07o}", entry.owner.1).as_bytes());
     put(124, format!("{:011o}", entry.data.len()).as_bytes());
     put(136, b"00000000000");
     put(148, b"        ");
@@ -135,6 +169,11 @@ fn header(entry: &Entry) -> [u8; 512] {
 }
 
 fn archive(root: &Path, entries: &[Entry]) -> String {
+    compressed(root, tar(entries))
+}
+
+/// Les entrées puis la fin d'archive annoncée.
+fn tar(entries: &[Entry]) -> Vec<u8> {
     let mut tar = Vec::new();
     for entry in entries {
         tar.extend_from_slice(&header(entry));
@@ -142,6 +181,10 @@ fn archive(root: &Path, entries: &[Entry]) -> String {
         tar.resize(tar.len().next_multiple_of(512), 0);
     }
     tar.resize(tar.len() + 1024, 0);
+    tar
+}
+
+fn compressed(root: &Path, tar: Vec<u8>) -> String {
     write(root, "essai.tar", tar);
     succeed(root, "gzip -n -f essai.tar");
     "essai.tar.gz".to_owned()
@@ -192,11 +235,13 @@ fn le_paquet_contient_exactement_les_quatre_fichiers_avec_leurs_modes() {
     assert_eq!(extract("LICENSE"), "licence du depot\n");
     assert_eq!(extract("LICENCES-TIERS.txt"), "licences des tiers\n");
     let readme = extract("LISEZMOI");
+    let commit = head(&root);
     for wanted in [
         "9.8.7",
-        COMMIT,
+        &commit,
+        "\n  ./mx-node create essai t1 c1\n  ./mx-node check essai/a/node.toml\n  ./mx-node run essai/a/node.toml\n",
         "version d'essai",
-        &format!("https://github.com/Alex59270/mx-mesh/tree/{COMMIT}/crates/mx-node"),
+        &format!("https://github.com/Alex59270/mx-mesh/tree/{commit}/crates/mx-node"),
     ] {
         assert!(readme.contains(wanted), "{wanted} : {readme}");
     }
@@ -204,19 +249,127 @@ fn le_paquet_contient_exactement_les_quatre_fichiers_avec_leurs_modes() {
     assert_eq!(outcome.code, Some(0), "{}", outcome.stderr);
 }
 
+/// La date de chaque entrée, en UTC.
+fn dates(root: &Path, path: &str) -> Vec<String> {
+    succeed(root, &format!("tar --utc --full-time -tvzf {path}"))
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            format!("{} {}", words[3], words[4])
+        })
+        .collect()
+}
+
 #[test]
-fn un_commit_qui_n_est_pas_hexadecimal_est_dit_inconnu() {
-    let root = tree("commit");
+fn la_date_inscrite_est_celle_demandee_sinon_celle_du_commit() {
+    let root = tree("date");
+    let path = package(&root, "un");
+    assert_eq!(dates(&root, &path), ["2023-11-14 22:13:20"; 4]);
     succeed(
         &root,
-        &format!("MX_COMMIT=pas-un-commit sh scripts/paquet.sh mx-node {TARGET} tiers.txt out"),
+        &format!("unset SOURCE_DATE_EPOCH; sh scripts/paquet.sh mx-node {TARGET} tiers.txt deux"),
     );
+    let path = format!("deux/{NAME}.tar.gz");
+    assert_eq!(dates(&root, &path), ["2020-09-13 12:26:40"; 4]);
+}
+
+const PACKAGE: &str = "sh scripts/paquet.sh mx-node x86_64-unknown-linux-gnu tiers.txt out";
+const COMPILE: &str = r#"PATH="$PWD/bin:$PATH" sh scripts/compiler-paquet.sh out"#;
+
+/// Les deux scripts refusent, nomment `named`, ne compilent et n'écrivent rien.
+#[track_caller]
+fn sources_refused(root: &Path, prefix: &str, named: &str) {
+    for command in [PACKAGE, COMPILE] {
+        let outcome = bash(root, &format!("{prefix}{command}"), &[]);
+        assert_eq!(outcome.code, Some(1), "{command} : {}", outcome.stdout);
+        assert!(
+            outcome.stderr.contains(named),
+            "{named} : {}",
+            outcome.stderr
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("etat/appels")).expect("appels"),
+        ""
+    );
+    assert!(!root.join(format!("out/{NAME}.tar.gz")).exists());
+}
+
+#[test]
+fn un_fichier_suivi_modifie_fait_refuser() {
+    let root = tree("modifie");
+    write(
+        &root,
+        "Cargo.toml",
+        "[workspace.package]\nversion = \"9.8.7\"\n",
+    );
+    sources_refused(&root, "", "Cargo.toml");
+}
+
+#[test]
+fn un_fichier_non_suivi_fait_refuser() {
+    let root = tree("non-suivi");
+    // Un réglage de l'utilisateur ne doit pas le cacher.
+    succeed(&root, "git config status.showUntrackedFiles no");
+    write(&root, ".cargo/config.toml", "[build]\n");
+    sources_refused(&root, "", ".cargo/config.toml");
+}
+
+#[test]
+fn un_mx_commit_qui_n_est_pas_head_fait_refuser() {
+    let root = tree("autre-commit");
+    for commit in [ELSEWHERE, "pas-un-commit", &head(&root)[..12]] {
+        sources_refused(&root, &format!("MX_COMMIT={commit} "), commit);
+    }
+    let own = format!("MX_COMMIT={} ", head(&root));
+    succeed(&root, &format!("{own}{PACKAGE}"));
+}
+
+#[test]
+fn un_dossier_de_sortie_dans_le_depot_ne_fait_pas_refuser() {
+    let root = tree("sortie-interne");
+    let commit = head(&root);
+    // Ce que la compilation et `xtask licences` y déposent, non suivi.
+    write(&root, "out/mx-node", "programme\n");
+    write(&root, "out/tiers.txt", "licences\n");
+    for _ in 0..2 {
+        succeed(
+            &root,
+            &format!("sh scripts/paquet.sh out/mx-node {TARGET} out/tiers.txt out"),
+        );
+    }
+    fs::remove_file(root.join("out/tiers.txt")).expect("retrait");
+    succeed(&root, COMPILE);
+    let calls = fs::read_to_string(root.join("etat/appels")).expect("appels");
+    assert!(calls.contains(&format!("MX_COMMIT={commit}")), "{calls}");
+    // Seuls les fichiers des scripts sont admis, pas le dossier.
+    write(&root, "out/autre.rs", "x\n");
+    let outcome = bash(&root, COMPILE, &[]);
+    assert_eq!(outcome.code, Some(1), "{}", outcome.stdout);
+    assert!(
+        outcome.stderr.contains("out/autre.rs"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+#[test]
+fn hors_d_un_depot_la_compilation_refuse_et_le_paquet_dit_inconnu() {
+    let root = files("hors-depot");
+    let outcome = bash(&root, COMPILE, &[]);
+    assert_eq!(outcome.code, Some(1), "{}", outcome.stdout);
+    assert!(outcome.stderr.contains("git"), "{}", outcome.stderr);
+    assert_eq!(
+        fs::read_to_string(root.join("etat/appels")).expect("appels"),
+        ""
+    );
+    succeed(&root, &format!("MX_COMMIT={ELSEWHERE} {PACKAGE}"));
     let readme = succeed(
         &root,
         &format!("tar -xOzf out/{NAME}.tar.gz {NAME}/LISEZMOI"),
     );
     assert!(readme.contains("Commit : inconnu"), "{readme}");
-    assert!(!readme.contains("pas-un-commit"), "{readme}");
+    assert!(!readme.contains(ELSEWHERE), "{readme}");
 }
 
 #[test]
@@ -347,6 +500,39 @@ fn un_mode_inattendu_est_refuse() {
         let name = entries[index].name.clone();
         refused(&root, &entries, &name);
     }
+}
+
+#[test]
+fn un_proprietaire_autre_que_root_est_refuse() {
+    let root = tree("proprietaire");
+    for owner in [(1000, 0), (0, 1000)] {
+        let mut entries = conforming();
+        entries[2].owner = owner;
+        refused(&root, &entries, "LISEZMOI");
+    }
+}
+
+#[test]
+fn ce_qui_suit_la_fin_annoncee_est_lu() {
+    let root = tree("suite");
+    let mut bytes = tar(&conforming());
+    bytes.extend(tar(&[file("identity.key", 0o644, "x\n")]));
+    let path = compressed(&root, bytes);
+    let outcome = verify(&root, &[&path]);
+    assert_eq!(outcome.code, Some(1), "{}", outcome.stdout);
+    assert!(
+        outcome.stderr.contains("identity.key"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+#[test]
+fn une_licence_autre_que_celle_du_depot_est_refusee() {
+    let root = tree("licence");
+    let mut entries = conforming();
+    entries[0].data = b"autre licence\n".to_vec();
+    refused(&root, &entries, "LICENSE");
 }
 
 #[test]

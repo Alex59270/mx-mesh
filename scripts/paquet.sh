@@ -2,8 +2,8 @@
 # Paquet à télécharger de `mx-node`, puis `SHA256SUMS` de tous les paquets du dossier de sortie.
 # Le programme est pris tel quel (voir `compiler-paquet.sh`) ; le fichier des licences des tiers
 # vient de `cargo run -p xtask -- licences`.
-# Version : `Cargo.toml`. Commit : `MX_COMMIT`, sinon le `HEAD` de git. Dates : `SOURCE_DATE_EPOCH`,
-# sinon celle de ce commit. Demande GNU tar.
+# Version : `Cargo.toml`. Commit : `HEAD`, voir `commit-des-sources.sh` pour les refus ; hors d'un
+# dépôt git, « inconnu ». Dates : `SOURCE_DATE_EPOCH`, sinon celle du commit. Demande GNU tar.
 # Usage : sh scripts/paquet.sh <programme> <cible> <licences> <dossier de sortie>
 set -eu
 
@@ -26,15 +26,16 @@ done
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version *= *"\([0-9A-Za-z.+-]*\)".*/\1/p' "$root/Cargo.toml")
 [ -n "$version" ] || { echo "paquet : version absente de Cargo.toml" >&2; exit 1; }
-commit=${MX_COMMIT:-$(git -C "$root" rev-parse HEAD 2>/dev/null || true)}
-page=https://github.com/Alex59270/mx-mesh/tree/$commit/crates/mx-node
-case "$commit" in
-    "" | *[!0-9a-f]*)
-        commit=inconnu
-        page=https://github.com/Alex59270/mx-mesh/tree/main/crates/mx-node
-        ;;
-esac
-epoch=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct 2>/dev/null || echo 0)}
+commit=$(sh "$root/scripts/commit-des-sources.sh" "$program" "$licences" \
+    "$out/mx-node" "$out"/mx-node-*.tar.gz "$out/SHA256SUMS")
+if [ -n "$commit" ]; then
+    epoch=${SOURCE_DATE_EPOCH:-$(git -C "$root" log -1 --format=%ct)}
+    page=https://github.com/Alex59270/mx-mesh/tree/$commit/crates/mx-node
+else
+    epoch=${SOURCE_DATE_EPOCH:-0}
+    commit=inconnu
+    page=https://github.com/Alex59270/mx-mesh/tree/main/crates/mx-node
+fi
 
 name=mx-node-$version-$target
 staging=$(mktemp -d)
@@ -51,6 +52,12 @@ Ceci est une version d'essai. Ne pas compter sur elle pour l'urgence. Un journal
 version d'essai peut ne pas être relu par une version suivante.
 
 Linux seulement : Ubuntu 22.04, Debian 12 ou plus récent. Pas essayé sur Raspberry Pi.
+
+Premiers pas, sur une seule machine :
+
+  ./mx-node create essai t1 c1
+  ./mx-node check essai/a/node.toml
+  ./mx-node run essai/a/node.toml
 
 Mode d'emploi et limites, à lire avant de s'en servir :
 $page
