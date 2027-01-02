@@ -1,0 +1,103 @@
+# Paquets de `mx-node` à télécharger. Une étiquette de version, posée par le mainteneur, les fait
+# et les dépose dans un brouillon qu'il publie lui-même. Une pull request qui touche leur
+# fabrication les fait et les contrôle, sans rien déposer.
+name: version
+on:
+  push:
+    tags: ['v[0-9]*']
+  pull_request:
+    paths:
+      - .github/workflows/version.yml
+      - scripts/compiler-paquet.sh
+      - scripts/commit-des-sources.sh
+      - scripts/version-du-depot.sh
+      - scripts/paquet.sh
+      - scripts/verifier-paquet.sh
+      - scripts/verifier-version.sh
+      - scripts/verifier-etiquette.sh
+      - scripts/verifier-glibc.sh
+      - scripts/essayer-linux.sh
+      - scripts/brouillon-version.sh
+      - xtask/src/licences.rs
+permissions:
+  contents: read
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  paquet:
+    name: paquet (${{ matrix.target }})
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          # Une vraie machine ARM 64 bits : ni compilation croisée, ni émulateur.
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: sh scripts/verifier-etiquette.sh "$GITHUB_REF_NAME"
+      # Compilation et paquet refusent alors tout autre commit que celui-ci.
+      - run: echo "MX_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - run: sh scripts/compiler-paquet.sh "$RUNNER_TEMP/compile"
+      - name: paquet et contrôles
+        run: |
+          grep -q "lie sur $TARGET\.\$" "$RUNNER_TEMP/compile/LICENCES-TIERS.txt"
+          paquet=$(sh scripts/paquet.sh "$RUNNER_TEMP/compile/mx-node" "$TARGET" \
+              "$RUNNER_TEMP/compile/LICENCES-TIERS.txt" "$RUNNER_TEMP/paquet")
+          sh scripts/verifier-paquet.sh "$paquet" /compilation /usr/local/cargo
+          sh scripts/verifier-version.sh "$paquet"
+          (cd "$RUNNER_TEMP/paquet" && sha256sum -c SHA256SUMS)
+          mkdir "$RUNNER_TEMP/livre"
+          tar -xzf "$paquet" -C "$RUNNER_TEMP/livre" --strip-components=1
+      - run: sh scripts/verifier-glibc.sh "$RUNNER_TEMP/livre/mx-node"
+      - run: sh scripts/essayer-linux.sh "$RUNNER_TEMP/livre/mx-node"
+      - name: ce que cette machine a exercé
+        run: |
+          getconf PAGESIZE
+          grep -m1 -E '^(model name|CPU part)' /proc/cpuinfo
+          grep -m1 -E '^(flags|Features)' /proc/cpuinfo
+      # Sur un dépôt public, ce fichier se télécharge par toute personne connectée.
+      - if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paquet-${{ matrix.target }}
+          path: ${{ runner.temp }}/paquet
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  brouillon:
+    needs: paquet
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/brouillon-version.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquet-x86_64-unknown-linux-gnu
+          path: paquets/x86_64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquet-aarch64-unknown-linux-gnu
+          path: paquets/aarch64
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: sh scripts/brouillon-version.sh "$GITHUB_REF_NAME" paquets

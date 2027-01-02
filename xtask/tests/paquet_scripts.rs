@@ -43,6 +43,7 @@ fn files(name: &str) -> PathBuf {
         "paquet.sh",
         "verifier-paquet.sh",
         "verifier-glibc.sh",
+        "version-du-depot.sh",
     ] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../scripts")
@@ -596,4 +597,23 @@ fn le_plancher_de_glibc_est_2_35() {
     }
     let none = glibc(&root, "aucun symbole\n");
     assert_eq!(none.code, Some(1), "{}", none.stdout);
+}
+
+/// La bibliothèque standard liée est celle de l'image : sa licence doit venir de là.
+#[test]
+fn les_licences_sont_ecrites_dans_l_image_de_compilation() {
+    let root = tree("licences-image");
+    succeed(&root, COMPILE);
+    let calls = fs::read_to_string(root.join("etat/appels")).expect("appels");
+    assert!(
+        calls.contains("cargo run --locked -p xtask -- licences --target"),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("--out /sortie/LICENCES-TIERS.txt"),
+        "{calls}"
+    );
+    // Relancer avec ce fichier dans un dossier de sortie du dépôt ne fait pas refuser.
+    write(&root, "out/LICENCES-TIERS.txt", "licences\n");
+    succeed(&root, COMPILE);
 }

@@ -3,6 +3,8 @@
 # « bookworm » (glibc 2.36) : le programme démarre ainsi sur Ubuntu 22.04 et après, ce que
 # `verifier-glibc.sh` contrôle. Les chemins des sources et du registre sont remplacés dans le
 # programme. Demande Docker.
+# Écrit aussi `LICENCES-TIERS.txt` (`xtask licences`), depuis la même image : la bibliothèque
+# standard dont il recopie les licences est celle qui est liée au programme.
 # Commit : `HEAD`, voir `commit-des-sources.sh` pour les refus ; hors d'un dépôt git, refus.
 # `MX_CONTENEUR` nomme le conteneur, `MX_CIBLE_DOCKER` un dossier qui garde la compilation d'un
 # lancement à l'autre ; dans le dépôt, le mettre sous `target/`.
@@ -16,7 +18,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 commit=$(sh "$root/scripts/commit-des-sources.sh" \
-    "$out/mx-node" "$out"/mx-node-*.tar.gz "$out/SHA256SUMS")
+    "$out/mx-node" "$out/LICENCES-TIERS.txt" "$out"/mx-node-*.tar.gz "$out/SHA256SUMS")
 [ -n "$commit" ] || { echo "compilation : $root n'est pas un dépôt git" >&2; exit 1; }
 cache=${MX_CIBLE_DOCKER:-}
 [ -z "$cache" ] || mkdir -p "$cache"
@@ -32,8 +34,16 @@ docker run --rm --name "${MX_CONTENEUR:-mx-paquet-$$}" \
     -w /compilation "$image" sh -ceu '
         # Le conteneur écrit en `root` : rendre les fichiers, même après un échec.
         mkdir -p /cible
-        trap "chown -R $PROPRIETAIRE /cible; [ ! -e /sortie/mx-node ] || chown $PROPRIETAIRE /sortie/mx-node" EXIT
+        rendre() {
+            chown -R "$PROPRIETAIRE" /cible
+            for fichier in /sortie/mx-node /sortie/LICENCES-TIERS.txt; do
+                [ ! -e "$fichier" ] || chown "$PROPRIETAIRE" "$fichier"
+            done
+        }
+        trap rendre EXIT
         cargo build --locked --release -p mx-node
         install -m 0755 /cible/release/mx-node /sortie/mx-node
+        cible=$(rustc -vV | sed -n "s/^host: //p")
+        cargo run --locked -p xtask -- licences --target "$cible" --out /sortie/LICENCES-TIERS.txt
     '
 echo "$out/mx-node"

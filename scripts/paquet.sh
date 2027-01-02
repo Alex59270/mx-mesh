@@ -24,8 +24,7 @@ for input in "$program" "$licences" "$root/LICENSE"; do
     [ -f "$input" ] || { echo "paquet : $input n'est pas un fichier" >&2; exit 1; }
 done
 
-version=$(sed -n '/^\[workspace.package\]/,/^\[workspace.dependencies\]/s/^version *= *"\([0-9A-Za-z.+-]*\)".*/\1/p' "$root/Cargo.toml")
-[ -n "$version" ] || { echo "paquet : version absente de Cargo.toml" >&2; exit 1; }
+version=$(sh "$root/scripts/version-du-depot.sh")
 commit=$(sh "$root/scripts/commit-des-sources.sh" "$program" "$licences" \
     "$out/mx-node" "$out"/mx-node-*.tar.gz "$out/SHA256SUMS")
 if [ -n "$commit" ]; then
