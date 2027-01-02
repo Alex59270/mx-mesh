@@ -323,18 +323,18 @@ rustflags = [
   autres liens ouverts, dans la même sortie ; jamais vers son lien d'origine, jamais par un nœud
   feuille. Chaque lien ouvert porte aussi une empreinte de registre `05` par `sync_period`, au
   `Tick` ou en réponse à celle du voisin ; `next_deadline` ne l'annonce pas, donc l'hôte doit
-  envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente fait renvoyer
-  les opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant l'attente
-  jusqu'à `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que
-  le précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par
-  `LinkReady`. À la réception, une opération `_mx` déjà appliquée est reconnue à son `OpId` sans
-  vérifier de signature, au prix d'un tiers de jeton de vérification du lien ; la copie reçue
-  n'est ni gardée ni relayée. Un lot complet (`CompressedBatch`) n'est pas reconnu, et un accusé
-  de garde coûte un jeton entier, même pour une opération reconnue (#704). Une `sync_period` nulle coupe l'empreinte périodique. Coûts
-  et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne dépendent de
-  `reconcile`. Un lien dont le budget ne porte pas la trame est passé sans erreur. Un nœud répond
-  à une empreinte au plus une fois par lien et par période, plus une fois quand un envoi du
-  registre vient d'être accordé parce que les registres diffèrent (D-267).
+  envoyer un `Tick` au moins une fois par `sync_period`. Une empreinte différente fait renvoyer les
+  opérations `_mx` stockées : trois fois à une période d'écart, puis en doublant l'attente jusqu'à
+  `sync_period_max` (D-195, D-200 ; `docs/LIMITES.md` L-31). Aucun renvoi ne part tant que le
+  précédent attend dans la file du lien : sur un lien lent ou bloqué, acquittez par `LinkReady`. À
+  la réception, une opération `_mx` déjà appliquée est reconnue à son `OpId` sans vérifier de
+  signature, au prix d'un tiers de jeton de vérification du lien ; la copie reçue n'est ni gardée ni
+  relayée. Un lot complet (`CompressedBatch`) n'est pas reconnu, et un accusé de garde coûte un
+  jeton entier, même pour une opération reconnue (#704). Une `sync_period` nulle coupe l'empreinte
+  périodique. Coûts et délais mesurés : `docs/RESULTATS.md` (`#453`). Ni le relais ni l'empreinte ne
+  dépendent de `reconcile`. Un lien dont le budget ne porte pas la trame est passé sans erreur. Un
+  nœud répond à une empreinte au plus une fois par lien et par période, plus une fois quand un envoi
+  du registre vient d'être accordé parce que les registres diffèrent (D-267).
 - **Renvoi des alertes `Flash`** (D-272) : `Engine::set_link_flash_repeat(link, true)` fait repartir
   sur `link` une opération `Flash` hors `_mx`, écrite par le nœud ou relayée par lui, deux fois au
   plus, 3 s et 8 s après son premier envoi, au temps monotone et sans attendre d'accusé. Coupé par
