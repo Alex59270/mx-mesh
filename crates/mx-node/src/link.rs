@@ -6,13 +6,13 @@ use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
 
 use matrix::mx_core::{Millis, NodeId};
-use matrix::ports::{Destination, Frame, Transport, TransportError};
+use matrix::ports::{Destination, Frame, LinkChange, SessionTransport, Transport, TransportError};
 use mx_crypto_link::{
-    AeadPskLink, ExternalLink, KeyId, LinkBudget, LinkPeers, OpenError, PacedTransport, Psk,
-    ReleasedBytes,
+    AeadPskLink, ExternalLink, HandshakeError, KeyId, LinkBudget, LinkPeers, OpenError,
+    PacedTransport, Psk, ReleasedBytes, MAX_DISCARDS_PER_POLL,
 };
 use mx_store_redb::{RedbOpenError, RedbStore};
-use mx_transport_udp::UdpTransport;
+use mx_transport_udp::{UdpTransport, MAX_READS_PER_POLL};
 
 use crate::config::Mode;
 use crate::epoch::{self, EpochFileError, FileEpochStore};
@@ -67,52 +67,92 @@ pub enum LinkError {
 
 /// UDP, et l'heure qui lui parvient sous le chiffrement.
 #[derive(Debug)]
-struct Udp(UdpTransport);
+struct Udp {
+    udp: UdpTransport,
+    /// Lectures arrêtées à [`MAX_READS_PER_POLL`] datagrammes écartés : le lien UDP ne le dit pas,
+    /// ses compteurs si. Des erreurs de réception sans fin en sont : `more_to_read` reste alors
+    /// vrai et l'hôte tourne sans pause.
+    stops: u64,
+}
+
+impl Udp {
+    fn new(udp: UdpTransport) -> Self {
+        Self { udp, stops: 0 }
+    }
+
+    fn discarded(&self) -> u64 {
+        let stats = self.udp.stats();
+        stats.foreign_datagrams.saturating_add(stats.receive_errors)
+    }
+}
+
+/// Trames que le chiffrement a écartées.
+fn refused(stats: mx_crypto_link::LinkStats) -> u64 {
+    [
+        stats.malformed,
+        stats.foreign_peer,
+        stats.unknown_key,
+        stats.old_epoch,
+        stats.replayed,
+        stats.unauthenticated,
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add)
+}
+
+fn reached(before: u64, after: u64, bound: usize) -> bool {
+    usize::try_from(after.saturating_sub(before)).map_or(true, |read| read >= bound)
+}
 
 impl Transport for Udp {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
-        self.0.send(to, frame)
+        self.udp.send(to, frame)
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
-        self.0.poll_recv()
+        let before = self.discarded();
+        let received = self.udp.poll_recv();
+        if reached(before, self.discarded(), MAX_READS_PER_POLL) {
+            self.stops = self.stops.saturating_add(1);
+        }
+        received
     }
 
     fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
-        self.0.poll_released(now)
+        self.udp.poll_released(now)
     }
 }
 
 impl PacedTransport for Udp {
     fn released(&mut self, now: Millis) -> ReleasedBytes {
-        ReleasedBytes(self.0.release(now).0)
+        ReleasedBytes(self.udp.release(now).0)
     }
 }
 
-/// Un lien vers un voisin.
+/// Un lien vers un voisin. Le booléen dit que sa dernière lecture s'est arrêtée à une borne.
 #[derive(Debug)]
 enum Kind {
-    Encrypted(Box<AeadPskLink<Udp>>),
-    External(Box<ExternalLink<Udp>>),
+    Encrypted(Box<AeadPskLink<Udp>>, bool),
+    External(Box<ExternalLink<Udp>>, bool),
 }
 
 impl Kind {
     fn budget(&self) -> LinkBudget {
         match self {
-            Self::Encrypted(link) => link.budget(),
-            Self::External(link) => link.budget(),
+            Self::Encrypted(link, _) => link.budget(),
+            Self::External(link, _) => link.budget(),
         }
     }
 
     fn counters(&self) -> LinkCounters {
         match self {
-            Self::Encrypted(link) => LinkCounters {
+            Self::Encrypted(link, _) => LinkCounters {
                 encrypted: Some(link.stats()),
-                udp: link.inner().0.stats(),
+                udp: link.inner().udp.stats(),
             },
-            Self::External(link) => LinkCounters {
+            Self::External(link, _) => LinkCounters {
                 encrypted: None,
-                udp: link.inner().0.stats(),
+                udp: link.inner().udp.stats(),
             },
         }
     }
@@ -121,22 +161,33 @@ impl Kind {
 impl Transport for Kind {
     fn send(&mut self, to: &Destination, frame: Frame) -> Result<(), TransportError> {
         match self {
-            Self::Encrypted(link) => link.send(to, frame),
-            Self::External(link) => link.send(to, frame),
+            Self::Encrypted(link, _) => link.send(to, frame),
+            Self::External(link, _) => link.send(to, frame),
         }
     }
 
     fn poll_recv(&mut self) -> Option<(NodeId, Frame)> {
         match self {
-            Self::Encrypted(link) => link.poll_recv(),
-            Self::External(link) => link.poll_recv(),
+            Self::Encrypted(link, stopped) => {
+                let (stops, before) = (link.inner().stops, refused(link.stats()));
+                let received = link.poll_recv();
+                *stopped = link.inner().stops != stops
+                    || reached(before, refused(link.stats()), MAX_DISCARDS_PER_POLL);
+                received
+            }
+            Self::External(link, stopped) => {
+                let stops = link.inner().stops;
+                let received = link.poll_recv();
+                *stopped = link.inner().stops != stops;
+                received
+            }
         }
     }
 
     fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
         match self {
-            Self::Encrypted(link) => link.poll_released(now),
-            Self::External(link) => link.poll_released(now),
+            Self::Encrypted(link, _) => link.poll_released(now),
+            Self::External(link, _) => link.poll_released(now),
         }
     }
 }
@@ -144,13 +195,46 @@ impl Transport for Kind {
 impl PacedTransport for Kind {
     fn released(&mut self, now: Millis) -> ReleasedBytes {
         match self {
-            Self::Encrypted(link) => link.release(now),
-            Self::External(link) => link.release(now),
+            Self::Encrypted(link, _) => link.release(now),
+            Self::External(link, _) => link.release(now),
         }
     }
 }
 
-/// Les liens vers les voisins, à donner à [`Config::assemble`], tels quels ou enveloppés.
+/// Ni la clé partagée ni `external` n'ont de session de lien : le lien est ouvert d'office, et rien
+/// n'est mené, fermé ni annoncé. `is_up` reste vrai même sur un lien `aead_psk` épuisé, dont `send`
+/// rend `Closed`.
+impl SessionTransport for Kind {
+    type Error = HandshakeError;
+
+    fn is_up(&self, _peer: &NodeId) -> bool {
+        true
+    }
+
+    fn poll(&mut self, _now: Millis) -> Result<(), HandshakeError> {
+        Ok(())
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        None
+    }
+
+    fn more_to_read(&self) -> bool {
+        match self {
+            Self::Encrypted(_, stopped) | Self::External(_, stopped) => *stopped,
+        }
+    }
+
+    fn close(&mut self, _peer: &NodeId) {}
+
+    fn reopen(&mut self, _peer: &NodeId) {}
+}
+
+/// Les liens vers les voisins, à donner à [`Config::assemble`] ou à
+/// [`Config::assemble_session`], tels quels ou enveloppés.
+///
+/// L'ordre du port [`SessionTransport`] vaut voisin par voisin : des trames d'un voisin peuvent
+/// sortir alors que l'événement d'un autre attend.
 ///
 /// Quand [`Transport::send`] rend `Closed`, rien ne le rouvre : l'hôte le détruit, avec le nœud
 /// qui le porte, avant d'en ouvrir un autre.
@@ -203,6 +287,35 @@ impl Transport for Link {
     }
 }
 
+/// Avec un lien par voisin : une file et une borne de lecture par voisin.
+impl SessionTransport for Link {
+    type Error = HandshakeError;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        self.links.is_up(peer)
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<(), HandshakeError> {
+        self.links.poll(now)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        self.links.poll_event()
+    }
+
+    fn more_to_read(&self) -> bool {
+        self.links.more_to_read()
+    }
+
+    fn close(&mut self, peer: &NodeId) {
+        self.links.close(peer);
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        self.links.reopen(peer);
+    }
+}
+
 impl PacedTransport for Link {
     fn released(&mut self, now: Millis) -> ReleasedBytes {
         self.links.released(now)
@@ -233,7 +346,7 @@ fn bind(
             let udp =
                 UdpTransport::from_socket(socket, it.remote, it.neighbor).map_err(unusable)?;
             let budget = LinkBudget(udp.budget().0);
-            Ok((it.neighbor, Udp(udp), budget))
+            Ok((it.neighbor, Udp::new(udp), budget))
         })
         .collect::<Result<_, LinkError>>()?;
     match sockets.next() {
@@ -256,7 +369,7 @@ fn encrypted(
             let peers = LinkPeers { local, neighbor };
             let link = AeadPskLink::open(udp, peers, key_id, psk, budget, epochs)
                 .map_err(|error| epochs.explain(error))?;
-            Ok((neighbor, Kind::Encrypted(Box::new(link))))
+            Ok((neighbor, Kind::Encrypted(Box::new(link), false)))
         })
         .collect()
 }
@@ -347,7 +460,7 @@ impl Config {
                     .map(|(neighbor, udp, budget)| {
                         let link = ExternalLink::new(udp, reason.clone(), budget)
                             .map_err(OpenError::from)?;
-                        Ok((neighbor, Kind::External(Box::new(link))))
+                        Ok((neighbor, Kind::External(Box::new(link), false)))
                     })
                     .collect::<Result<_, LinkError>>()?;
                 // `{:?}` : un saut de ligne dans la raison n'imite pas une autre ligne.

@@ -1,8 +1,8 @@
 //! Assemblage d'un nœud depuis sa configuration.
 
 use matrix::mx_core::{NodeId, UnixMillis};
-use matrix::ports::{Adapter, Store, StoreError, Transport};
-use matrix::{BuildError, LinkKind, Node, NodeBuilder, NodeConfig};
+use matrix::ports::{Adapter, SessionTransport, Store, StoreError, Transport};
+use matrix::{BuildError, LinkKind, Node, NodeBuilder};
 use mx_adapter_cot::{CotAdapter, CotClientConfig, CotInput, CotLimits, CotOutput};
 
 use crate::{Config, Rights};
@@ -52,6 +52,39 @@ impl Config {
         neighbors: impl IntoIterator<Item = NodeId>,
         clock: C,
     ) -> Result<Assembled<T, S, C>, AssembleError> {
+        self.assemble_on(|node| node.transport(transport), store, neighbors, clock)
+    }
+
+    /// Comme [`assemble`](Self::assemble), avec un transport dont les trames passent sous une
+    /// session de lien : le nœud mène les sessions et n'ouvre le lien d'un voisin dans son moteur
+    /// que quand sa session est ouverte ([`NodeBuilder::session_transport`]).
+    ///
+    /// # Errors
+    ///
+    /// Une variante de [`AssembleError`].
+    pub fn assemble_session<T: SessionTransport, S: Store, C: Fn() -> UnixMillis>(
+        self,
+        transport: T,
+        store: S,
+        neighbors: impl IntoIterator<Item = NodeId>,
+        clock: C,
+    ) -> Result<Assembled<T, S, C>, AssembleError> {
+        self.assemble_on(
+            |node| node.session_transport(transport),
+            store,
+            neighbors,
+            clock,
+        )
+    }
+
+    /// L'adaptateur du serveur TAK, puis le nœud que `attach` relie à son transport.
+    fn assemble_on<T: Transport, S: Store, C: Fn() -> UnixMillis>(
+        self,
+        attach: impl FnOnce(NodeBuilder<CotAdapter<C>>) -> NodeBuilder<CotAdapter<C>, T>,
+        store: S,
+        neighbors: impl IntoIterator<Item = NodeId>,
+        clock: C,
+    ) -> Result<Assembled<T, S, C>, AssembleError> {
         let adapter = CotAdapter::new(self.area, clock, CotLimits::default(), &store)?;
         let input = adapter.input();
         let output = adapter.output();
@@ -59,7 +92,8 @@ impl Config {
             Some(tak) if self.publish => Some(tak.with_publication(output.clone())?),
             tak => tak,
         };
-        let node = build(self.node, self.rights, adapter, transport, store, neighbors)?;
+        let builder = attach(NodeBuilder::new(self.node).adapter(adapter));
+        let node = build(builder, self.rights, store, neighbors)?;
         Ok(Assembled {
             node,
             input,
@@ -81,24 +115,41 @@ impl Config {
         store: S,
         neighbors: impl IntoIterator<Item = NodeId>,
     ) -> Result<Node<A, T, S>, AssembleError> {
-        build(self.node, self.rights, adapter, transport, store, neighbors)
+        let builder = NodeBuilder::new(self.node)
+            .adapter(adapter)
+            .transport(transport);
+        build(builder, self.rights, store, neighbors)
+    }
+
+    /// Comme [`assemble_session`](Self::assemble_session), avec `adapter` à la place de celui du
+    /// serveur TAK, sous les mêmes réserves que [`assemble_over`](Self::assemble_over).
+    ///
+    /// # Errors
+    ///
+    /// [`AssembleError::Build`].
+    pub fn assemble_session_over<A: Adapter, T: SessionTransport, S: Store>(
+        self,
+        adapter: A,
+        transport: T,
+        store: S,
+        neighbors: impl IntoIterator<Item = NodeId>,
+    ) -> Result<Node<A, T, S>, AssembleError> {
+        let builder = NodeBuilder::new(self.node)
+            .adapter(adapter)
+            .session_transport(transport);
+        build(builder, self.rights, store, neighbors)
     }
 }
 
-/// Le nœud, quel que soit ce qui le relie à son application.
-fn build<A: Adapter, T: Transport, S: Store>(
-    config: NodeConfig,
+/// Le nœud, quel que soit ce qui le relie à son application et à ses voisins. `builder` a déjà
+/// son adaptateur et son transport, ordinaire ou à session.
+fn build<A: Adapter, T: Transport, P, S: Store>(
+    builder: NodeBuilder<A, T, P>,
     rights: Rights,
-    adapter: A,
-    transport: T,
     store: S,
     neighbors: impl IntoIterator<Item = NodeId>,
 ) -> Result<Node<A, T, S>, AssembleError> {
-    let node = NodeBuilder::new(config)
-        .adapter(adapter)
-        .transport(transport)
-        .store(store)
-        .registry(rights.into_registry());
+    let node = builder.store(store).registry(rights.into_registry());
     let node = neighbors.into_iter().fold(node, |node, neighbor| {
         node.neighbor_over(neighbor, LinkKind::Ip)
     });

@@ -7,7 +7,9 @@ use std::io::Write;
 use std::rc::Rc;
 
 use matrix::mx_core::{Millis, NodeId};
-use matrix::ports::{Destination, Frame, ReleasedBytes, Transport, TransportError};
+use matrix::ports::{
+    Destination, Frame, LinkChange, ReleasedBytes, SessionTransport, Transport, TransportError,
+};
 use mx_adapter_cot::{ClientStatus, ConnectionState, CotLimits, Refusals};
 
 use crate::run::say;
@@ -83,6 +85,34 @@ impl<T: Counted> Transport for Watched<T> {
 
     fn poll_released(&mut self, now: Millis) -> Option<(NodeId, ReleasedBytes)> {
         self.inner.poll_released(now)
+    }
+}
+
+impl<T: Counted + SessionTransport> SessionTransport for Watched<T> {
+    type Error = T::Error;
+
+    fn is_up(&self, peer: &NodeId) -> bool {
+        self.inner.is_up(peer)
+    }
+
+    fn poll(&mut self, now: Millis) -> Result<(), T::Error> {
+        self.inner.poll(now)
+    }
+
+    fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+        self.inner.poll_event()
+    }
+
+    fn more_to_read(&self) -> bool {
+        self.inner.more_to_read()
+    }
+
+    fn close(&mut self, peer: &NodeId) {
+        self.inner.close(peer);
+    }
+
+    fn reopen(&mut self, peer: &NodeId) {
+        self.inner.reopen(peer);
     }
 }
 
@@ -517,6 +547,44 @@ mod tests {
         inbox: VecDeque<u8>,
         counters: Vec<(NodeId, LinkCounters)>,
         released: Option<(NodeId, ReleasedBytes)>,
+        /// Appels du port à session, dans l'ordre.
+        calls: Vec<String>,
+        event: Option<(NodeId, LinkChange)>,
+    }
+
+    impl SessionTransport for Two {
+        type Error = fmt::Error;
+
+        fn is_up(&self, peer: &NodeId) -> bool {
+            *peer == NodeId([7; 32])
+        }
+
+        fn poll(&mut self, now: Millis) -> Result<(), Self::Error> {
+            self.0.borrow_mut().calls.push(format!("poll {}", now.0));
+            Err(fmt::Error)
+        }
+
+        fn poll_event(&mut self) -> Option<(NodeId, LinkChange)> {
+            self.0.borrow_mut().event.take()
+        }
+
+        fn more_to_read(&self) -> bool {
+            !self.0.borrow().inbox.is_empty()
+        }
+
+        fn close(&mut self, peer: &NodeId) {
+            self.0
+                .borrow_mut()
+                .calls
+                .push(format!("close {}", peer.0[0]));
+        }
+
+        fn reopen(&mut self, peer: &NodeId) {
+            self.0
+                .borrow_mut()
+                .calls
+                .push(format!("reopen {}", peer.0[0]));
+        }
     }
 
     impl Transport for Two {
@@ -557,6 +625,26 @@ mod tests {
         let (mut watched, _) = Watched::new(two);
         assert_eq!(watched.poll_released(Millis(0)), Some(announced));
         assert_eq!(watched.poll_released(Millis(0)), None);
+    }
+
+    #[test]
+    fn the_session_port_passes_through_the_watch() {
+        let two = Two::default();
+        let event = (NodeId([7; 32]), LinkChange::Replaced);
+        two.0.borrow_mut().event = Some(event);
+        two.0.borrow_mut().inbox.push_back(7);
+        let (mut watched, _) = Watched::new(two.clone());
+        assert!(watched.is_up(&NodeId([7; 32])));
+        assert!(!watched.is_up(&NodeId([8; 32])));
+        assert_eq!(watched.poll(Millis(3)), Err(fmt::Error));
+        assert_eq!(watched.poll_event(), Some(event));
+        assert_eq!(watched.poll_event(), None);
+        assert!(watched.more_to_read());
+        assert!(watched.poll_recv().is_some());
+        assert!(!watched.more_to_read());
+        watched.close(&NodeId([4; 32]));
+        watched.reopen(&NodeId([5; 32]));
+        assert_eq!(two.0.borrow().calls, ["poll 3", "close 4", "reopen 5"]);
     }
 
     #[test]

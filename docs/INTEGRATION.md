@@ -1778,6 +1778,8 @@ moteur que quand sa session de lien l'est ; ce qui est écrit avant part à l'ou
   signale par `Notice::SessionPollFailed`.
 - **Budget** : le lien porte moins que son lien interne ; déclarez `frame_budget(voisin,
   FrameBudget(link.budget().0))` avant de donner le lien au constructeur.
+- **Plusieurs voisins derrière un seul transport** : avec plusieurs liens à session, une file et
+  une borne de lecture par voisin, car la borne de lecture du nœud est commune à tous.
 - **Compteurs** : le nœud prend le lien. Pour lire `LinkStats` ensuite, donnez-lui une enveloppe à
   vous qui le partage (`Rc<RefCell<NoiseLink<…>>>`) et implémente `SessionTransport`, dont vous
   gardez une poignée. Elle transmet toutes les méthodes de `Transport`, `poll_released` comprise, et
