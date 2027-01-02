@@ -12,8 +12,8 @@ use crate::frame::FrameBody;
 use crate::resolver::EngineResolver;
 
 /// Coût d'une reconnaissance, en millièmes de jeton de vérification : un tiers. Elle relit la
-/// trame, le journal et l'admission, qui décompresse la clé visée : le prix reste au-dessus de ce
-/// rapport au coût d'une vérification.
+/// trame, le journal et l'admission, qui décompresse la clé visée : le prix est au-dessus du coût
+/// mesuré sur x86, avec de la marge. Rien n'a été mesuré sur une carte.
 const RECOGNITION_MILLIS: u64 = 333;
 
 /// La copie du journal d'une opération reçue, jamais la copie reçue, et l'horloge que sa
