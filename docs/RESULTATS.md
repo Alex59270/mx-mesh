@@ -6674,6 +6674,35 @@ ordre. Sur `d081b90d`, les mêmes demandes ne font rien redonner ; les écarts d
 de la réception et du redonner, `#694` étant déjà dans la base. L'essai entier avec cette passe
 n'est donné que pour `8x20`. Toutes les valeurs de pile du tableau restent sous 24 576 o.
 
+## Délai entre deux programmes, mode texte de `mx-node` (#714)
+
+`sh scripts/mesures-714.sh` : deux `mx-node run --json` (`--release`) sur **une seule machine**,
+lien UDP chiffré en boucle locale. Un passage est le temps entre l'écriture d'une demande sur
+l'entrée de `a` et la lecture de la ligne `data` sur la sortie de `b`, pour une `obs` de nom neuf.
+Les passages sont espacés de 100 à 200 ms au hasard, toutes les `flash` puis toutes les `routine`.
+
+**Attendu, écrit avant la mesure** (calculé) : 20 à 40 ms en `flash` ; jusqu'à 100 ms de plus en
+`routine`.
+
+**Rien n'est mesuré entre deux machines** : ni réseau, ni radio, ni perte.
+
+**Mesuré** le 2027-01-01, Linux x86_64, 8 cœurs, branche de #714 avant la reprise de `main`
+(arbre de `4c62b07d`). La machine **n'était pas au repos** : d'autres travaux y tournaient. Les deux
+passages faits sont donnés, 200 écritures par priorité, toutes arrivées : le tableau réunit ces
+deux sorties du script, avec le rang du passage et la charge.
+
+| passage | charge sur 1 min, avant et après | priorité | médiane (ms) | p99 (ms) | maximum (ms) |
+|---|---|---|---:|---:|---:|
+| 1, juste après la compilation | 7,2 et 4,3 | `flash` | 24,7 | 94,5 | 123,0 |
+| 1 | 7,2 et 4,3 | `routine` | 29,1 | 40,7 | 41,5 |
+| 2 | 5,3 et 4,4 | `flash` | 23,1 | 44,5 | 120,6 |
+| 2 | 5,3 et 4,4 | `routine` | 27,4 | 40,1 | 40,6 |
+
+- Médianes : `flash` dans l'attendu ; `routine` 4 ms de plus seulement, sous la borne de 100 ms.
+- La queue de `flash` est plus longue que celle de `routine` dans les deux passages. **Supposé**,
+  non vérifié : la validation sur disque qu'une `obs` `flash` demande à chaque tour (D-259).
+- Deux passages sur une machine chargée : des ordres de grandeur, pas des garanties.
+
 ## Tris de `core` hors de l'image de classe 0 (#715)
 
 **Mesuré**, même machine et même dossier des sources avant (`ed74e35f`) et après. Flash :
@@ -6708,3 +6737,87 @@ isolées** et non un nœud entier, identifiants de 32 o, médiane de 15 séries,
 Le chemin compact est toujours plus lent, jusqu'à plusieurs dizaines de fois sur une grande liste
 déjà triée. Une cible sans système qui aurait beaucoup de données le paierait. Ces temps ne disent
 rien de ceux d'un Cortex-M4.
+
+## Démonstration : la même coupure avec et sans mx (#608)
+
+Deux serveurs `taky`, un par site, et entre les deux sites **le même réseau Docker dans les trois
+cas** (`lien-cd`, `10.214.3.0/24`), coupé par `netem` (100 % de pertes aux deux bouts).
+
+| Cas | Entre les deux sites | Pourquoi ce montage est réaliste |
+|---|---|---|
+| S1, diffusion simple | une passerelle par site envoie à l'autre chaque position, une fois, en datagramme UDP ; aucune mémoire, aucun renvoi | c'est la diffusion de positions CoT sur UDP : ce qui est perdu attend l'envoi suivant de son auteur |
+| S2, relais honnête | un petit relais relié aux deux `taky` en TLS ; il garde la dernière version de chaque objet (heure CoT la plus récente), sonde chaque serveur toutes les 5 s, se reconnecte après 12 s de silence et renvoie à chaque côté ce qui lui manque | c'est ce qu'un intégrateur écrirait : `taky` rend ses objets à la connexion, il suffit de se reconnecter et de fusionner |
+| M, mx | la chaîne `a – b – c – d – e` de la démonstration | le code du commit mesuré ; `59e00001` contient `main` à `f62e6e09`, `9ae7ba2c` précède `#720`, `#728`, `#735` et `#737` |
+
+mx traverse trois liens et deux relais d'un `taky` à l'autre, les cas sans mx un seul lien. S1 passe
+en clair et sans authentification ; S2 en TLS ; mx en trames scellées.
+
+Un tour joue les trois cas dans un ordre tiré au hasard, avec la même durée de coupure demandée (90
+à 119 s, tirée par tour). La coupure réelle est plus longue de quelques secondes (contrôles faits
+avant le rétablissement) ; chaque passage l'écrit désormais. Chaque passage part d'une pile neuve.
+Avant la coupure, un objet de chaque site et un repère commun sont posés et l'accord des deux `taky`
+attendu. Instants comptés depuis la coupure : +10 s un objet `a1` sur le site a et `d1` sur le site
+d ; +20 s le repère modifié sur a ; +30 s le même repère modifié sur d (la dernière modification) ;
++40 s un objet de chaque site, `r-a` et `r-d`, **renvoyés** 60 s après le retour du lien. La fin du
+passage est 180 s après le retour.
+
+Octets : « passés » sont ceux sortis des interfaces, comptés pareil dans les trois cas ; ce qu'un
+montage tente en vain pendant la coupure n'y est pas. « Émis » sont ceux arrivés à un filtre `tc`
+placé avant `netem` : **un minimum** pendant la coupure, dans les trois cas, car après environ 30 s
+le noyau ne trouve plus l'adresse du voisin (ARP) et retient les paquets avant le filtre (essai : S1
+envoie environ 3 300 o, « émis » en donne 2 302).
+
+### Attendu, écrit avant la première mesure
+
+Les nombres d'objets manquants comptent les couples (site, objet) faux ou absents.
+
+| Mesure | S1 | S2 | M |
+|---|---|---|---|
+| Manquants 55 s après le retour (avant le renvoi) | 5 | 0 | 0 à 3 : mx peut ne pas avoir fini |
+| Manquants 180 s après le retour | 3 : `a1`, `d1`, le repère | 0 | 0 |
+| Retour à un état commun (`a1`, `d1`, repère) | jamais | 10 s au plus | médiane de 20 à 60 s, 90 s au plus : **moins bon que S2** |
+| Repère final identique sur les deux sites | non | oui, celui de d | oui, celui de d |
+| Octets sur `lien-cd` | les plus bas | plus que S1 | plus que S1 |
+
+Contre S2 sur les octets, le pari est faible : mx plus bas sur le seul `lien-cd` (le relais sonde
+toutes les 5 s), plus haut en comptant ses quatre liens.
+
+### Mesuré : deux séries, 6 passages par montage, médiane (étendue)
+
+Mesuré sur conteneurs, une seule machine, ni radio ni terrain. La série `9ae7ba2c` précède le relevé
+de la coupure réelle et des octets émis.
+
+| Mesure | S1 `59e00001` | S2 `59e00001` | M `59e00001` | S1 `9ae7ba2c` | S2 `9ae7ba2c` | M `9ae7ba2c` |
+|---|---|---|---|---|---|---|
+| Manquants 55 s après le retour | 5 | 0 | 0 | 5 | 0 | 0 |
+| Manquants 180 s après le retour | 3 | 0 | 0 | 3 | 0 | 0 |
+| Retour à un état commun | jamais 6 sur 6 | 1,5 (1,0 à 2,0) s | 33,5 (24,8 à 43,5) s | jamais 6 sur 6 | 1,4 (1,1 à 2,2) s | 39,2 (23,4 à 44,6) s |
+| Repère final identique | 0 sur 6 | 6 sur 6 | 6 sur 6 | 0 sur 6 | 6 sur 6 | 6 sur 6 |
+| Coupure réelle | 119,8 (102,7 à 126,8) s | 119,7 (101,6 à 126,6) s | 118,8 (102,7 à 127,0) s | non relevée | non relevée | non relevée |
+| Octets passés sur `lien-cd` | 876 (834 à 918) | 37 768 (37 722 à 38 133) | 11 622 (10 714 à 12 465) | 834 | 37 726 (37 721 à 38 543) | 12 192 (10 678 à 13 582) |
+| Octets émis (au moins) sur `lien-cd` | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 13 410 (12 856 à 14 278) | non mesurés | non mesurés | non mesurés |
+| Octets passés, tous les liens | 876 (834 à 918) | 37 768 (37 722 à 38 133) | 62 518 (61 611 à 67 665) | 834 | 37 726 (37 721 à 38 543) | 61 760 (58 888 à 64 599) |
+| Octets émis (au moins), tous les liens | 2 302 (2 260 à 3 050) | 48 463 (47 572 à 49 315) | 64 494 (63 351 à 69 478) | non mesurés | non mesurés | non mesurés |
+
+**Attendu**, jugé sur les octets passés (les émis ne sont que des minimums) : aucun écart hors des
+bornes, dans les deux séries. **mx perd** contre S2 sur le retour, plus long à chaque passage, et
+sur les octets passés par l'ensemble de ses liens, à chaque passage aussi ; il en passe plus que S1.
+**D'une série à l'autre, aucun gain n'est établi** : les étendues du retour de mx se chevauchent,
+les coupures tirées diffèrent, et D-271 et D-272 visent les alertes `Flash`, pas ces positions.
+
+**Émis moins passés ne mesure pas la perte.** S1 perd 6 positions sur 8, alors que cet écart vaut
+63 % de ses « émis ». Aux « émis » manque ce que le noyau retient, d'une ampleur non mesurée pour S2
+et mx ; et sans aucune coupure le filtre compte déjà plus que l'interface en TCP, de 2,5 % (2 ko) à
+4,4 % (2 Mo), essai à part au même commit.
+
+Chaque série publiée : 3 blocs de 2 tours, aucun refait. Charge au plus 3,55 (`59e00001`) et 3,51
+(`9ae7ba2c`), mémoire disponible au moins 12 760 et 12 340 Mio. **Non publiés** : deux séries de 15
+passages d'avant ces règles (charge jusqu'à 18,6 ; arrêt faute de mémoire) et, au `59e00001` juste
+avant sa série, un passage par montage refusé par le garde de charge (7,79, code 4) : retour de mx
+37,4 s, de S2 2,0 s, jamais pour S1. Sur 6 passages, le p99 est le maximum.
+
+**Limites.** Personne n'écrit pendant les 60 s qui suivent le retour : la relance sur réception
+(D-260) ne joue donc pas pour mx. Le « jamais » de S1 vient de ce que `a1`, `d1` et le repère ne
+sont pas renvoyés. Le temps de retour ne lit que les deux `taky` ; `b`, `c` et `e` ne sont lus qu'à
+la fin, sur le seul repère. **Non établi** : TAK Server et sa fédération, la radio, les pertes
+partielles, d'autres coupures, plus d'objets, un autre réglage de S2.

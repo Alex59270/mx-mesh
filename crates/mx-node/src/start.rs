@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use matrix::mx_core::UnixMillis;
-use matrix::ports::StoreError;
+use matrix::mx_core::{UnixMillis, VerifiedOp};
+use matrix::ports::{Store, StoreError};
 use mx_adapter_cot::CotClient;
 use mx_store_redb::{RedbOpenError, RedbStore, ResetReport};
 
@@ -77,6 +77,11 @@ pub enum StartError {
          l'avertissement sera redonné"
     )]
     ResetNotConfirmed { journal: PathBuf, error: StoreError },
+    #[error(
+        "journal {journal:?} : les droits du fichier des droits n'y sont pas écrits ({error}), \
+         mx-node ne démarre pas ; vérifier la place libre et les droits du disque, puis relancer"
+    )]
+    RightsNotRecorded { journal: PathBuf, error: StoreError },
     #[error(transparent)]
     Assemble(#[from] AssembleError),
     #[error("client TAK impossible à lancer : {0}")]
@@ -217,7 +222,8 @@ pub fn start(config: &Path, host: &mut impl Host, report: &mut Report) -> Result
     Ok(())
 }
 
-/// Le lien et le journal de `settings`, l'avertissement d'une remise à zéro donné.
+/// Le lien et le journal de `settings`, l'avertissement d'une remise à zéro donné et les
+/// opérations du fichier des droits au journal.
 fn open_node(
     settings: &Config,
     config: &Path,
@@ -245,7 +251,18 @@ fn open_node(
     if let Some(pending) = store.pending_reset().cloned() {
         announce_reset(&journal, &pending, || store.acknowledge_reset(), report)?;
     }
+    record_rights(&mut store, settings.rights().operations())
+        .map_err(|error| rights_not_recorded(&journal, error))?;
     Ok((link, store))
+}
+
+/// Range au journal les opérations de `operations` qu'il n'a pas. `insert` ne modifie rien pour
+/// une opération déjà là, et `commit` n'écrit alors rien.
+fn record_rights<S: Store>(store: &mut S, operations: &[VerifiedOp]) -> Result<(), StoreError> {
+    for op in operations {
+        store.insert(op.clone())?;
+    }
+    store.commit()
 }
 
 /// Comme [`start`], en mode texte : les demandes sont lues de l'entrée standard et les lignes
@@ -306,6 +323,13 @@ pub fn start_text(
     Ok(())
 }
 
+fn rights_not_recorded(journal: &Path, error: StoreError) -> StartError {
+    StartError::RightsNotRecorded {
+        journal: journal.to_owned(),
+        error,
+    }
+}
+
 fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
     let journal = journal.to_owned();
     match error {
@@ -317,7 +341,9 @@ fn refused_journal(journal: &Path, error: RedbOpenError) -> StartError {
 
 #[cfg(test)]
 mod tests {
-    use matrix::mx_core::PublicKey;
+    use matrix::mx_core::{EntityName, OpId, PublicKey};
+    use matrix::ports::{Inserted, SyncKey};
+    use mx_store_mem::MemStore;
 
     use super::*;
 
@@ -384,6 +410,176 @@ mod tests {
             "fil de la sortie d'erreur impossible à lancer : ressource momentanément indisponible ; \
              vérifier le nombre de processus permis (`ulimit -u`) et la mémoire libre, puis relancer"
         );
+    }
+
+    /// Les opérations du fichier des droits d'un essai neuf.
+    fn operations(name: &str) -> Vec<VerifiedOp> {
+        let dir = std::env::temp_dir().join(format!("mx-node-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut seed = 0;
+        crate::create(&dir, "t1", "c1", || {
+            seed += 1;
+            Ok([seed; 32])
+        })
+        .expect("essai");
+        let rights = crate::Rights::from_file(dir.join("a/rights.toml")).expect("droits");
+        std::fs::remove_dir_all(&dir).expect("retrait");
+        rights.operations().to_vec()
+    }
+
+    /// Journal dont `insert` ou `commit` échoue sur demande ; [`Double::restart`] rend ce qu'un
+    /// arrêt en garde.
+    #[derive(Default)]
+    struct Double {
+        seen: MemStore,
+        durable: Vec<VerifiedOp>,
+        pending: Vec<VerifiedOp>,
+        /// Insertions d'une opération neuve.
+        inserts: usize,
+        /// Validations qui avaient quelque chose à écrire.
+        commits: usize,
+        fail_insert: Option<usize>,
+        fail_commit: bool,
+    }
+
+    impl Double {
+        fn restart(self) -> Self {
+            let mut next = Self::default();
+            for op in self.durable {
+                next.seen.insert(op.clone()).expect("insertion");
+                next.durable.push(op);
+            }
+            next
+        }
+    }
+
+    impl Store for Double {
+        fn insert(&mut self, op: VerifiedOp) -> Result<Inserted, StoreError> {
+            if self.fail_insert == Some(self.inserts) {
+                return Err(StoreError::Backend("plein".to_owned()));
+            }
+            let inserted = self.seen.insert(op.clone())?;
+            if inserted == Inserted::New {
+                self.inserts += 1;
+                self.pending.push(op);
+            }
+            Ok(inserted)
+        }
+
+        fn commit(&mut self) -> Result<(), StoreError> {
+            if self.fail_commit {
+                return Err(StoreError::Backend("plein".to_owned()));
+            }
+            if !self.pending.is_empty() {
+                self.commits += 1;
+            }
+            self.durable.append(&mut self.pending);
+            Ok(())
+        }
+
+        fn get(&self, id: &OpId) -> Result<Option<VerifiedOp>, StoreError> {
+            self.seen.get(id)
+        }
+
+        fn heads(&self, entity: &EntityName) -> Result<Vec<OpId>, StoreError> {
+            self.seen.heads(entity)
+        }
+
+        fn latest_obs(&self, entity: &EntityName) -> Result<Option<VerifiedOp>, StoreError> {
+            self.seen.latest_obs(entity)
+        }
+
+        fn remove_obs(&mut self, entity: &EntityName) -> Result<(), StoreError> {
+            self.seen.remove_obs(entity)
+        }
+
+        fn missing_parents(&self) -> Result<Vec<OpId>, StoreError> {
+            self.seen.missing_parents()
+        }
+
+        fn sync_keys(
+            &self,
+            after: Option<&SyncKey>,
+            limit: usize,
+        ) -> Result<Vec<SyncKey>, StoreError> {
+            self.seen.sync_keys(after, limit)
+        }
+    }
+
+    fn holds_all(store: &Double, operations: &[VerifiedOp]) -> bool {
+        operations
+            .iter()
+            .all(|op| store.durable.iter().any(|kept| kept.id() == op.id()))
+    }
+
+    #[test]
+    fn a_second_start_inserts_and_commits_nothing() {
+        let operations = operations("second");
+        let mut store = Double::default();
+        record_rights(&mut store, &operations).expect("premier");
+        assert_eq!((store.inserts, store.commits), (operations.len(), 1));
+        assert!(holds_all(&store, &operations));
+        let mut store = store.restart();
+        record_rights(&mut store, &operations).expect("second");
+        assert_eq!((store.inserts, store.commits), (0, 0));
+    }
+
+    #[test]
+    fn a_second_start_leaves_the_journal_file_as_it_was() {
+        let operations = operations("fichier");
+        let path = std::env::temp_dir().join(format!("mx-node-{}-journal", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = RedbStore::open(&path, "t1", PublicKey([1; 32])).expect("journal");
+        record_rights(&mut store, &operations).expect("premier");
+        let written = std::fs::read(&path).expect("journal");
+        record_rights(&mut store, &operations).expect("second");
+        assert!(std::fs::read(&path).expect("journal") == written);
+        drop(store);
+        std::fs::remove_file(&path).expect("retrait");
+    }
+
+    #[test]
+    fn only_the_missing_operations_are_inserted() {
+        let operations = operations("manquantes");
+        let mut store = Double::default();
+        record_rights(&mut store, &operations[..2]).expect("début");
+        record_rights(&mut store, &operations).expect("suite");
+        assert_eq!((store.inserts, store.commits), (operations.len(), 2));
+    }
+
+    /// La panne arrête le démarrage, le dit, et le suivant réussit.
+    fn a_fault_is_said_and_the_next_start_succeeds(name: &str, mut store: Double) {
+        let operations = operations(name);
+        let error = record_rights(&mut store, &operations).expect_err("panne");
+        let said = rights_not_recorded(Path::new("j"), error).to_string();
+        assert_eq!(
+            said,
+            "journal \"j\" : les droits du fichier des droits n'y sont pas écrits (erreur du \
+             moteur de stockage : plein), mx-node ne démarre pas ; vérifier la place libre et les \
+             droits du disque, puis relancer"
+        );
+        let mut store = store.restart();
+        assert!(!holds_all(&store, &operations));
+        record_rights(&mut store, &operations).expect("relance");
+        assert!(holds_all(&store, &operations));
+    }
+
+    #[test]
+    fn a_failed_insert_stops_the_start() {
+        let store = Double {
+            fail_insert: Some(2),
+            ..Double::default()
+        };
+        a_fault_is_said_and_the_next_start_succeeds("insert", store);
+    }
+
+    #[test]
+    fn a_failed_commit_stops_the_start() {
+        let store = Double {
+            fail_commit: true,
+            ..Double::default()
+        };
+        a_fault_is_said_and_the_next_start_succeeds("commit", store);
     }
 
     #[test]

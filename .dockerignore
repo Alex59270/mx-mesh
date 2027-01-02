@@ -6,6 +6,7 @@
 !xtask
 !demo/preparer.sh
 !demo/temoin.py
+!demo/passerelle.py
 !demo/requirements.txt
 **/target
 # Secrets et états d'essai, quelle que soit la casse.
